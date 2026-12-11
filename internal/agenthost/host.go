@@ -1,0 +1,164 @@
+package agenthost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"myade/internal/agent"
+)
+
+type Host struct {
+	mu      sync.Mutex
+	entries map[string]*entry
+	closed  bool
+}
+type entry struct {
+	providerID, cwd string
+	session         agent.Session
+	cancel          context.CancelFunc
+	stopping        bool
+}
+
+func NewHost() *Host { return &Host{entries: map[string]*entry{}} }
+
+// Start runs one turn at a time per conversation. It owns the connection;
+// the UI does not see native IDs or RPC, and callbacks run off the UI thread.
+func (h *Host) Start(id, providerID, cwd, text string, sink agent.Sink, finish func(error)) error {
+	return h.StartWithSettings(id, providerID, cwd, text, agent.Settings{}, sink, finish)
+}
+
+// StartWithSettings applies the selection in the existing session before sending text.
+func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error {
+	p, ok := agent.Lookup(providerID)
+	if !ok {
+		return fmt.Errorf("未注册的 agent：%s", providerID)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return errors.New("Agent 宿主已关闭")
+	}
+	e := h.entries[id]
+	if e == nil {
+		e = &entry{providerID: providerID, cwd: cwd}
+		h.entries[id] = e
+	}
+	if e.providerID != providerID || e.cwd != cwd {
+		return errors.New("此对话的 Agent 或工作目录已改变，请新建对话")
+	}
+	if e.cancel != nil {
+		return errors.New("此对话已有正在运行的回合")
+	}
+	if e.session != nil && !e.session.Alive() {
+		return errors.New("Agent 连接已断开，请新建对话")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	e.stopping = false
+	existing := e.session
+	go func() {
+		err := h.run(ctx, id, e, p.Driver, existing, text, settings, sink)
+		h.mu.Lock()
+		e.cancel = nil
+		h.mu.Unlock()
+		cancel()
+		if finish != nil {
+			finish(err)
+		}
+	}()
+	return nil
+}
+func (h *Host) run(ctx context.Context, id string, e *entry, driver agent.Driver, s agent.Session, text string, settings agent.Settings, sink agent.Sink) error {
+	if s == nil {
+		cfg, err := agent.ConfigFromEnv(e.providerID, e.cwd)
+		if err != nil {
+			return err
+		}
+		s, err = driver.Open(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		if h.entries[id] != e || h.closed {
+			h.mu.Unlock()
+			s.Close()
+			return context.Canceled
+		}
+		e.session = s
+		h.mu.Unlock()
+	}
+	if configurable, ok := s.(agent.ConfigurableSession); ok {
+		return configurable.PromptWithSettings(ctx, text, settings, sink)
+	}
+	if settings != (agent.Settings{}) {
+		return errors.New("该 Agent 不支持修改模型或推理强度")
+	}
+	return s.Prompt(ctx, text, sink)
+}
+func (h *Host) Respond(id, approval, option string) error {
+	h.mu.Lock()
+	var s agent.Session
+	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping {
+		s = e.session
+	}
+	h.mu.Unlock()
+	if s == nil {
+		return errors.New("找不到正在审批的会话")
+	}
+	return s.Respond(approval, option)
+}
+func (h *Host) Cancel(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e := h.entries[id]; e != nil && e.cancel != nil {
+		e.stopping = true
+		e.cancel()
+	}
+}
+func (h *Host) Drop(id string) {
+	h.mu.Lock()
+	e := h.entries[id]
+	delete(h.entries, id)
+	var s agent.Session
+	if e != nil {
+		if e.cancel != nil {
+			e.cancel()
+		}
+		s = e.session
+	}
+	h.mu.Unlock()
+	if s != nil {
+		s.Close()
+	}
+}
+func (h *Host) Close() {
+	h.mu.Lock()
+	h.closed = true
+	var closing []agent.Session
+	for id, e := range h.entries {
+		if e.cancel != nil {
+			e.cancel()
+		}
+		if e.session != nil {
+			closing = append(closing, e.session)
+		}
+		delete(h.entries, id)
+	}
+	h.mu.Unlock()
+	for _, s := range closing {
+		s.Close()
+	}
+}
+
+type ProviderInfo struct{ ID, Name, Protocol string }
+
+func (h *Host) Providers() []ProviderInfo {
+	out := []ProviderInfo{}
+	for _, p := range agent.Providers() {
+		out = append(out, ProviderInfo{p.ID, p.Name, p.Protocol})
+	}
+	return out
+}
+func (h *Host) Resolve(id string) (string, error) { return agent.Resolve(id) }

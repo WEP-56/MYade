@@ -1,0 +1,228 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type MCPServer struct {
+	Name    string            `json:"name"`
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+type Config struct {
+	env             map[string]string
+	Executable, Cwd string
+	MCP             []MCPServer
+}
+type Option struct {
+	ID, Label string
+	Allow     bool
+}
+type Approval struct {
+	ID, Title, Detail string
+	Options           []Option
+}
+type Activity struct {
+	ID, Kind, Title, Status string
+}
+
+type Event struct {
+	Activity *Activity
+	Catalog  *Catalog
+	Text     string
+	Method   string
+	Approval *Approval
+}
+type Sink func(Event)
+
+type Session interface {
+	Prompt(context.Context, string, Sink) error
+	Respond(id, option string) error
+	Alive() bool
+	Close()
+}
+
+type Driver interface {
+	Open(context.Context, Config) (Session, error)
+}
+
+type Provider struct {
+	ID, Name, Protocol, Command, PathEnv string
+	Driver                               Driver
+	DocsURL, BridgeURL                   string
+	LocalCLI                             func() (string, error)
+}
+
+// Populated at startup by provider files. The host does not dispatch on IDs.
+var providers []Provider
+
+func register(p Provider)   { providers = append(providers, p) }
+func Providers() []Provider { return append([]Provider(nil), providers...) }
+func Lookup(id string) (Provider, bool) {
+	for _, p := range providers {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Provider{}, false
+}
+
+// Resolve is passive: it neither starts an agent nor downloads an adapter.
+// Overrides are executable paths, deliberately not shell snippets.
+func Resolve(id string) (string, error) {
+	p, ok := Lookup(id)
+	if !ok {
+		return "", fmt.Errorf("未注册的 agent：%s", id)
+	}
+	env, name := p.PathEnv, p.Command
+	if p := strings.TrimSpace(os.Getenv(env)); p != "" {
+		if !filepath.IsAbs(p) {
+			return "", fmt.Errorf("%s 必须是绝对路径", env)
+		}
+		return checkExecutable(p)
+	}
+	return findExecutable(name)
+}
+
+func checkExecutable(p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("需要绝对可执行文件路径：%s", p)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("不是可执行文件：%s", p)
+	}
+	return p, nil
+}
+
+func findExecutable(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil && filepath.IsAbs(p) {
+		return p, nil
+	}
+	for _, dir := range extraPaths() {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("找不到本机程序 %s", name)
+}
+
+// ConfigFromEnv is an opt-in launch configuration, shared by both drivers.
+func ConfigFromEnv(id, cwd string) (Config, error) {
+	if !filepath.IsAbs(cwd) {
+		return Config{}, errors.New("请选择绝对路径的工作目录")
+	}
+	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+		return Config{}, fmt.Errorf("工作目录不可用：%s", cwd)
+	}
+	p, err := Resolve(id)
+	if err != nil {
+		return Config{}, err
+	}
+	c := Config{Executable: p, Cwd: cwd}
+	if raw := os.Getenv("MYADE_MCP_SERVERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.MCP); err != nil {
+			return Config{}, errors.New("MYADE_MCP_SERVERS 不是有效的 MCP 配置数组")
+		}
+		seen := map[string]bool{}
+		for i := range c.MCP {
+			s := &c.MCP[i]
+			if s.Name == "" || strings.ContainsAny(s.Name, ".\r\n") || seen[s.Name] || s.Command == "" {
+				return Config{}, errors.New("MCP 名称必须唯一、非空且不含点号或换行；command 不能为空")
+			}
+			seen[s.Name] = true
+		}
+	}
+	return c, nil
+}
+
+const handshakeTimeout = 20 * time.Second
+const stopTimeout = 5 * time.Second
+
+// A peer is owned by one UI conversation. Protocol-specific IDs never leave it.
+type session struct {
+	rpc        *peer
+	serial     sync.Mutex
+	mu         sync.Mutex
+	sink       Sink
+	requestNum uint64
+	approvals  map[string]pendingApproval
+}
+
+type pendingApproval struct {
+	id      json.RawMessage
+	options map[string]any
+}
+
+func (s *session) Alive() bool {
+	select {
+	case <-s.rpc.done:
+		return false
+	default:
+		return true
+	}
+}
+func (s *session) Close() { s.rpc.close() }
+func (s *session) setSink(f Sink) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sink = f
+	if f == nil {
+		clear(s.approvals)
+	}
+}
+func (s *session) emit(e Event) {
+	s.mu.Lock()
+	f := s.sink
+	s.mu.Unlock()
+	if f != nil {
+		f(e)
+	}
+}
+func (s *session) ask(id json.RawMessage, title, detail string, options []Option, mappings map[string]any) bool {
+	s.mu.Lock()
+	f := s.sink
+	if f == nil {
+		s.mu.Unlock()
+		return false
+	}
+	if s.approvals == nil {
+		s.approvals = map[string]pendingApproval{}
+	}
+	s.requestNum++
+	key := fmt.Sprint(s.requestNum)
+	s.approvals[key] = pendingApproval{id, mappings}
+	s.mu.Unlock()
+	f(Event{Approval: &Approval{ID: key, Title: title, Detail: detail, Options: options}})
+	return true
+}
+func (s *session) Respond(id, option string) error {
+	s.mu.Lock()
+	pending, ok := s.approvals[id]
+	result, valid := pending.options[option]
+	if ok && valid {
+		delete(s.approvals, id)
+	}
+	s.mu.Unlock()
+	if !ok || !valid {
+		return errors.New("审批已结束或选项不可用")
+	}
+	return s.rpc.reply(pending.id, result)
+}

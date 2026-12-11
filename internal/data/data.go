@@ -1,0 +1,220 @@
+// Package data holds MYade's frontend models.
+package data
+
+import "myade/internal/icons"
+
+type Protocol string
+
+const (
+	ProtocolACP     Protocol = "ACP"
+	ProtocolJSONRPC Protocol = "JSON-RPC 2.0"
+	ProtocolRPCWeb  Protocol = "RPC-WS"
+)
+
+type Transport string
+
+const (
+	TransportStdio     Transport = "stdio"
+	TransportWebSocket Transport = "WebSocket"
+	TransportPipe      Transport = "Named Pipe"
+)
+
+type AgentStatus string
+
+const (
+	StatusReady    AgentStatus = "ready"
+	StatusSleeping AgentStatus = "sleeping"
+	StatusUnauth   AgentStatus = "unauth"
+	StatusOffline  AgentStatus = "offline"
+)
+
+type PermissionMode string
+
+const (
+	PermissionSupervised PermissionMode = "supervised"
+	PermissionAuto       PermissionMode = "auto"
+	PermissionPlan       PermissionMode = "plan"
+)
+
+type Agent struct {
+	ID           string
+	Name         string
+	ShortName    string
+	Icon         icons.AgentKey
+	Color        string
+	Protocol     Protocol
+	Transport    Transport
+	Version      string
+	BinaryPath   string
+	LaunchArgs   string
+	DefaultModel string
+	LatencyMs    int
+	Status       AgentStatus
+	Enabled      bool
+	Capabilities []string
+	Tagline      string
+}
+
+type ToolStep struct {
+	ID         string
+	Kind       string // read | edit | canvas | shell | search
+	Label      string
+	Detail     string
+	DurationMs int
+	Status     string // done | running
+}
+
+type PermissionRequest struct {
+	ID      string
+	Title   string
+	Command string
+	Reason  string
+	Status  string // pending | approved | rejected
+}
+
+type Attachment struct {
+	ID    string
+	Kind  string // canvas | file | element | terminal
+	Path  string
+	Label string
+	Meta  string
+}
+
+type CanvasBadge struct {
+	Label     string
+	NodeCount int
+}
+
+type Message struct {
+	ID          string
+	Role        string // user | agent | system
+	AgentID     string
+	Content     string
+	Timestamp   string
+	ToolSteps   []ToolStep
+	Permission  *PermissionRequest
+	Attachments []Attachment
+	CanvasBadge *CanvasBadge
+	Turn        *Turn `json:"Turn,omitempty"`
+}
+
+type CanvasItem struct {
+	ID       string
+	Kind     string // ui-card | note | palette | callout
+	X, Y, W  float32
+	Title    string
+	Subtitle string
+	Color    string
+	Accent   string
+	Tag      string
+	Swatches []string
+}
+
+type StrokePoint struct{ X, Y float32 }
+
+type CanvasStroke struct {
+	ID     string
+	Points []StrokePoint
+	Color  string
+	Width  float32
+}
+
+type DiffLine struct {
+	Type string // ctx | add | del
+	Code string
+}
+
+type DiffFile struct {
+	ID      string
+	Path    string
+	Added   int
+	Removed int
+	Status  string // modified | applied | reverted
+	Lines   []DiffLine
+}
+
+type RpcPacket struct {
+	ID        string
+	Time      string
+	Direction string // out | in
+	AgentID   string
+	Protocol  Protocol
+	Method    string
+	LatencyMs int
+	Payload   string // pretty-printed JSON
+}
+
+type Conversation struct {
+	Model, Effort  string
+	PermissionMode PermissionMode
+	Archived       bool
+	ID             string
+	ProjectID      string
+	Title          string
+	AgentID        string
+	IsRunning      bool
+	Pinned         bool
+	UpdatedAt      string
+	Messages       []Message
+	CanvasItems    []CanvasItem
+	CanvasStrokes  []CanvasStroke
+	Diffs          []DiffFile
+	RpcLog         []RpcPacket
+}
+
+type Project struct {
+	ID             string
+	Name           string
+	Path           string
+	Color          string
+	DefaultAgentID string
+	Expanded       bool
+}
+
+type FileNode struct {
+	ID       string
+	Name     string
+	Path     string
+	Kind     string // file | folder
+	Language string
+	Content  string
+	Children []FileNode
+}
+
+type TerminalLine struct {
+	ID   string
+	Kind string // cmd | out | ok | err | info | dim
+	Text string
+}
+
+type Toast struct {
+	ID   string
+	Text string
+	Tone string // neutral | success | accent | warn
+}
+
+type Extensions struct {
+	CanvasBridge        bool
+	AutoAttachSelection bool
+	RPCTimeoutMs        int
+	DefaultPermission   PermissionMode
+	AutoScanOnLaunch    bool
+	MinimizeToTray      bool
+}
+
+// Agents are the choices exposed by the offline session prototype, not installation results.
+var Agents = []Agent{
+	{ID: "codex", Name: "Codex", ShortName: "Codex", Icon: icons.AgentCodex, Color: "#10a37f", Protocol: ProtocolJSONRPC, Transport: TransportStdio, Enabled: true},
+	{ID: "claude-code", Name: "Claude Code", ShortName: "Claude", Icon: icons.AgentClaude, Color: "#d97757", Protocol: ProtocolACP, Transport: TransportStdio, Enabled: true},
+}
+
+var DefaultExtensions = Extensions{
+	CanvasBridge: true, AutoAttachSelection: true, RPCTimeoutMs: 15000,
+	DefaultPermission: PermissionSupervised, AutoScanOnLaunch: true, MinimizeToTray: true,
+}
+
+var CloseWindowToasts = []string{
+	"别点啦，这是网页预览，点了我也舍不得走。",
+	"已假装关闭了 0.01 秒，是不是很有仪式感？",
+	"真想收起来的话，可以试试左边的「—」最小化哦。",
+}

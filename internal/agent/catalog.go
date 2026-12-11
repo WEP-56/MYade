@@ -1,0 +1,50 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"slices"
+)
+
+// Settings is a per-turn patch. An empty field leaves the provider in control.
+type Settings struct{ Model, Effort string }
+
+type Effort struct{ ID, Label string }
+type Model struct {
+	ID, Label, DefaultEffort string
+	Efforts                  []Effort
+}
+type Catalog struct {
+	Current Settings
+	Models  []Model
+}
+
+// ConfigurableSession extends Session without changing existing drivers or callers.
+type ConfigurableSession interface {
+	Session
+	PromptWithSettings(context.Context, string, Settings, Sink) error
+}
+
+func (c Catalog) snapshot() *Catalog {
+	c.Models = slices.Clone(c.Models)
+	for i := range c.Models {
+		c.Models[i].Efforts = slices.Clone(c.Models[i].Efforts)
+	}
+	return &c
+}
+
+func (c Catalog) model(id string) (Model, bool) {
+	for _, model := range c.Models {
+		if model.ID == id {
+			return model, true
+		}
+	}
+	return Model{}, false
+}
+
+var errModel = errors.New("会话未提供所选模型")
+var errEffort = errors.New("所选模型未提供此推理强度")
+
+func (m Model) supports(effort string) bool {
+	return slices.ContainsFunc(m.Efforts, func(e Effort) bool { return e.ID == effort })
+}

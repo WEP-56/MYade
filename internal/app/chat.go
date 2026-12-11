@@ -1,0 +1,207 @@
+package app
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"myade/internal/data"
+	"myade/internal/design"
+	"myade/internal/icons"
+	"slices"
+	"strings"
+)
+
+type choice struct{ id, name string }
+
+var effortChoices = []choice{{"default", "默认"}, {"low", "低"}, {"medium", "中"}, {"high", "高"}}
+var permissionChoices = []choice{{string(data.PermissionSupervised), "默认审批"}, {string(data.PermissionPlan), "仅规划"}, {string(data.PermissionAuto), "完全访问"}}
+
+func modelChoices(id string) []choice {
+	models := []choice{{"default", "Agent 默认"}}
+	switch id {
+	case "codex":
+		models = append(models, choice{"codex-family", "Codex 系列"}, choice{"general-family", "通用系列"})
+	case "claude-code":
+		models = append(models, choice{"sonnet", "Sonnet"}, choice{"opus", "Opus"}, choice{"haiku", "Haiku"})
+	}
+	return models
+}
+func choiceName(choices []choice, id string) string {
+	for _, x := range choices {
+		if x.id == id {
+			return x.name
+		}
+	}
+	return choices[0].name
+}
+
+func (a *App) chat(t design.Tokens) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Background(t.PaneMain), s.Radius(design.RadiusPane), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(s.Height(50), s.NoShrink(true), s.Padding(0, 16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.MinWidth(0), s.Grow(1)).Children(func() {
+				ui.Text(func() string {
+					if c := a.activeConversation(); c != nil {
+						return c.Title
+					}
+					return "新建会话"
+				}).Style(s.FontWeight(s.Semibold), s.FontSize(13), s.TextColor(t.TextPrimary), s.SingleLine(true))
+				ui.Show(func() bool { return a.activeConv.Get() != "" }, func() {
+					ui.Text(func() string { return a.activeProject().Name }).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.SingleLine(true))
+				})
+			})
+			ui.Show(func() bool { return !a.workspaceOpen.Get() }, func() {
+				iconButton(t, BtnGhost, BtnIconSM, icons.PanelRight, 15, "展开右侧面板", "展开右侧面板", a.toggleWorkspace)
+			})
+		})
+		if a.timelinePreview {
+			a.timelinePreviewBar(t)
+		}
+		ui.Show(func() bool { return a.activeConv.Get() == "" }, func() { a.welcome(t) }, func() { a.sessionBody(t) })
+		a.composer(t)
+	})
+}
+
+func (a *App) welcome(t design.Tokens) {
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(14), s.Padding(16)).Children(func() {
+		ui.Box().Style(s.Width(50), s.Height(50), s.Radius(15), s.Background(t.AccentSoft), s.TextColor(t.Accent), s.Align(s.Center), s.Justify(s.Center)).Children(func() { treeIcon(icons.SquareTerminal, 24) })
+		ui.Text("我们要构建什么？").Style(s.TextColor(t.TextPrimary), s.FontSize(27), s.FontWeight(s.Semibold))
+		ui.Text("选择工作区和 Agent，开始一段新会话。").Style(s.TextColor(t.TextSecondary), s.FontSize(13))
+	})
+}
+func (a *App) composer(t design.Tokens) {
+	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(700), s.MarginX(s.AutoMargin), s.Padding(0, 16, 22), s.NoShrink(true)).Children(func() {
+		ui.Show(func() bool { return a.activeConv.Get() == "" }, func() {
+			ui.Row().Style(s.MarginX(10), s.MarginBottom(4), s.Padding(4, 9), s.MinHeight(36), s.Align(s.Center), s.Gap(8), s.Background(t.Sunken), s.Radius(design.RadiusControl)).Children(func() {
+				a.workspacePicker(t)
+				ui.Text(func() string { return a.projectByID(a.draftProject.Get()).Path }).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0), s.Grow(1))
+			})
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 13, 10), s.Gap(8), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowCardHover)).Children(func() {
+			ui.Show(func() bool { c := a.activeConversation(); return c != nil && c.Archived }, func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(func() string {
+						if a.host != nil && a.historyOnly(a.activeConversation()) {
+							return "此历史会话已归档。恢复后可查看记录。"
+						}
+						return "此会话已归档。恢复后可继续记录内容。"
+					}).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0))
+					button(t, BtnSoft, BtnSM, func() { a.archiveConversation(a.activeConv.Peek(), false) }, func() { ui.Text("恢复会话") }).Label("恢复当前会话")
+				})
+			}, func() {
+				if a.host != nil {
+					ui.Show(func() bool { return a.historyOnly(a.activeConversation()) }, func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text("此会话仅供查看。请新建会话继续与 Agent 对话。").Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(t.TextSecondary))
+							button(t, BtnSoft, BtnSM, func() {
+								if c := a.activeConversation(); c != nil {
+									a.startNewSession(c.ProjectID)
+									a.changeDraftAgent(c.AgentID)
+								}
+							}, func() { ui.Text("新建会话") }).Label("在当前工作区新建会话")
+						})
+					})
+				} else {
+					a.composerIntent(t)
+					ui.ForStore(a.attachmentList, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(func() string { return att.Get().Label }).Style(s.FontSize(11), s.TextColor(t.Accent), s.SingleLine(true), s.MinWidth(0)).Tooltip(func() string { return att.Get().Path })
+							iconButton(t, BtnGhost, BtnIconSM, icons.X, 11, "移除附件", "移除附件", func() { a.removeAttachment(att.Peek().ID) })
+						})
+					})
+				}
+				input := ui.TextArea(a.draft).Placeholder(func() string {
+					if a.runningTurn() != nil {
+						if a.host != nil {
+							return "写下下一条消息，本轮结束后可发送…"
+						}
+						return "补充要求，调整本轮方向…"
+					}
+					if c := a.activeConversation(); c != nil {
+						if ag := a.agent(c.AgentID); ag != nil {
+							return "给 " + ag.Name + " 留个话…"
+						}
+					}
+					if ag := a.agent(a.draftAgent.Get()); ag != nil {
+						return "给 " + ag.Name + " 留个话…"
+					}
+					return "说说你想做什么…"
+				}).OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEnter && k.Mods&ui.Shift == 0 {
+						if a.host == nil || (a.runningTurn() == nil && !a.historyOnly(a.activeConversation())) {
+							a.submit()
+						}
+						return true
+					}
+					return false
+				}).Label("会话内容").Ref(&a.composerInput).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(56), s.MinHeight(0), s.Padding(3, 4), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(13.5), s.TextColor(t.TextPrimary), s.PlaceholderColor(t.TextMuted))
+				if a.host != nil {
+					input.Disabled(func() bool { return a.historyOnly(a.activeConversation()) })
+				}
+				a.composerToolbar(t)
+			})
+		})
+		if a.host == nil {
+			caption := "本地原型 · 不会连接或启动 Agent"
+			if a.timelinePreview {
+				caption = "离线演练 · 不会执行操作或发送消息"
+			}
+			ui.Text(caption).Style(s.AlignSelf(s.Center), s.MarginTop(9), s.FontSize(11), s.TextColor(t.TextMuted))
+		}
+	})
+}
+
+func (a *App) workspacePicker(t design.Tokens) {
+	open := ui.NewSignal(false)
+	anchor := ui.ButtonBase().Style(pickerStyle(t), s.MaxWidth(205), s.NoShrink(true)).Label("选择工作区").Tooltip(func() string {
+		if p := a.projectByID(a.draftProject.Get()); p.ID != "" {
+			return p.Path
+		}
+		return "选择工作区"
+	}).OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
+		treeIcon(icons.Folder, 14)
+		ui.Text(func() string {
+			if p := a.projectByID(a.draftProject.Get()); p.ID != "" {
+				return p.Name
+			}
+			return "选择工作区"
+		}).Style(s.SingleLine(true), s.MinWidth(0))
+		treeIcon(icons.ChevronDown, 11)
+	})
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		panel.Style(menuStyle(t), s.Width(286), s.Gap(5))
+		q := ui.NewSignal("")
+		ui.TextInput(q).Placeholder("搜索项目名称或路径").Label("搜索工作区").AutoFocus().Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 9), s.FontSize(12), s.Background(t.Sunken), s.TextColor(t.TextPrimary), s.Radius(7))
+		rows := ui.NewMemoFunc(func() []data.Project {
+			needle := strings.ToLower(strings.TrimSpace(q.Get()))
+			var out []data.Project
+			for _, p := range a.projectList() {
+				if strings.Contains(strings.ToLower(p.Name+" "+p.Path), needle) {
+					out = append(out, p)
+				}
+			}
+			return out
+		}, slices.Equal)
+		ui.Column().Style(s.MaxHeight(202), s.Width(s.Fill), s.Overflow(s.Scroll)).Children(func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+				ui.Text(func() string {
+					if len(a.projectList()) == 0 {
+						return "还没有添加工作区"
+					}
+					return "没有匹配的工作区"
+				}).Style(s.Padding(7, 9), s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+			ui.ForStore(rows.Get, func(p data.Project) string { return p.ID }, func(p *ui.Store[data.Project]) {
+				id := p.Peek().ID
+				ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label(func() string { return "选择：" + p.Get().Name }).Tooltip(func() string { return p.Get().Path }).OnClick(func() { a.draftProject.Set(id); open.Set(false) }).Children(func() {
+					treeIcon(icons.Folder, 14)
+					ui.Text(func() string { return p.Get().Name }).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					ui.Show(func() bool { return a.draftProject.Get() == id }, func() { treeIcon(icons.Check, 13) })
+				})
+			})
+		})
+		ui.ButtonBase().Style(treeRowStyle(t, 33, 9), s.TextColor(t.Accent)).Label("添加本地项目").OnClick(func() { open.Set(false); a.openProjectDialog() }).Children(func() { treeIcon(icons.FolderPlus, 15); ui.Text("添加本地项目") })
+	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
+}
+
+func pickerStyle(t design.Tokens) s.Attr {
+	return s.Of(s.Height(29), s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Radius(7), s.FontSize(11.5), s.TextColor(t.TextPrimary), s.Hover(s.Background(t.SurfaceHover)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(t.Accent)), s.Cursor(s.CursorPointer))
+}

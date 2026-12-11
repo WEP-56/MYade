@@ -1,0 +1,553 @@
+// Package app is the MYade window: its state, its shell and its panes.
+package app
+
+import (
+	"slices"
+	"time"
+
+	"myade/internal/agent"
+	"myade/internal/data"
+	"myade/internal/design"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// Fixed measures of the shell.
+const (
+	titleBarHeight = 42
+	minChatWidth   = 300
+	minWorkspace   = 380
+	minMainWidth   = minChatWidth + minWorkspace + design.PaneGap
+	minSideWidth   = 206
+	maxSideWidth   = 340
+)
+
+// App is the state of the window. Its signals are made outside the view,
+// so they belong to no element and every part of the view shares them.
+type App struct {
+	win           *mygo.Window
+	host          conversationHost
+	post          func(func())
+	liveIDs       map[string]bool
+	catalogs      map[string]*agent.Catalog
+	agentRev      *ui.Signal[int]
+	installations map[string]*inspectionState
+	closed        bool
+
+	appearance *ui.Signal[design.Appearance]
+	extensions *ui.Signal[data.Extensions]
+
+	agents   []data.Agent
+	projects []data.Project
+	projRev  *ui.Signal[int]
+	convs    []data.Conversation
+	convRev  *ui.Signal[int]
+
+	activeConv, draftProject, draftAgent, draftModel, draftEffort *ui.Signal[string]
+	permission                                                    *ui.Signal[data.PermissionMode]
+	draft                                                         *ui.Signal[string]
+	attachments                                                   []data.Attachment
+	attachRev                                                     *ui.Signal[int]
+	seq                                                           int
+	addProjectOpen, renameOpen                                    *ui.Signal[bool]
+	projectName, projectPath, projectError, renameText            *ui.Signal[string]
+	renameKind, renameID                                          string
+	pickDirectory                                                 func() (string, error)
+	local                                                         *localStore
+
+	timelinePreview bool
+	editMessage     *ui.Signal[string]
+	composerInput   ui.Element
+
+	draftCanvas  []data.CanvasItem
+	draftStrokes []data.CanvasStroke
+
+	leftOpen        *ui.Signal[bool]
+	leftWidth       *ui.Signal[float32]
+	workspaceOpen   *ui.Signal[bool]
+	tabs            []string
+	tabRev          *ui.Signal[int]
+	activeTab       *ui.Signal[string]
+	addTabOpen      *ui.Signal[bool]
+	workspaceWidth  *ui.Signal[float32]
+	mainWidth       *ui.Signal[float32]
+	resizing        *ui.Signal[string] // "", "sidebar" or "chat"
+	minimized       *ui.Signal[bool]
+	floating        *ui.Signal[bool] // the window is not maximized
+	floatingPreview *ui.Signal[bool] // preview setting shown in Appearance
+
+	// The design canvas of the workspace.
+	canvasTool    *ui.Signal[string] // select | hand | frame | note | pen
+	canvasMode    *ui.Signal[string] // design | interact
+	canvasZoom    *ui.Signal[float32]
+	canvasPanX    *ui.Signal[float32]
+	canvasPanY    *ui.Signal[float32]
+	canvasSel     *ui.Signal[string] // the item chosen
+	canvasEdit    *ui.Signal[string] // the item whose title is being written
+	canvasDrag    *ui.Signal[string] // the item being dragged
+	canvasPanning *ui.Signal[bool]
+	canvasPulse   *ui.Signal[string] // the item clicked in interact mode
+	canvasTitle   *ui.Signal[string] // the title being written
+	canvasRev     *ui.Signal[int]    // the items or the strokes changed
+	canvasHistRev *ui.Signal[int]    // the history changed
+	versionsOpen  *ui.Signal[bool]
+	canvasPast    []canvasSnap
+	canvasFuture  []canvasSnap
+
+	hubOpen      *ui.Signal[bool]
+	settingsOpen *ui.Signal[bool]
+	settingsTab  *ui.Signal[string]
+	commandOpen  *ui.Signal[bool]
+
+	toasts   []data.Toast
+	toastRev *ui.Signal[int]
+
+	closeCount  int
+	toggleTimer func()
+}
+
+// New makes the empty prototype, without a persistent storage backend.
+func New() *App {
+	a := &App{
+		appearance: ui.NewSignal(design.DefaultAppearance),
+		extensions: ui.NewSignal(data.DefaultExtensions),
+
+		liveIDs: make(map[string]bool), catalogs: make(map[string]*agent.Catalog),
+		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
+		agents:  append([]data.Agent(nil), data.Agents...),
+		projRev: ui.NewSignal(0),
+		convRev: ui.NewSignal(0),
+
+		activeConv: ui.NewSignal(""), draftProject: ui.NewSignal(""), draftAgent: ui.NewSignal("codex"), draftModel: ui.NewSignal("default"), draftEffort: ui.NewSignal("default"), permission: ui.NewSignal(data.PermissionSupervised), draft: ui.NewSignal(""), attachRev: ui.NewSignal(0),
+		addProjectOpen: ui.NewSignal(false), renameOpen: ui.NewSignal(false), projectName: ui.NewSignal(""), projectPath: ui.NewSignal(""), projectError: ui.NewSignal(""), renameText: ui.NewSignal(""),
+		leftOpen:        ui.NewSignal(true),
+		leftWidth:       ui.NewSignal(float32(250)),
+		workspaceOpen:   ui.NewSignal(false),
+		tabs:            []string{"browser", "files", "design"},
+		tabRev:          ui.NewSignal(0),
+		activeTab:       ui.NewSignal("design"),
+		addTabOpen:      ui.NewSignal(false),
+		workspaceWidth:  ui.NewSignal(float32(430)),
+		mainWidth:       ui.NewSignal(float32(0)),
+		resizing:        ui.NewSignal(""),
+		minimized:       ui.NewSignal(false),
+		floating:        ui.NewSignal(true),
+		floatingPreview: ui.NewSignal(true),
+
+		canvasTool:    ui.NewSignal("select"),
+		canvasMode:    ui.NewSignal("design"),
+		canvasZoom:    ui.NewSignal(float32(1)),
+		canvasPanX:    ui.NewSignal(float32(0)),
+		canvasPanY:    ui.NewSignal(float32(0)),
+		canvasSel:     ui.NewSignal(""),
+		canvasEdit:    ui.NewSignal(""),
+		canvasDrag:    ui.NewSignal(""),
+		canvasPanning: ui.NewSignal(false),
+		canvasPulse:   ui.NewSignal(""),
+		canvasTitle:   ui.NewSignal(""),
+		canvasRev:     ui.NewSignal(0),
+		canvasHistRev: ui.NewSignal(0),
+		versionsOpen:  ui.NewSignal(false),
+
+		hubOpen:      ui.NewSignal(false),
+		settingsOpen: ui.NewSignal(false),
+		settingsTab:  ui.NewSignal("appearance"),
+		commandOpen:  ui.NewSignal(false),
+
+		toastRev:    ui.NewSignal(0),
+		editMessage: ui.NewSignal(""),
+	}
+	a.pickDirectory = a.nativeProjectFolder
+	return a
+}
+
+// SetWindow gives the app the window its title bar drives.
+func (a *App) SetWindow(w *mygo.Window) { a.win = w }
+
+// SetFloating tells the app whether the window floats or fills the screen.
+func (a *App) SetFloating(v bool) { a.floating.Set(v) }
+
+// The lists change as a whole, so each has a revision every read follows.
+
+func (a *App) agentList() []data.Agent           { return a.agents }
+func (a *App) projectList() []data.Project       { a.projRev.Get(); return a.projects }
+func (a *App) convList() []data.Conversation     { a.convRev.Get(); return a.convs }
+func (a *App) attachmentList() []data.Attachment { a.attachRev.Get(); return a.attachments }
+func (a *App) tabList() []string                 { a.tabRev.Get(); return a.tabs }
+func (a *App) toastList() []data.Toast           { a.toastRev.Get(); return a.toasts }
+
+func (a *App) bump(rev *ui.Signal[int]) { rev.Update(func(n int) int { return n + 1 }) }
+
+// Agent returns the agent of an id, or nil.
+func (a *App) agent(id string) *data.Agent {
+	for i := range a.agents {
+		if a.agents[i].ID == id {
+			return &a.agents[i]
+		}
+	}
+	return nil
+}
+
+// activeConversation returns the conversation on screen, or nil for a draft.
+func (a *App) activeConversation() *data.Conversation {
+	a.convRev.Get()
+	id := a.activeConv.Get()
+	if id == "" {
+		return nil
+	}
+	for i := range a.convs {
+		if a.convs[i].ID == id {
+			return &a.convs[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) activeProjectID() string {
+	if c := a.activeConversation(); c != nil {
+		return c.ProjectID
+	}
+	return a.draftProject.Get()
+}
+func (a *App) activeProject() data.Project { return a.projectByID(a.activeProjectID()) }
+func (a *App) currentAgent() *data.Agent {
+	if c := a.activeConversation(); c != nil {
+		return a.agent(c.AgentID)
+	}
+	return a.agent(a.draftAgent.Get())
+}
+
+func (a *App) canvasItems() []data.CanvasItem {
+	a.canvasRev.Get()
+	if c := a.activeConversation(); c != nil {
+		return c.CanvasItems
+	}
+	return a.draftCanvas
+}
+
+func (a *App) canvasStrokes() []data.CanvasStroke {
+	a.canvasRev.Get()
+	if c := a.activeConversation(); c != nil {
+		return c.CanvasStrokes
+	}
+	return a.draftStrokes
+}
+
+func (a *App) diffs() []data.DiffFile {
+	if c := a.activeConversation(); c != nil {
+		return c.Diffs
+	}
+	return nil
+}
+
+func (a *App) rpcLog() []data.RpcPacket {
+	if c := a.activeConversation(); c != nil {
+		return c.RpcLog
+	}
+	return nil
+}
+
+// View is what the window shows. The whole interface is made anew when
+// the appearance changes, as the colours of hover and pressed states are
+// constants.
+func (a *App) View() {
+	c := ui.Current()
+	a.post = c.Post
+	vibrant := c.Vibrancy()
+	ui.Effect(func() {
+		ap := a.appearance.Get()
+		if a.win != nil {
+			if ap.Material == design.MaterialMica {
+				a.win.SetVibrancy(mygo.VibrancyMica)
+			} else {
+				a.win.SetVibrancy(mygo.VibrancyNone)
+			}
+		}
+	})
+	ui.DynamicOn(a.appearance.Get, func(ap design.Appearance) {
+		t := design.Derive(ap)
+		background := func() s.Color {
+			if ap.Material == design.MaterialMica && vibrant.Get() {
+				return s.Transparent
+			}
+			return t.Shell
+		}
+		c.Root().Style(s.Background(background))
+		ui.Themed(func() *ui.Theme {
+			theme := design.Theme(t)
+			if ap.Material == design.MaterialMica && vibrant.Get() {
+				theme.Background = s.Transparent
+			}
+			return theme
+		}).Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(background),
+			s.Font(t.UIFont), s.FontSize(t.BaseFontSize()),
+			s.TextColor(t.TextPrimary),
+		).Children(func() {
+			ui.Show(func() bool {
+				return ap.Material == design.MaterialMica && vibrant.Get()
+			}, func() {
+				micaFrameTint(t)
+				micaGlowLayer(t)
+			})
+			a.shell(t, ap)
+		})
+	})
+}
+
+// micaFrameTint lightens the Mica surface visible through the custom frame.
+func micaFrameTint(t design.Tokens) {
+	color := s.RGBA(t.Shell.R, t.Shell.G, t.Shell.B, 0.88)
+	if t.IsDark {
+		color = s.RGBA(t.Shell.R, t.Shell.G, t.Shell.B, 0.58)
+	}
+	ui.Box().Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0),
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(color),
+	)
+}
+
+// micaGlowLayer paints the two accent glows from the preview over the
+// Windows Mica surface, while leaving the native backdrop visible.
+func micaGlowLayer(t design.Tokens) {
+	ui.Box().Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0),
+		s.Width(s.Fill), s.Height(s.Fill),
+		ui.GradientFill(ui.RadialGradient{
+			Center: ui.Point{X: 0.12, Y: 0.08},
+			Stops:  []ui.GradientStop{{Color: t.MicaGlow1, At: 0}, {Color: s.Transparent, At: 1}},
+		}),
+	)
+	ui.Box().Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0),
+		s.Width(s.Fill), s.Height(s.Fill),
+		ui.GradientFill(ui.RadialGradient{
+			Center: ui.Point{X: 0.88, Y: 0.92},
+			Stops:  []ui.GradientStop{{Color: t.MicaGlow2, At: 0}, {Color: s.Transparent, At: 1}},
+		}),
+	)
+}
+
+// shell is the window: the title bar over the three panes.
+func (a *App) shell(t design.Tokens, ap design.Appearance) {
+	ui.Shortcut(ui.Ctrl, ui.KeyK, func() { a.commandOpen.Set(true) })
+	ui.Shortcut(ui.Ctrl, ui.KeyComma, func() { a.settingsOpen.Set(true) })
+	ui.Shortcut(ui.Ctrl, ui.KeyN, func() { a.startNewSession(a.activeProjectID()) })
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyA, func() { a.archiveConversation(a.activeConv.Peek(), true) })
+	ui.Shortcut(ui.Ctrl, ui.KeyBackslash, func() { a.leftOpen.Update(func(v bool) bool { return !v }) })
+	ui.Shortcut(ui.Ctrl, ui.KeyPeriod, a.toggleWorkspace)
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.titleBar(t)
+
+		ui.Row().Style(
+			s.Grow(1), s.MinHeight(0),
+			s.Align(s.Stretch),
+			s.Padding(3, design.PaneGap, design.PaneGap, design.PaneGap),
+		).Children(func() {
+			a.leftPane(t)
+			a.sideHandle(t)
+			a.mainPane(t)
+		})
+	})
+
+	a.toastLayer(t)
+	a.overlays(t)
+	_ = ap
+}
+
+// leftPane is the project tree; its width springs between nothing and
+// what the user dragged it to.
+func (a *App) leftPane(t design.Tokens) {
+	ui.Box().Style(
+		s.Width(func() s.Length {
+			if a.leftOpen.Get() {
+				return s.Px(a.leftWidth.Get())
+			}
+			return s.Px(0)
+		}),
+		s.Height(s.Fill),
+		s.NoShrink(true),
+		s.Overflow(s.Clip),
+		ui.Animate(&ui.Transition{Size: true, Animation: bouncy}),
+	).Children(func() {
+		ui.Box().Style(s.Width(func() s.Length { return s.Px(a.leftWidth.Get()) }), s.Height(s.Fill)).Children(func() {
+			a.sidebar(t)
+		})
+	})
+}
+
+// mainPane is the fused surface the chat and the workspace share.
+func (a *App) mainPane(t design.Tokens) {
+	var main ui.Element
+	ui.Box().Ref(&main).Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+		s.Direction(s.Horizontal), s.Align(s.Stretch),
+		s.Background(t.PaneMain),
+		s.Radius(design.RadiusPane),
+		s.Shadow(t.ShadowPane),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		a.chatPane(t)
+		a.chatHandle(t)
+		a.workspacePane(t)
+	})
+
+	// The chat column animates between its own width and the whole pane,
+	// which it needs to know in DIPs.
+	ui.Watch(func() ui.Size { return main.Size().Get() }, func(v, prev ui.Size) {
+		if v.Width != prev.Width {
+			a.mainWidth.Set(v.Width)
+		}
+	})
+}
+
+// chatPane is the flexible conversation column. It absorbs the space left
+// after the project tree and the user's chosen workspace width.
+func (a *App) chatPane(t design.Tokens) {
+	ui.Box().Style(
+		s.Grow(1), s.Basis(s.Px(0)), s.MinWidth(minChatWidth),
+		s.Height(s.Fill), s.Overflow(s.Clip),
+		ui.Animate(&ui.Transition{Size: true, Animation: chatSpring}),
+	).Children(func() {
+		a.chat(t)
+	})
+}
+
+func (a *App) effectiveWorkspaceWidth() float32 {
+	w := a.workspaceWidth.Get()
+	if m := a.mainWidth.Get(); m > 0 {
+		w = min(w, max(minWorkspace, m-minChatWidth-design.PaneGap))
+	}
+	return w
+}
+
+// workspacePane is the tabbed side of the main pane.
+func (a *App) workspacePane(t design.Tokens) {
+	ui.Show(a.workspaceOpen.Get, func() {
+		ui.Box().Style(
+			s.Width(func() s.Length { return s.Px(a.effectiveWorkspaceWidth()) }), s.MinWidth(minWorkspace), s.NoShrink(true), s.Height(s.Fill),
+			s.Enter(s.Opacity(0)),
+			s.Exit(s.Opacity(0)),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond}}),
+		).Children(func() {
+			a.workspace(t)
+		})
+	})
+}
+
+// sideHandle and chatHandle are the invisible gaps that resize a pane:
+// a short pill shows in them while the pointer rests or drags.
+func (a *App) sideHandle(t design.Tokens) {
+	ui.Show(a.leftOpen.Get, func() {
+		a.resizeHandle(t, "sidebar", func(dx float32) {
+			maxWidth := min(maxSideWidth, max(minSideWidth, a.leftWidth.Peek()+a.mainWidth.Peek()-minMainWidth))
+			a.leftWidth.Set(clampF(a.leftWidth.Peek()+dx, minSideWidth, maxWidth))
+		})
+	})
+}
+
+func (a *App) chatHandle(t design.Tokens) {
+	ui.Show(a.workspaceOpen.Get, func() {
+		a.resizeHandle(t, "chat", func(dx float32) {
+			maxWidth := max(minWorkspace, a.mainWidth.Peek()-minChatWidth-design.PaneGap)
+			a.workspaceWidth.Set(clampF(a.workspaceWidth.Peek()-dx, minWorkspace, maxWidth))
+		})
+	})
+}
+
+func (a *App) resizeHandle(t design.Tokens, which string, move func(dx float32)) {
+	var at float32
+	var dragging bool
+	ui.Box().Group().Style(
+		s.Width(design.PaneGap), s.Height(s.Fill), s.NoShrink(true),
+		s.Cursor(s.CursorResizeEW),
+	).OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			dragging, at = true, ev.Window.X
+			a.resizing.Set(which)
+		case ui.PointerMove:
+			if dragging && ev.Button == 0 {
+				move(ev.Window.X - at)
+				at = ev.Window.X
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging = false
+			a.resizing.Set("")
+		}
+	}).Children(func() {
+		// The pill is 3 by 36 DIPs, in the middle of the gap.
+		ui.Box().Style(
+			s.Width(3), s.Height(36),
+			s.Radius(2),
+			s.Background(func() s.Color {
+				if a.resizing.Get() == which {
+					return t.Accent
+				}
+				return t.TextMuted
+			}),
+			s.Opacity(0),
+			s.GroupHover(s.Opacity(1)),
+			ui.Animate(&ui.Transition{Animation: ui.Smooth}),
+		)
+	})
+}
+
+func clampF(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
+
+// The workspace's tabs.
+
+// openWorkspaceTab shows a tab of the workspace, adding it when it is new.
+func (a *App) openWorkspaceTab(kind string) {
+	a.tabRev.Get()
+	if !slices.Contains(a.tabs, kind) {
+		a.tabs = append(a.tabs, kind)
+		a.bump(a.tabRev)
+	}
+	a.activeTab.Set(kind)
+	a.workspaceOpen.Set(true)
+}
+
+// closeWorkspaceTab takes a tab away; the workspace folds when it was the
+// last one.
+func (a *App) closeWorkspaceTab(kind string) {
+	a.tabRev.Get()
+	idx := slices.Index(a.tabs, kind)
+	next := make([]string, 0, len(a.tabs))
+	for _, tab := range a.tabs {
+		if tab != kind {
+			next = append(next, tab)
+		}
+	}
+	a.tabs = next
+	a.bump(a.tabRev)
+	if len(next) == 0 {
+		a.workspaceOpen.Set(false)
+		return
+	}
+	if a.activeTab.Peek() == kind {
+		a.activeTab.Set(next[min(max(idx-1, 0), len(next)-1)])
+	}
+}
+
+// toggleWorkspace folds the workspace away or brings it back.
+func (a *App) toggleWorkspace() {
+	if a.workspaceOpen.Peek() {
+		a.workspaceOpen.Set(false)
+		return
+	}
+	if len(a.tabList()) == 0 {
+		a.tabs = []string{"design"}
+		a.bump(a.tabRev)
+		a.activeTab.Set("design")
+	}
+	a.workspaceOpen.Set(true)
+}

@@ -1,0 +1,76 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"myade/internal/data"
+)
+
+// Port of Paseo's tool-calls/detail-level overview projection: consecutive
+// activities share the first item's ID; all other entries break the run.
+type timelineRow struct {
+	id      string
+	entries []data.TimelineEntry
+}
+
+func timelineRows(entries []data.TimelineEntry) []timelineRow {
+	rows := make([]timelineRow, 0, len(entries))
+	for i := 0; i < len(entries); {
+		end := i + 1
+		if entries[i].Kind == data.EntryActivity {
+			for end < len(entries) && entries[end].Kind == data.EntryActivity {
+				end++
+			}
+		}
+		rows = append(rows, timelineRow{entries[i].ID, entries[i:end]})
+		i = end
+	}
+	return rows
+}
+
+func activitySummary(entries []data.TimelineEntry) string {
+	counts := make(map[data.ActivityKind]int)
+	var kinds []data.ActivityKind
+	for _, entry := range entries {
+		kind := entry.Activity
+		if activityName(kind) == "" {
+			kind = ""
+		}
+		if counts[kind] == 0 {
+			kinds = append(kinds, kind)
+		}
+		counts[kind]++
+	}
+	labels := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		name := activityName(kind)
+		if name == "" {
+			name = "工具操作"
+		}
+		if count := counts[kind]; count > 1 {
+			name = fmt.Sprintf("%s %d 次", name, count)
+		}
+		labels = append(labels, name)
+	}
+	return strings.Join(labels, " · ")
+}
+
+func activityName(kind data.ActivityKind) string {
+	switch kind {
+	case data.ActivityRead:
+		return "读取文件"
+	case data.ActivityCommand:
+		return "运行命令"
+	case data.ActivitySearch:
+		return "搜索"
+	case data.ActivityEdit:
+		return "编辑文件"
+	case data.ActivityImage:
+		return "查看图片"
+	case data.ActivityThought:
+		return "思考"
+	default:
+		return ""
+	}
+}
