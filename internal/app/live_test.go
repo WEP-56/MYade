@@ -137,6 +137,7 @@ func TestLiveFollowUp(t *testing.T) {
 	v.visible(t, "等待回答", false)
 	v.visible(t, "提交回答", true)
 	v.click(t, "正常")
+	v.click(t, "提交回答")
 	select {
 	case got := <-v.host.responses:
 		if got[0] != run.id || got[1] != "steer" || !strings.Contains(got[2], "显示正常吗？\n正常") {

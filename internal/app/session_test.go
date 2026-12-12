@@ -246,6 +246,7 @@ func TestOfflineSessionFlow(t *testing.T) {
 			advance()
 		}
 	}
+	click("打开 设计画布")
 	click("便签")
 	click("添加附件")
 	click("引用设计画布")

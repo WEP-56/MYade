@@ -1,8 +1,11 @@
 /build/
 /.mygo/
+/myade
+/*.test
+/*.test.exe
+/coverage.out
 mygo_windows_*.syso
-/example/paseo/
-/example/enowx/
+/example/
 /.zcode/
 /.codex/
 /.idea/
@@ -18,7 +21,9 @@ node_modules/
 *.exe
 *.msi
 *.pfx
+*.p12
 *.pem
 *.key
 *.log
 sessions.json
+.sessions-*.tmp

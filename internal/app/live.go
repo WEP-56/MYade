@@ -250,6 +250,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						}
 					case e.Usage != nil:
 						a.usage[id] = *e.Usage
+						turn.TotalTokens = e.Usage.Total
+						turn.ContextUsed, turn.ContextWindow = e.Usage.ContextUsed, e.Usage.ContextWindow
 					case e.Notice != "":
 						turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("notice"), Kind: data.EntryNotice, Title: e.Notice})
 					case e.Catalog != nil:
@@ -263,7 +265,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						i := slices.IndexFunc(turn.Entries, func(e data.TimelineEntry) bool { return e.ID == id })
 						if i < 0 {
 							i = len(turn.Entries)
-							turn.Entries = append(turn.Entries, data.TimelineEntry{ID: id, Kind: data.EntryActivity})
+							turn.Entries = append(turn.Entries, data.TimelineEntry{ID: id, Kind: data.EntryActivity, StartedAt: time.Now()})
 						}
 						entry := &turn.Entries[i]
 						if work.Kind != "" {
@@ -277,6 +279,12 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						}
 						if work.Status != "" {
 							entry.ActivityStatus = work.Status
+							if workRunning(work.Status) && entry.StartedAt.IsZero() {
+								entry.StartedAt, entry.DurationMS = time.Now(), 0
+							} else if !workRunning(work.Status) && !entry.StartedAt.IsZero() {
+								entry.DurationMS = time.Since(entry.StartedAt).Milliseconds()
+								entry.StartedAt = time.Time{}
+							}
 						}
 					case e.WithdrawnApproval != "":
 						for i, entry := range turn.Entries {
@@ -300,7 +308,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 							entry.Placeholder, entry.Prefill, entry.Multiline = req.Input.Placeholder, req.Input.Prefill, req.Input.Multiline
 						}
 						for _, o := range req.Options {
-							entry.Choices = append(entry.Choices, data.TimelineChoice{ID: o.ID, Label: o.Label})
+							entry.Choices = append(entry.Choices, data.TimelineChoice{ID: o.ID, Label: o.Label, Allow: o.Allow})
 						}
 						turn.Entries = append(turn.Entries, entry)
 					case e.Text != "":
@@ -341,7 +349,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				t.State = data.TurnStopped
 			} else if err != nil {
 				t.State = data.TurnFailed
-				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("error"), Kind: data.EntryNotice, Title: err.Error()})
+				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("error"), Kind: data.EntryNotice, Title: err.Error(), Card: &data.CardDetail{Kind: "error"}})
 			}
 			row.Turn = t
 			a.bump(a.convRev)
@@ -358,7 +366,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if cfg.Effort == "default" {
 		cfg.Effort = ""
 	}
-	m.Turn = &data.Turn{State: data.TurnRunning}
+	m.Turn = &data.Turn{State: data.TurnRunning, StartedAt: started}
 	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Settings: cfg}
 	if len(c.Messages) > 0 {
 		snapshot := *c
@@ -406,9 +414,12 @@ func settledTurn(old *data.Turn, keepFollowUps bool) *data.Turn {
 	for i := range t.Entries {
 		entry := &t.Entries[i]
 		if entry.Kind == data.EntryActivity {
-			switch entry.ActivityStatus {
-			case "inProgress", "running", "in_progress", "pending":
+			if workRunning(entry.ActivityStatus) {
 				entry.ActivityStatus = "incomplete"
+				if !entry.StartedAt.IsZero() {
+					entry.DurationMS = time.Since(entry.StartedAt).Milliseconds()
+					entry.StartedAt = time.Time{}
+				}
 			}
 		}
 		if keepFollowUps && entry.FollowUp != "" {
@@ -521,7 +532,7 @@ func (a *App) respondTurn(message, request, option string) {
 	var label string
 	if oi >= 0 {
 		label = entry.Choices[oi].Label
-	} else if entry.Kind == data.EntryQuestion && (entry.FreeText || entry.MultiSelect) {
+	} else if entry.Kind == data.EntryQuestion && (entry.FreeText || entry.MultiSelect || option == "cancel") {
 		label = "已提交"
 		if option == "cancel" {
 			label = "已取消"

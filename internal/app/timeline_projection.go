@@ -18,8 +18,8 @@ func timelineRows(entries []data.TimelineEntry) []timelineRow {
 	rows := make([]timelineRow, 0, len(entries))
 	for i := 0; i < len(entries); {
 		end := i + 1
-		if entries[i].Kind == data.EntryActivity {
-			for end < len(entries) && entries[end].Kind == data.EntryActivity {
+		if isWork(entries[i]) {
+			for end < len(entries) && isWork(entries[end]) {
 				end++
 			}
 		}

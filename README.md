@@ -1,0 +1,19 @@
+# MYade
+
+MYade 是用 Go 和 MyGo 构建的原生桌面编程工作台。你可以按项目管理本机 AI 编程助手的会话，在对话中查看工具调用和审批请求，点击文件引用就能在右侧预览代码。
+
+右侧工作区还可以打开终端、浏览目录、逐个展开 Git 差异，并暂存和提交修改。
+
+## 本地运行
+
+安装 Go 1.27.3 或更高版本，在项目根目录运行 `go run .`。使用前请安装并配置所需的编程助手。Claude Code 还需先[构建 SDK 桥接程序](docs/02-agent-adapter-contract.md#4-构建与验证)。
+
+想先看看会话界面，可以运行 `go run . --timeline-preview` 离线体验。
+
+## 致谢
+
+感谢 [Paseo](https://github.com/getpaseo/paseo) 为多助手接入和会话管理提供参考，也感谢 [Kettu](https://github.com/KettuAI/Kettu) 在会话时间线、工具活动和交互设计上带来的启发。
+
+## 许可
+
+MYade 采用 [Apache License 2.0](LICENSE)。第三方内容详见[来源与许可说明](THIRD_PARTY_NOTICES.md)。

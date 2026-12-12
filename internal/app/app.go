@@ -3,7 +3,6 @@ package app
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"myade/internal/agent"
@@ -46,6 +45,7 @@ type App struct {
 	agentRev          *ui.Signal[int]
 	installations     map[string]*inspectionState
 	closed            bool
+	panelStates       map[string]*panelProjectState
 
 	appearance *ui.Signal[design.Appearance]
 	extensions *ui.Signal[data.Extensions]
@@ -78,13 +78,9 @@ type App struct {
 	leftOpen        *ui.Signal[bool]
 	leftWidth       *ui.Signal[float32]
 	workspaceOpen   *ui.Signal[bool]
-	tabs            []string
-	tabRev          *ui.Signal[int]
-	activeTab       *ui.Signal[string]
-	addTabOpen      *ui.Signal[bool]
 	workspaceWidth  *ui.Signal[float32]
 	mainWidth       *ui.Signal[float32]
-	resizing        *ui.Signal[string] // "", "sidebar" or "chat"
+	resizing        *ui.Signal[string] // Label of the active divider, or empty.
 	minimized       *ui.Signal[bool]
 	floating        *ui.Signal[bool] // the window is not maximized
 	floatingPreview *ui.Signal[bool] // preview setting shown in Appearance
@@ -126,7 +122,7 @@ func New() *App {
 		extensions: ui.NewSignal(data.DefaultExtensions),
 
 		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
-		probes: make(map[string]modelProbeState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
+		probes: make(map[string]modelProbeState), panelStates: make(map[string]*panelProjectState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
 		agents:  append([]data.Agent(nil), data.Agents...),
 		projRev: ui.NewSignal(0),
@@ -137,10 +133,6 @@ func New() *App {
 		leftOpen:        ui.NewSignal(true),
 		leftWidth:       ui.NewSignal(float32(250)),
 		workspaceOpen:   ui.NewSignal(false),
-		tabs:            []string{"browser", "files", "design"},
-		tabRev:          ui.NewSignal(0),
-		activeTab:       ui.NewSignal("design"),
-		addTabOpen:      ui.NewSignal(false),
 		workspaceWidth:  ui.NewSignal(float32(430)),
 		mainWidth:       ui.NewSignal(float32(0)),
 		resizing:        ui.NewSignal(""),
@@ -187,7 +179,6 @@ func (a *App) agentList() []data.Agent           { return a.agents }
 func (a *App) projectList() []data.Project       { a.projRev.Get(); return a.projects }
 func (a *App) convList() []data.Conversation     { a.convRev.Get(); return a.convs }
 func (a *App) attachmentList() []data.Attachment { a.attachRev.Get(); return a.attachments }
-func (a *App) tabList() []string                 { a.tabRev.Get(); return a.tabs }
 func (a *App) toastList() []data.Toast           { a.toastRev.Get(); return a.toasts }
 
 func (a *App) bump(rev *ui.Signal[int]) { rev.Update(func(n int) int { return n + 1 }) }
@@ -457,7 +448,7 @@ func (a *App) workspacePane(t design.Tokens) {
 // a short pill shows in them while the pointer rests or drags.
 func (a *App) sideHandle(t design.Tokens) {
 	ui.Show(a.leftOpen.Get, func() {
-		a.resizeHandle(t, "sidebar", func(dx float32) {
+		a.resizeHandle(t, "调整侧边栏宽度", func(dx float32) {
 			maxWidth := min(maxSideWidth, max(minSideWidth, a.leftWidth.Peek()+a.mainWidth.Peek()-minMainWidth))
 			a.leftWidth.Set(clampF(a.leftWidth.Peek()+dx, minSideWidth, maxWidth))
 		})
@@ -466,7 +457,7 @@ func (a *App) sideHandle(t design.Tokens) {
 
 func (a *App) chatHandle(t design.Tokens) {
 	ui.Show(a.workspaceOpen.Get, func() {
-		a.resizeHandle(t, "chat", func(dx float32) {
+		a.resizeHandle(t, "调整工作区宽度", func(dx float32) {
 			maxWidth := max(minWorkspace, a.mainWidth.Peek()-minChatWidth-design.PaneGap)
 			a.workspaceWidth.Set(clampF(a.workspaceWidth.Peek()-dx, minWorkspace, maxWidth))
 		})
@@ -476,7 +467,7 @@ func (a *App) chatHandle(t design.Tokens) {
 func (a *App) resizeHandle(t design.Tokens, which string, move func(dx float32)) {
 	var at float32
 	var dragging bool
-	ui.Box().Group().Style(
+	ui.Box().Group().Label(which).Style(
 		s.Width(design.PaneGap), s.Height(s.Fill), s.NoShrink(true),
 		s.Cursor(s.CursorResizeEW),
 	).OnPointer(func(ev ui.PointerEvent) {
@@ -516,51 +507,7 @@ func (a *App) resizeHandle(t design.Tokens, which string, move func(dx float32))
 
 func clampF(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
 
-// The workspace's tabs.
-
-// openWorkspaceTab shows a tab of the workspace, adding it when it is new.
-func (a *App) openWorkspaceTab(kind string) {
-	a.tabRev.Get()
-	if !slices.Contains(a.tabs, kind) {
-		a.tabs = append(a.tabs, kind)
-		a.bump(a.tabRev)
-	}
-	a.activeTab.Set(kind)
-	a.workspaceOpen.Set(true)
-}
-
-// closeWorkspaceTab takes a tab away; the workspace folds when it was the
-// last one.
-func (a *App) closeWorkspaceTab(kind string) {
-	a.tabRev.Get()
-	idx := slices.Index(a.tabs, kind)
-	next := make([]string, 0, len(a.tabs))
-	for _, tab := range a.tabs {
-		if tab != kind {
-			next = append(next, tab)
-		}
-	}
-	a.tabs = next
-	a.bump(a.tabRev)
-	if len(next) == 0 {
-		a.workspaceOpen.Set(false)
-		return
-	}
-	if a.activeTab.Peek() == kind {
-		a.activeTab.Set(next[min(max(idx-1, 0), len(next)-1)])
-	}
-}
-
-// toggleWorkspace folds the workspace away or brings it back.
+// Folding the pane leaves the current project's tabs and shell intact.
 func (a *App) toggleWorkspace() {
-	if a.workspaceOpen.Peek() {
-		a.workspaceOpen.Set(false)
-		return
-	}
-	if len(a.tabList()) == 0 {
-		a.tabs = []string{"design"}
-		a.bump(a.tabRev)
-		a.activeTab.Set("design")
-	}
-	a.workspaceOpen.Set(true)
+	a.workspaceOpen.Update(func(open bool) bool { return !open })
 }

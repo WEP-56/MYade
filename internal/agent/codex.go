@@ -378,7 +378,7 @@ func (s *codexSession) handle(m wire) {
 		if done == len(steps) {
 			status = "completed"
 		}
-		s.emit(Event{Activity: &Activity{ID: "plan:" + p.TurnID, Kind: "thought", Title: fmt.Sprintf("执行计划 %d/%d", done, len(steps)), Detail: strings.Join(steps, "\n"), Status: status}, Method: m.Method})
+		s.emit(Event{Activity: &Activity{ID: "plan:" + p.TurnID, Kind: "plan", Title: fmt.Sprintf("执行计划 %d/%d", done, len(steps)), Detail: strings.Join(steps, "\n"), Status: status}, Method: m.Method})
 		return
 	case "item/mcpToolCall/progress":
 		s.turnMu.Unlock()

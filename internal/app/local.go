@@ -104,6 +104,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.closePanelResources()
 	if a.startupCancel != nil {
 		a.startupCancel()
 	}

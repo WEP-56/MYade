@@ -93,6 +93,7 @@ type Message struct {
 	Role        string // user | agent | system
 	AgentID     string
 	HandoffFrom string `json:",omitempty"`
+	RetryOf     string `json:",omitempty"`
 	Unsent      bool   `json:",omitempty"`
 	Content     string
 	Timestamp   string

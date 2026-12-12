@@ -184,18 +184,6 @@ func (a *App) designTab(t design.Tokens) {
 	})
 }
 
-func (a *App) browserTab(t design.Tokens) {
-	panelEmpty(t, "浏览器未连接", "本轮不启动本地预览服务。")
-}
-func (a *App) filesTab(t design.Tokens) {
-	panelEmpty(t, "项目文件", "本轮仅登记工作区路径，不读取目录内容。")
-}
-func (a *App) gitTab(t design.Tokens) {
-	panelEmpty(t, "没有变更记录", "本轮不读取 Git 或生成模拟变更。")
-}
-func (a *App) terminalTab(t design.Tokens) {
-	panelEmpty(t, "终端未连接", "本轮不会启动 Shell 或运行命令。")
-}
 func panelEmpty(t design.Tokens, title, body string) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(16), s.Gap(6)).Children(func() {
 		ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(t.TextPrimary))

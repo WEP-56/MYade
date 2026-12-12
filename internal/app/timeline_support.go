@@ -1,0 +1,227 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"myade/internal/data"
+	"myade/internal/design"
+	"myade/internal/icons"
+)
+
+func workRunning(status string) bool {
+	switch status {
+	case "running", "inProgress", "in_progress", "pending":
+		return true
+	}
+	return false
+}
+
+func isWork(e data.TimelineEntry) bool {
+	return e.Kind == data.EntryActivity && e.Activity != data.ActivityPlan
+}
+
+func timelineWork(t design.Tokens, row *ui.Store[timelineRow], target func() string, isTarget func() bool, anchor func(ui.Element, string)) {
+	open := ui.NewSignal(false)
+	live := func() bool {
+		return len(row.Get().entries) > 0 && slices.ContainsFunc(row.Get().entries, func(e data.TimelineEntry) bool { return workRunning(e.ActivityStatus) })
+	}
+	label := func() string { return activitySummary(row.Get().entries) }
+
+	ui.Watch(isTarget, func(next, _ bool) {
+		if next {
+			open.Set(true)
+		}
+	})
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4)).Children(func() {
+		ui.ButtonBase().Label(func() string {
+			if open.Get() {
+				return "收起活动：" + label()
+			}
+			return "展开活动：" + label()
+		}).OnClick(func() { open.Set(!open.Peek()) }).Style(s.Width(s.Fill), s.Padding(4, 7), s.Gap(8), s.Align(s.Center), s.Radius(8), s.Hover(s.Background(t.SurfaceHover)), s.TextColor(t.TextSecondary)).Children(func() {
+			ui.Show(live, func() {
+				kind := row.Peek().entries[0].Activity
+				ui.DynamicOn(func() data.ActivityKind {
+					for _, entry := range row.Get().entries {
+						if workRunning(entry.ActivityStatus) {
+							return entry.Activity
+						}
+					}
+					return kind
+				}, func(kind data.ActivityKind) { phaseDots(t, kind) })
+			}, func() {
+				ui.DynamicOn(func() data.ActivityKind { return row.Get().entries[0].Activity }, func(kind data.ActivityKind) { treeIcon(activityIcon(kind), 13) })
+			})
+			ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.SingleLine(true))
+			ui.Text(func() string {
+				n := len(row.Get().entries)
+				if n > 1 {
+					return fmt.Sprint(n)
+				}
+				return ""
+			}).Style(s.FontSize(10), s.TextColor(t.TextMuted))
+			ui.Show(live, func() { ui.Text("进行中").Style(s.FontSize(10.5), s.TextColor(t.Accent)) })
+			ui.Show(open.Get, func() { treeIcon(icons.ChevronDown, 12) }, func() { treeIcon(icons.ChevronRight, 12) })
+		})
+		ui.Show(open.Get, func() {
+			ui.Column().Style(s.MarginLeft(10), s.PaddingLeft(9), s.BorderWidth(0, 0, 0, 1), s.BorderColor(t.SurfaceHover), s.Gap(4)).Children(func() {
+				ui.ForStore(func() []data.TimelineEntry { return row.Get().entries }, func(e data.TimelineEntry) string { return e.ID }, func(e *ui.Store[data.TimelineEntry]) {
+					line := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(3), s.Padding(5, 7), s.Radius(7), s.When(func() bool { return target() == e.Get().ID }, s.Background(t.AccentSoft))).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Show(func() bool {
+								return e.Get().ActivityStatus == "failed" || e.Get().ActivityStatus == "incomplete" || e.Get().ActivityStatus == "cancelled"
+							}, func() {
+								ui.Icon(icons.AlertCircle).Style(s.Width(13), s.Height(13), s.TextColor(t.StatusDanger))
+							}, func() {
+								ui.Show(func() bool { return workRunning(e.Get().ActivityStatus) }, func() {
+									phaseDots(t, e.Get().Activity)
+								}, func() {
+									ui.DynamicOn(func() data.ActivityKind { return e.Get().Activity }, func(kind data.ActivityKind) { treeIcon(activityIcon(kind), 13) })
+								})
+							})
+							ui.Text(func() string {
+								v := e.Get()
+								name := v.Title
+								if name == "" {
+									name = "工具操作"
+								}
+								if workRunning(v.ActivityStatus) {
+									return name + " · 进行中"
+								}
+								if v.ActivityStatus == "failed" || v.ActivityStatus == "incomplete" || v.ActivityStatus == "cancelled" {
+									return name + " · 未完成"
+								}
+								if v.DurationMS > 0 {
+									return fmt.Sprintf("%s · %.1f 秒", name, float64(v.DurationMS)/1000)
+								}
+								return name
+							}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(t.TextPrimary))
+						})
+						ui.Show(func() bool { return e.Get().Text != "" }, func() {
+							ui.Text(func() string { return e.Get().Text }).Selectable().Style(s.MarginLeft(19), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0))
+						})
+					})
+					anchor(line, e.Peek().ID)
+				})
+			})
+		})
+	})
+}
+
+func timelinePlan(t design.Tokens, entry func() data.TimelineEntry) {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(10, 12), s.Gap(6), s.Background(t.Sunken), s.BorderWidth(1), s.BorderColor(t.SurfaceHover), s.Radius(10)).Children(func() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			treeIcon(icons.CheckCircle2, 15)
+			ui.Text(func() string { return entry().Title }).Style(s.Grow(1), s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(t.TextPrimary), s.MinWidth(0))
+			ui.Show(func() bool { return workRunning(entry().ActivityStatus) }, func() { ui.Text("执行中").Style(s.FontSize(10.5), s.TextColor(t.Accent)) })
+		})
+		ui.Dynamic(func() {
+			for _, line := range strings.Split(entry().Text, "\n") {
+				ui.Text(line).Selectable().Style(s.PaddingLeft(21), s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
+			}
+		})
+	})
+}
+
+func timelineNotice(t design.Tokens, entry func() data.TimelineEntry) {
+	isError := func() bool { e := entry(); return e.Card != nil && e.Card.Kind == "error" }
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(7), s.Padding(5, 2), s.Align(s.Start)).Children(func() {
+		ui.Show(isError, func() { treeIcon(icons.AlertCircle, 14) }, func() { treeIcon(icons.Info, 14) })
+		ui.Text(func() string { return entry().Title }).Selectable().Style(s.Grow(1), s.FontSize(12), s.TextColor(func() s.Color {
+			if isError() {
+				return t.StatusDanger
+			}
+			return t.TextMuted
+		}), s.MinWidth(0))
+	})
+}
+
+func (a *App) replyText(t design.Tokens, text func() string, done func() bool) {
+	view := timelineMarkdown(t, text, done, a.activatePreview)
+	ui.Row().Group().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(5)).Children(func() {
+		view.Style(s.Grow(1), s.MinWidth(0))
+		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
+			ui.Show(func() bool { return selectedPassage(view.Element) != "" }, func() {
+				iconButton(t, BtnGhost, BtnIconSM, icons.StickyNote, 13, "引用所选文本", "引用所选文本", func() { a.quoteReply(selectedPassage(view.Element)) })
+			})
+			ui.Show(done, func() { copyTimeline(t, "复制 Agent 正文", text) })
+		})
+	})
+}
+
+func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message]) {
+	turn := m.Peek().Turn
+	if turn == nil {
+		return
+	}
+	title, duration, color := turnStatus(turn), turn.ElapsedSeconds, t.TextMuted
+	if turn.State == data.TurnFailed {
+		color = t.StatusDanger
+	}
+	if turn.State == data.TurnStopped {
+		color = t.StatusWarn
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center), s.Padding(3, 1)).Children(func() {
+		if turn.State == data.TurnDone {
+			treeIcon(icons.CheckCircle2, 13)
+		} else {
+			treeIcon(icons.AlertCircle, 13)
+		}
+		ui.Text(title).Style(s.FontSize(11), s.TextColor(color))
+		if duration > 0 && turn.State != data.TurnDone {
+			ui.Text(fmt.Sprintf("· %d:%02d", duration/60, duration%60)).Style(s.FontSize(10), s.TextColor(t.TextMuted))
+		}
+		timelineTokens(m)
+		ui.Show(func() bool { return turn.State == data.TurnFailed && a.canRetry(m.Get().ID) }, func() {
+			button(t, BtnSoft, BtnXS, func() { a.retryFailed(m.Peek().ID) }, func() { treeIcon(icons.RefreshCw, 12); ui.Text("重试") }).Label("重试本轮")
+		})
+	})
+}
+
+func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, children func()) {
+	isError := func() bool { e := entry(); return e.Card != nil && e.Card.Kind == "error" }
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(11, 12), s.Gap(8), s.Background(t.Surface), s.BorderWidth(1), s.BorderColor(func() s.Color {
+		if isError() {
+			return t.StatusDanger
+		}
+		return t.SurfaceHover
+	}), s.Radius(11)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Show(func() bool { return entry().Kind == data.EntryApproval }, func() { treeIcon(icons.ShieldCheck, 15) }, func() {
+				ui.Show(func() bool { return entry().Kind == data.EntryQuestion }, func() { treeIcon(icons.HelpCircle, 15) }, func() {
+					ui.Show(isError, func() { treeIcon(icons.AlertCircle, 15) }, func() { treeIcon(icons.FileText, 15) })
+				})
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(func() string { return entry().Title }).Selectable().Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(t.TextPrimary), s.MinWidth(0))
+				ui.Show(func() bool { e := entry(); return e.Card != nil && e.Card.Subtitle != "" }, func() {
+					ui.Text(func() string { return entry().Card.Subtitle }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
+				})
+			})
+		})
+		ui.Show(func() bool { return entry().Text != "" }, func() { timelineMarkdown(t, func() string { return entry().Text }, nil, a.activatePreview) })
+		ui.Show(func() bool { e := entry(); return e.Card != nil && len(e.Card.Items) > 0 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.PaddingLeft(22)).Children(func() {
+				ui.ForStore(func() []data.CardItem { return entry().Card.Items }, func(item data.CardItem) string { return item.Label + "\x00" + item.Value + "\x00" + item.Target }, func(item *ui.Store[data.CardItem]) {
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(func() string { return item.Get().Label }).Style(s.FontSize(11.5), s.TextColor(t.TextMuted), s.MinWidth(0))
+						ui.Text(func() string { return item.Get().Value }).Selectable().Style(s.Grow(1), s.FontSize(12), s.TextColor(t.TextPrimary), s.MinWidth(0))
+						ui.Show(func() bool { return item.Get().Target != "" }, func() {
+							target := previewOf(item.Get().Target)
+							activate := target.activate
+							if target.kind != "" {
+								activate = func() { a.activatePreview(target.address) }
+							}
+							ui.ButtonBase().Label(target.hint()).Tooltip(target.hint()).OnClick(activate).Style(s.Padding(3, 5), s.Radius(5), s.TextColor(t.Accent)).Children(func() { ui.Text(target.kind + "预览").Style(s.FontSize(10.5)) })
+						})
+					})
+				})
+			})
+		})
+		children()
+	})
+}

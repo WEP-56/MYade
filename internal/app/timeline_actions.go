@@ -19,6 +19,36 @@ func canEditLastMessage(c *data.Conversation, id string) bool {
 	return m != nil && !c.Archived && m.ID == id && m.Role == "user" && (m.Turn == nil || m.Turn.State != data.TurnRunning)
 }
 
+func (a *App) canRetry(id string) bool {
+	c := a.activeConversation()
+	m := lastMessage(c)
+	return a.host != nil && m != nil && m.ID == id && m.Role == "user" && !c.Archived &&
+		!a.handoffPending() && !m.Unsent && m.AgentID == c.AgentID && m.Content != "" &&
+		len(m.Attachments) == 0 && m.Turn != nil && m.Turn.State == data.TurnFailed
+}
+
+func (a *App) retryFailed(id string) {
+	if !a.canRetry(id) {
+		return
+	}
+	c := a.activeConversation()
+	m := lastMessage(c)
+	// Each attempt owns its callbacks. Exclude the failed attempts from
+	// the reconnect prefix and keep their original entries visible.
+	attempt := data.Message{ID: a.uid("retry"), Role: "user", AgentID: m.AgentID, Timestamp: nowTime(), Content: m.Content, RetryOf: id}
+	history := *c
+	for previous := id; previous != "" && lastMessage(&history) != nil && lastMessage(&history).ID == previous; {
+		previous = lastMessage(&history).RetryOf
+		history.Messages = history.Messages[:len(history.Messages)-1]
+	}
+	if a.startLive(&history, &attempt, a.projectByID(c.ProjectID).Path) {
+		c.Messages = append(c.Messages, attempt)
+		c.UpdatedAt = attempt.Timestamp
+		a.bump(a.convRev)
+		a.saveLocal()
+	}
+}
+
 func (a *App) beginMessageEdit(id string) {
 	c := a.activeConversation()
 	if !canEditLastMessage(c, id) || a.editMessage.Peek() == id {
@@ -72,7 +102,7 @@ func (a *App) previewTurn() *data.Turn {
 		{ID: a.uid("read"), Kind: data.EntryActivity, Activity: data.ActivityRead, Title: "检查示例界面"},
 		{ID: a.uid("search"), Kind: data.EntryActivity, Activity: data.ActivitySearch, Title: "对照交互说明"},
 		{ID: a.uid("text"), Kind: data.EntryText, Text: "方案已经整理好了。我需要先确认是否继续演练验证步骤。"},
-		{ID: a.uid("approve"), Kind: data.EntryApproval, Title: "允许演练验证步骤？", Text: "只更新演练状态，不运行命令，也不修改项目文件。", Request: data.RequestPending, Choices: []data.TimelineChoice{{ID: "allow", Label: "允许本次"}, {ID: "deny", Label: "拒绝"}}},
+		{ID: a.uid("approve"), Kind: data.EntryApproval, Title: "允许演练验证步骤？", Text: "只更新演练状态，不运行命令，也不修改项目文件。", Request: data.RequestPending, Choices: []data.TimelineChoice{{ID: "allow", Label: "允许本次", Allow: true}, {ID: "deny", Label: "拒绝"}}},
 	}}
 }
 

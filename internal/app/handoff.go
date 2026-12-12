@@ -70,8 +70,14 @@ func historyPrefix(c data.Conversation, target, cwd string) string {
 		remaining -= len(line)
 		lines = append(lines, string(line))
 	}
+	retried := ""
 	for i := len(c.Messages) - 1; i >= 0 && !omitted; i-- {
 		m := c.Messages[i]
+		superseded := retried != "" && retried == m.ID
+		retried = m.RetryOf
+		if superseded {
+			continue
+		}
 		if m.Unsent {
 			continue
 		}
