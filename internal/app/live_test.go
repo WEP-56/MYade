@@ -103,6 +103,18 @@ func (v liveTestUI) click(t *testing.T, label string) {
 func (v liveTestUI) send(t *testing.T, text string) liveTestStart {
 	t.Helper()
 	before := len(v.host.starts)
+	// Switching the draft agent and Ctrl+N refresh the model catalog in
+	// a goroutine. The composer deliberately ignores Enter until it returns.
+	if v.app.activeConv.Peek() == "" {
+		deadline := time.Now().Add(3 * time.Second)
+		for v.app.modelProbe().loading {
+			if time.Now().After(deadline) {
+				t.Fatal("model catalog did not settle before test submission")
+			}
+			runtime.Gosched()
+			v.Frame()
+		}
+	}
 	if err := v.Focus("会话内容"); err != nil {
 		t.Fatal(err)
 	}
