@@ -23,11 +23,16 @@ type GitSnapshot struct {
 	Added, Deleted int
 }
 
-func runGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+func gitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.SysProcAttr = gitProcessAttributes()
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
+	return cmd
+}
+
+func runGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	out, err := gitCommand(ctx, root, args...).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
