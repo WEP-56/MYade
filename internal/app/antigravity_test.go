@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,5 +200,95 @@ func TestAntigravityHub(t *testing.T) {
 	v.visible(t, "检查 Antigravity", false)
 	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
 		t.Fatal(v.Untracked(), v.StaticEffects())
+	}
+}
+
+// A model catalog from startup is usable even when the ACP command
+// notification missed its deadline. Slash explicitly retries that lookup.
+func TestAntigravityModelOnlyProbe(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	var probes atomic.Int32
+	v.host.catalogRead = func(_ context.Context, id string) (agent.Catalog, error) {
+		cat := agent.Catalog{Models: []agent.Model{{ID: "carbon", Label: "Gemini 4 Carbon"}}, Current: agent.Settings{Model: "carbon"}}
+		if probes.Add(1) == 2 {
+			cat.Commands = []agent.Command{{Name: "plan", Description: "规划任务"}}
+		}
+		return cat, nil
+	}
+	v.app.changeDraftAgent(agent.Antigravity)
+	waitSlash(t, v)
+	if v.app.liveCatalog().Commands != nil || probes.Load() != 1 {
+		t.Fatal("expected model-only starting state")
+	}
+	if err := v.Focus("会话内容"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("/")
+	v.Frame()
+	waitSlash(t, v)
+	v.visible(t, "/plan", true)
+	v.visible(t, "Gemini 4 Carbon", true)
+	v.capture(t, "agy-recovered")
+	v.Type("pl")
+	v.Frame()
+	v.Key(0, ui.KeyEnter)
+	v.Frame()
+	if v.app.draft.Peek() != "/plan " || probes.Load() != 2 || len(v.host.starts) > 0 {
+		t.Fatal("must only insert; one retry per opening", v.app.draft.Peek(), probes.Load())
+	}
+}
+
+type agyIdleHost struct {
+	*liveTestHost
+	updates chan []agent.Command
+}
+
+func (h *agyIdleHost) ReadSessionCommands(ctx context.Context, id string) []agent.Command {
+	select {
+	case rows := <-h.updates:
+		return rows
+	case <-ctx.Done():
+		return nil
+	}
+}
+func TestAntigravityIdleCommands(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	h := &agyIdleHost{v.host, make(chan []agent.Command, 1)}
+	v.app.host = h
+	v.app.changeDraftAgent(agent.Antigravity)
+	waitSlash(t, v)
+	first := v.send(t, "ordinary question")
+	first.sink(agent.Event{Catalog: &agent.Catalog{Models: []agent.Model{{ID: "carbon", Label: "Gemini 4 Carbon"}}, Current: agent.Settings{Model: "carbon"}}})
+	first.finish(nil)
+	v.Frame()
+	if err := v.Focus("会话内容"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		rows []agent.Command
+		want string
+	}{
+		{[]agent.Command{{Name: "explain"}}, "/explain"},
+		{[]agent.Command{}, "Antigravity 返回了空命令列表，仅显示 MYade 本地操作"},
+	} {
+		v.Key(ui.Cmd, ui.KeyA)
+		v.Key(0, ui.KeyBackspace)
+		v.Frame()
+		v.Type("/")
+		v.Frame()
+		h.updates <- tc.rows
+		for end := time.Now().Add(2 * time.Second); !v.HasText(tc.want) && time.Now().Before(end); {
+			runtime.Gosched()
+			v.Frame()
+		}
+		v.visible(t, tc.want, true)
+		if len(tc.rows) == 0 {
+			v.visible(t, "/explain", false)
+		}
+		v.Key(0, ui.KeyEscape)
+		v.Frame()
+	}
+	if len(v.host.starts) != 1 {
+		t.Fatal("the picker sent a prompt")
 	}
 }

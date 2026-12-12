@@ -9,10 +9,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func agyFixture() int {
-	if strings.Join(os.Args[1:], " ") != "acp --stdio" {
+	args := strings.Join(os.Args[1:], " ")
+	probe := args == "acp --stdio --include-default-customizations=false"
+	if !probe && args != "acp --stdio" {
 		return 1
 	}
 	enc := json.NewEncoder(os.Stdout)
@@ -57,10 +60,20 @@ func agyFixture() int {
 			send(wire{ID: m.ID, Result: raw(map[string]int{"protocolVersion": 1})})
 		case "session/new":
 			cwd, _ := os.Getwd()
-			if p.Cwd != cwd || len(p.MCPServers) != 1 || p.MCPServers[0].Args == nil || p.MCPServers[0].Env == nil || p.MCPServers[0].Name != "example-readonly" {
+			if p.Cwd != cwd || (probe && (p.MCPServers == nil || len(p.MCPServers) != 0)) {
+				return 5
+			}
+			if !probe && (len(p.MCPServers) != 1 || p.MCPServers[0].Args == nil || p.MCPServers[0].Env == nil || p.MCPServers[0].Name != "example-readonly") {
 				return 5
 			}
 			send(wire{ID: m.ID, Result: raw(config())})
+			// Simulate an ACP command list arriving after model options.
+			// A different session must not satisfy the pending advertisement.
+			if probe || os.Getenv("MYADE_TEST_DELAYED_AGY_COMMANDS") == "yes" {
+				update("other", json.RawMessage(`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"wrong"}]}`))
+				time.Sleep(65 * time.Millisecond)
+				update("s", json.RawMessage(`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Planning","input":{"hint":"task"}}]}`))
+			}
 		case "session/set_config_option":
 			if p.SessionID != "s" {
 				return 6
@@ -75,11 +88,17 @@ func agyFixture() int {
 			}
 			send(wire{ID: m.ID, Result: raw(config())})
 		case "session/prompt":
+			if probe {
+				return 14
+			}
 			if p.SessionID != "s" || len(p.Prompt) != 1 || p.Prompt[0].Type != "text" {
 				return 8
 			}
 			prompt = m.ID
 			switch p.Prompt[0].Text {
+			case "/plan example":
+				text("s", "command received")
+				done("end_turn")
 			case "cancel-me":
 				continue
 			case "first":
@@ -279,5 +298,60 @@ func TestAgyTypedForm(t *testing.T) {
 	}
 	if s.Respond(card.ID, "value:2") != nil || card.Title != "q10" || s.Respond(card.ID, "value:0.25") != nil || !strings.Contains(out.String(), `"content":{"q1":"sample","q10":0.25,"q2":2}`) {
 		t.Fatal("lost numeric types")
+	}
+}
+
+func TestAntigravityDelayedCommandDiscovery(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	config := Config{Executable: exe, Cwd: root, MCP: []MCPServer{{Name: "example-readonly", Command: exe}}, env: map[string]string{
+		"HOME": root, "USERPROFILE": root, "MYADE_TEST_PROVIDER": Antigravity, "MYADE_TEST_DELAYED_AGY_COMMANDS": "yes",
+	}}
+	t.Run("cold probe", func(t *testing.T) {
+		cat, err := (agyDriver{}).ReadCatalog(t.Context(), config)
+		if err != nil || len(cat.Models) != 1 || len(cat.Commands) != 1 || cat.Commands[0].Name != "plan" || cat.Commands[0].Hint != "task" {
+			t.Fatalf("models=%d commands=%v err=%v", len(cat.Models), cat.Commands, err)
+		}
+	})
+	t.Run("first slash on new connection", func(t *testing.T) {
+		s, err := openAgy(t.Context(), config, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		var text string
+		err = s.Prompt(ctx, "/plan example", func(e Event) { text += e.Text })
+		if err != nil || text != "command received" {
+			t.Fatalf("command text %q err=%v", text, err)
+		}
+	})
+}
+
+func TestAntigravityMissingAndEmptyCommandUpdates(t *testing.T) {
+	s := &agySession{commandsReady: make(chan struct{}), id: "correct"}
+	s.rpc = newPeer(&process{}, "2.0")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if rows := s.ReadCommands(ctx); rows != nil {
+		t.Fatal("missing notification must stay unknown")
+	}
+	send := func(list string) {
+		s.handle(wire{Method: "session/update", Params: json.RawMessage(`{"sessionId":"correct","update":{"sessionUpdate":"available_commands_update","availableCommands":` + list + `}}`)})
+	}
+	send(`[]`)
+	if rows := s.ReadCommands(t.Context()); rows == nil || len(rows) != 0 {
+		t.Fatal("explicitly empty must be authoritative")
+	}
+	send(`[{"name":"first"}]`)
+	first := s.ReadCommands(t.Context())
+	send(`[{"name":"second"}]`)
+	second := s.ReadCommands(t.Context())
+	if len(first) != 1 || len(second) != 1 || first[0].Name != "first" || second[0].Name != "second" {
+		t.Fatal("idle commands not replaced", first, second)
 	}
 }

@@ -44,7 +44,9 @@ func (a *App) waitingForModels() bool {
 	return state.loading && a.liveCatalog() == nil
 }
 
-func (a *App) probeModels() {
+func (a *App) probeModels() { a.probeCatalog(false) }
+
+func (a *App) probeCatalog(forCommands bool) {
 	id := a.currentComposerConfig().agent
 	probe := a.probes[id]
 	if a.host == nil || !a.providers[id].Catalog || probe.loading || a.closed {
@@ -53,7 +55,9 @@ func (a *App) probeModels() {
 	host := a.host
 	project := a.activeProject()
 	var cached agent.ConfigRevision
-	if probe.catalog != nil && probe.problem == "" {
+	// A model-only ACP reply is not a negative command cache. Retry once
+	// on the next explicit slash opening, never while filtering its rows.
+	if probe.catalog != nil && probe.problem == "" && !(forCommands && id == agent.Antigravity && probe.catalog.Commands == nil) {
 		cached = probe.revision(project.ID)
 	}
 	probe.loading, probe.problem = true, ""
@@ -170,6 +174,7 @@ type conversationHost interface {
 	Inspect(context.Context, string) agent.Installation
 	InspectConfig(string, string) agent.ConfigRevision
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
+	ReadSessionCommands(context.Context, string) []agent.Command
 	StartTurn(request agenthost.TurnRequest, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
 	PrepareSteer(id, text string) func() error

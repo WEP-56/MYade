@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -105,15 +106,49 @@ func (a *App) commandSuggestions(t design.Tokens, editor func() *ui.TextAreaElem
 	show := func() bool { return active.Get().draft != "" && !dismissed.Get() }
 	// Fresh drafts can reach the composer without ever opening the model
 	// picker. One existing neutral probe per opening; never per keystroke.
-	ui.Watch(func() string {
+	waiting := ui.NewSignal(false)
+	type scope struct{ agent, id string }
+	ui.Watch(func() scope {
 		if !show() {
-			return ""
+			return scope{}
 		}
-		return active.Get().agent
-	}, func(id, _ string) {
-		if id != "" && (a.catalogs[a.activeConv.Peek()] == nil || a.handoffPending()) {
-			a.probeModels()
+		t := active.Get()
+		return scope{t.agent, t.id}
+	}, func(key, _ scope) {
+		waiting.Set(false)
+		if key.agent == "" {
+			return
 		}
+		cat := a.catalogs[key.id]
+		if cat == nil || a.handoffPending() {
+			a.probeCatalog(true)
+			return
+		}
+		if key.agent != agent.Antigravity {
+			return
+		}
+		// AGY can replace commands after a turn finishes. Read the active
+		// session's latest list, never a different directory's probe.
+		ctx, cancel := context.WithCancel(context.Background())
+		ui.OnCleanup(cancel)
+		waiting.Set(cat.Commands == nil)
+		host, post := a.host, a.post
+		go func() {
+			rows := host.ReadSessionCommands(ctx, key.id)
+			post(func() {
+				if ctx.Err() != nil || a.closed {
+					return
+				}
+				waiting.Set(false)
+				if rows == nil || a.catalogs[key.id] != cat || a.handoffPending() || a.settingsLocked() {
+					return
+				}
+				next := *cat
+				next.Commands = rows
+				a.catalogs[key.id] = &next
+				a.bump(a.convRev)
+			})
+		}()
 	})
 	matches := ui.NewMemoFunc(func() []agent.Command {
 		if !show() {
@@ -134,7 +169,7 @@ func (a *App) commandSuggestions(t design.Tokens, editor func() *ui.TextAreaElem
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 5), s.Height(24), s.Gap(5)).Children(func() {
 				ui.Text(func() string {
 					label := a.agentName(active.Get().agent)
-					if a.modelProbe().loading {
+					if a.modelProbe().loading || waiting.Get() {
 						return label + " · 读取中…"
 					}
 					n := len(matches.Get())
@@ -157,9 +192,20 @@ func (a *App) commandSuggestions(t design.Tokens, editor func() *ui.TextAreaElem
 				})
 			})
 			ui.Show(func() bool {
-				return !a.modelProbe().loading && active.Get().draft == "/" && (a.liveCatalog() == nil || len(a.liveCatalog().Commands) == 0)
+				return !a.modelProbe().loading && !waiting.Get() && active.Get().draft == "/" && (a.liveCatalog() == nil || len(a.liveCatalog().Commands) == 0)
 			}, func() {
-				ui.Text("Agent 暂未提供命令，仅显示 MYade 本地操作").Style(s.MinWidth(0), s.SingleLine(true), s.Padding(3, 6), s.FontSize(11), s.TextColor(t.TextMuted))
+				ui.Text(func() string {
+					if active.Get().agent == agent.Antigravity {
+						if a.modelProbe().problem != "" && (a.catalogs[a.activeConv.Get()] == nil || a.handoffPending()) {
+							return "Antigravity 目录读取失败，请重新输入 / 重试"
+						}
+						if cat := a.liveCatalog(); cat == nil || cat.Commands == nil {
+							return "Antigravity 暂未返回命令列表，请重新输入 / 重试"
+						}
+						return "Antigravity 返回了空命令列表，仅显示 MYade 本地操作"
+					}
+					return "Agent 暂未提供命令，仅显示 MYade 本地操作"
+				}).Style(s.MinWidth(0), s.SingleLine(true), s.Padding(3, 6), s.FontSize(11), s.TextColor(t.TextMuted))
 			})
 			pageRows := func() []agent.Command {
 				rows := matches.Get()

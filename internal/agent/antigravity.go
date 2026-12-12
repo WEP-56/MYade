@@ -25,15 +25,16 @@ type agySession struct {
 	retryLog      string
 	acceptsImages bool
 	// The reader may deliver configuration updates between any two calls.
-	id        string
-	config    []agyOption
-	catalog   Catalog
-	usage     Usage
-	active    bool
-	turnModel string
-	failure   error
-	warning   string
-	early     map[string][]agyUpdate
+	id            string
+	config        []agyOption
+	catalog       Catalog
+	usage         Usage
+	active        bool
+	turnModel     string
+	failure       error
+	warning       string
+	early         map[string][]agyUpdate
+	commandsReady chan struct{}
 }
 type agyOption struct {
 	ID, Category, CurrentValue string
@@ -71,7 +72,7 @@ func (agyDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
 			first.Models[i] = model
 		}
 	}
-	first.Commands = s.current().Commands
+	first.Commands = s.ReadCommands(ctx)
 	return *first, nil
 }
 
@@ -91,7 +92,7 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &agySession{}
+	s := &agySession{commandsReady: make(chan struct{})}
 	s.rpc = newPeer(child, "2.0")
 	s.rpc.start(s.handle)
 	var init struct {
@@ -200,6 +201,27 @@ func (s *agySession) applyConfig(options []agyOption) {
 	s.config, s.catalog = options, cat
 }
 
+// ACP v1 advertises slash commands independently AFTER session/new. Like
+// Paseo's waitForInitialCommands, bound the wait: some versions send no
+// notification at all. A published empty list is distinct from no reply.
+// No prompt, command or RPC is sent by this read.
+func (s *agySession) ReadCommands(ctx context.Context) []Command {
+	s.mu.Lock()
+	ready := s.commandsReady
+	s.mu.Unlock()
+	if ready != nil {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+		case <-s.rpc.done:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.catalog.Commands)
+}
+
 func (s *agySession) current() *Catalog {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -283,6 +305,14 @@ func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Sett
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// A first command chosen in the neutral probe still needs validation in
+	// the real workspace session. Normal text never waits on slash metadata.
+	if _, _, command := ParseCommand(text); command {
+		s.ReadCommands(init)
+		if err := init.Err(); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	s.active, s.failure, s.warning = true, nil, ""

@@ -79,6 +79,10 @@ func (s *agySession) applyMetadata(u agyUpdate) {
 			rows = append(rows, Command{Name: item.Name, Description: item.Description, Hint: item.Input.Hint})
 		}
 		s.catalog.Commands = commands(rows)
+		if s.commandsReady != nil {
+			close(s.commandsReady)
+			s.commandsReady = nil
+		}
 	}
 }
 

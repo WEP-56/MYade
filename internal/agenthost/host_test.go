@@ -120,3 +120,36 @@ func TestSwitchCommitAndReconnect(t *testing.T) {
 		t.Fatal("silently changed working directory")
 	}
 }
+
+type idleCommandSession struct {
+	testSession
+	reads int
+}
+
+func (s *idleCommandSession) ReadCommands(ctx context.Context) []agent.Command {
+	s.reads++
+	return []agent.Command{{Name: "live"}}
+}
+
+func TestReadSessionCommandsIdleOnly(t *testing.T) {
+	h := NewHost()
+	defer h.Close()
+	current := &idleCommandSession{}
+	e := &entry{session: current, providerID: agent.Antigravity}
+	h.entries["conversation"] = e
+	if got := h.ReadSessionCommands(t.Context(), "conversation"); len(got) != 1 || got[0].Name != "live" {
+		t.Fatal(got)
+	}
+	if h.ReadSessionCommands(t.Context(), "another") != nil {
+		t.Fatal("queried another conversation")
+	}
+	e.cancel = func() {}
+	if h.ReadSessionCommands(t.Context(), "conversation") != nil {
+		t.Fatal("read during a turn")
+	}
+	e.cancel = nil
+	h.Drop("conversation")
+	if h.ReadSessionCommands(t.Context(), "conversation") != nil || current.reads != 1 {
+		t.Fatal("reopened a dropped session")
+	}
+}

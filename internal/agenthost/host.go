@@ -259,6 +259,26 @@ func (h *Host) InspectConfig(id, cwd string) agent.ConfigRevision {
 	return agent.InspectConfig(id, cwd)
 }
 
+// ReadSessionCommands only consults an existing idle session. An ACP
+// adapter can receive notifications between prompts, with no active sink.
+// Release the host lock before waiting, and never open a connection here.
+func (h *Host) ReadSessionCommands(ctx context.Context, id string) []agent.Command {
+	h.mu.Lock()
+	e := h.entries[id]
+	if e == nil || e.opening || e.cancel != nil || e.session == nil || !e.session.Alive() {
+		h.mu.Unlock()
+		return nil
+	}
+	source, ok := e.session.(interface {
+		ReadCommands(context.Context) []agent.Command
+	})
+	h.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	return source.ReadCommands(ctx)
+}
+
 // ReadCatalog is a short-lived metadata request, independent of chat sessions.
 func (h *Host) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
 	p, ok := agent.Lookup(id)
