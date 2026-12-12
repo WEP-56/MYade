@@ -23,8 +23,7 @@ func (a *App) canRetry(id string) bool {
 	c := a.activeConversation()
 	m := lastMessage(c)
 	return a.host != nil && m != nil && m.ID == id && m.Role == "user" && !c.Archived &&
-		!a.handoffPending() && !m.Unsent && m.AgentID == c.AgentID && m.Content != "" &&
-		len(m.Attachments) == 0 && m.Turn != nil && m.Turn.State == data.TurnFailed
+		!a.handoffPending() && !m.Unsent && m.AgentID == c.AgentID && (m.Content != "" || len(m.Attachments) > 0) && m.Turn != nil && m.Turn.State == data.TurnFailed
 }
 
 func (a *App) retryFailed(id string) {
@@ -35,7 +34,7 @@ func (a *App) retryFailed(id string) {
 	m := lastMessage(c)
 	// Each attempt owns its callbacks. Exclude the failed attempts from
 	// the reconnect prefix and keep their original entries visible.
-	attempt := data.Message{ID: a.uid("retry"), Role: "user", AgentID: m.AgentID, Timestamp: nowTime(), Content: m.Content, RetryOf: id}
+	attempt := data.Message{ID: a.uid("retry"), Role: "user", AgentID: m.AgentID, Timestamp: nowTime(), Content: m.Content, Attachments: slices.Clone(m.Attachments), RetryOf: id}
 	history := *c
 	for previous := id; previous != "" && lastMessage(&history) != nil && lastMessage(&history).ID == previous; {
 		previous = lastMessage(&history).RetryOf

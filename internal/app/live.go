@@ -200,7 +200,11 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
-	if c.Archived || runningTurnFor(c) != nil || len(m.Attachments) > 0 || m.Content == "" {
+	if c.Archived || runningTurnFor(c) != nil || (len(m.Attachments) == 0 && m.Content == "") {
+		return false
+	}
+	files, ok := a.prepareAttachments(m.Attachments)
+	if !ok {
 		return false
 	}
 	id, messageID, started := c.ID, m.ID, time.Now()
@@ -367,7 +371,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		cfg.Effort = ""
 	}
 	m.Turn = &data.Turn{State: data.TurnRunning, StartedAt: started}
-	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Settings: cfg}
+	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Attachments: files, Settings: cfg}
 	if len(c.Messages) > 0 {
 		snapshot := *c
 		snapshot.Messages = slices.Clone(c.Messages)

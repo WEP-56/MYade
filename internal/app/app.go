@@ -33,6 +33,8 @@ type App struct {
 	post              func(func())
 	handoffs          map[string]composerConfig
 	drafts            map[string]string
+	attachmentDrafts  map[string][]data.Attachment
+	ownedPictures     map[string]bool
 	catalogs          map[string]*agent.Catalog
 	usage             map[string]agent.Usage
 	providers         map[string]agenthost.ProviderInfo

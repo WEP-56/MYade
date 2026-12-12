@@ -78,7 +78,7 @@ func (a *App) composer(t design.Tokens) {
 				ui.Text(func() string { return a.projectByID(a.draftProject.Get()).Path }).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0), s.Grow(1))
 			})
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 13, 10), s.Gap(8), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowCardHover)).Children(func() {
+		a.attachmentTarget(ui.Column(), t).Style(s.Width(s.Fill), s.Padding(11, 12, 9), s.Gap(8), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowCardHover)).Children(func() {
 			ui.Show(func() bool { c := a.activeConversation(); return c != nil && c.Archived }, func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Text("此会话已归档。恢复后可继续记录内容。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0))
@@ -114,13 +114,8 @@ func (a *App) composer(t design.Tokens) {
 					})
 				} else {
 					a.composerIntent(t)
-					ui.ForStore(a.attachmentList, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
-						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-							ui.Text(func() string { return att.Get().Label }).Style(s.FontSize(11), s.TextColor(t.Accent), s.SingleLine(true), s.MinWidth(0)).Tooltip(func() string { return att.Get().Path })
-							iconButton(t, BtnGhost, BtnIconSM, icons.X, 11, "移除附件", "移除附件", func() { a.removeAttachment(att.Peek().ID) })
-						})
-					})
 				}
+				a.attachmentTiles(t)
 				var editor *ui.TextAreaElement
 				if a.host != nil {
 					a.commandSuggestions(t, func(text string) {
@@ -128,7 +123,7 @@ func (a *App) composer(t design.Tokens) {
 						editor.Focus()
 					})
 				}
-				editor = ui.TextArea(a.draft)
+				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
 				editor.Placeholder(func() string {
 					if a.runningTurn() != nil {
 						if a.host != nil && !a.runningTurn().SteerReady {
@@ -206,7 +201,7 @@ func (a *App) workspacePicker(t design.Tokens) {
 					if a.host != nil && a.draftProject.Peek() != id {
 						a.permission.Set(data.PermissionSupervised)
 					}
-					a.draftProject.Set(id)
+					a.chooseAttachmentProject(id)
 					open.Set(false)
 				}).Children(func() {
 					treeIcon(icons.Folder, 14)

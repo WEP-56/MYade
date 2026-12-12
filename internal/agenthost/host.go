@@ -41,6 +41,7 @@ func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agen
 type TurnRequest struct {
 	ID, Provider, From, Cwd, Text string
 	Settings                      agent.Settings
+	Attachments                   []agent.Attachment
 	History                       func() string
 	Opened                        func()
 }
@@ -129,6 +130,24 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if len(r.Attachments) != 0 {
+		media, ok := s.(agent.ImageSession)
+		native := ok && media.SupportsImages()
+		resolved, images, err := agent.ResolveAttachments(ctx, text, r.Attachments, native)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(images) > 0 {
+			return media.PromptWithImages(ctx, resolved, settings, images, sink)
+		}
+		if !native && slices.ContainsFunc(r.Attachments, func(f agent.Attachment) bool { return f.Image }) && sink != nil {
+			sink(agent.Event{Notice: "当前 Agent 未提供图片输入，已改用本地路径引用"})
+		}
+		text = resolved
 	}
 	if configurable, ok := s.(agent.ConfigurableSession); ok {
 		return configurable.PromptWithSettings(ctx, text, settings, sink)

@@ -214,6 +214,11 @@ func (s *piSession) Prompt(ctx context.Context, text string, sink Sink) error {
 }
 
 func (s *piSession) PromptWithSettings(ctx context.Context, text string, cfg Settings, sink Sink) error {
+	return s.PromptWithImages(ctx, text, cfg, nil, sink)
+}
+func (s *piSession) SupportsImages() bool { return true }
+
+func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Settings, images []PromptImage, sink Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	s.setSink(sink)
@@ -231,7 +236,11 @@ func (s *piSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 		return err
 	}
 	var reply struct{ Disposition string }
-	err = t.call(ctx, "prompt", map[string]any{"message": text}, &reply)
+	body := map[string]any{"message": text}
+	if len(images) > 0 {
+		body["images"] = imageBlocks(images)
+	}
+	err = t.call(ctx, "prompt", body, &reply)
 	if err == nil {
 		switch reply.Disposition {
 		case "handled":

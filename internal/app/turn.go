@@ -52,6 +52,13 @@ func (a *App) resetComposer() {
 	a.bump(a.canvasHistRev)
 }
 func (a *App) leaveComposer() {
+	if a.host != nil {
+		id := a.activeConv.Peek()
+		if id == "" {
+			id = "new:" + a.draftProject.Peek()
+		}
+		a.stashAttachmentDraft(id)
+	}
 	if id := a.activeConv.Peek(); a.host != nil && id != "" {
 		if text := a.draft.Peek(); text != "" {
 			a.drafts[id] = text
@@ -69,6 +76,7 @@ func (a *App) startNewSession(projectID string) {
 	a.activeConv.Set("")
 	a.draftProject.Set(a.projectByID(projectID).ID)
 	if a.host != nil {
+		a.restoreAttachmentDraft("new:" + a.draftProject.Peek())
 		a.probeModels(true)
 	}
 }
@@ -89,7 +97,7 @@ func (a *App) canCreateSession() bool {
 		return false
 	}
 	ag := a.agent(a.draftAgent.Get())
-	return a.projectByID(a.draftProject.Get()).ID != "" && ag != nil && ag.Enabled && (a.host == nil || strings.TrimSpace(a.draft.Get()) != "")
+	return a.projectByID(a.draftProject.Get()).ID != "" && ag != nil && ag.Enabled && (a.host == nil || strings.TrimSpace(a.draft.Get()) != "" || len(a.attachmentList()) > 0)
 }
 func (a *App) createSession() {
 	if a.activeConv.Peek() != "" || !a.canCreateSession() {
@@ -99,6 +107,9 @@ func (a *App) createSession() {
 	project := a.projectByID(a.draftProject.Peek())
 	id := a.uid("session")
 	c := data.Conversation{ID: id, ProjectID: project.ID, Title: shortTitle(text), AgentID: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(), PermissionMode: a.permission.Peek(), UpdatedAt: nowTime(), CanvasItems: a.draftCanvas, CanvasStrokes: a.draftStrokes}
+	if text == "" && len(a.attachments) > 0 {
+		c.Title = shortTitle(a.attachments[0].Label)
+	}
 	if text != "" || len(a.attachments) > 0 {
 		m := a.localMessage(text)
 		if a.timelinePreview {
@@ -130,6 +141,10 @@ func (a *App) submit() {
 		return
 	}
 	if a.runningTurn() != nil {
+		if len(a.attachments) > 0 {
+			a.pushToast("插话仅支持文字，附件已保留到下一轮", "neutral")
+			return
+		}
 		if a.host == nil {
 			a.steerPreview(text)
 		} else if text != "" && !a.runningTurn().Stopping {
@@ -214,7 +229,7 @@ func (a *App) addProject() {
 	}
 	a.addProjectOpen.Set(false)
 	if a.activeConv.Peek() == "" {
-		a.draftProject.Set(p.ID)
+		a.chooseAttachmentProject(p.ID)
 	} else {
 		a.startNewSession(p.ID)
 	}
@@ -280,25 +295,6 @@ func (a *App) rename() {
 	a.renameOpen.Set(false)
 }
 
-func (a *App) addAttachment(att data.Attachment) {
-	for _, x := range a.attachments {
-		if x.ID == att.ID {
-			return
-		}
-	}
-	a.attachments = append(a.attachments, att)
-	a.bump(a.attachRev)
-}
-func (a *App) removeAttachment(id string) {
-	kept := make([]data.Attachment, 0, len(a.attachments))
-	for _, x := range a.attachments {
-		if x.ID != id {
-			kept = append(kept, x)
-		}
-	}
-	a.attachments = kept
-	a.bump(a.attachRev)
-}
 func (a *App) attachCanvas() {
 	n := len(a.canvasItems()) + len(a.canvasStrokes())
 	if n == 0 {
@@ -314,7 +310,5 @@ func (a *App) attachLocalFiles() {
 		a.pushToast("无法选择附件："+err.Error(), "warn")
 		return
 	}
-	for _, path := range paths {
-		a.addAttachment(data.Attachment{ID: "file:" + path, Kind: "file", Label: filepath.Base(path), Path: path})
-	}
+	a.attachPaths(paths)
 }

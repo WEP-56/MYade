@@ -267,15 +267,15 @@ func (a *App) composerToolbar(t design.Tokens) {
 	row := ui.Row().Label("聊天工具栏").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Gap(4), s.Align(s.Center))
 	size := row.Size()
 	row.Children(func() {
-		if a.host == nil {
-			attachments := ui.MenuBase(ui.NewSignal(false))
-			attachments.Trigger.Style(pickerStyle(t), s.Width(29), s.Padding(0), s.NoShrink(true), s.Justify(s.Center)).Label("添加附件").Tooltip("添加附件").Children(func() { treeIcon(icons.Plus, 16) })
-			attachments.Popup(func(panel ui.Element) {
-				panel.Style(menuStyle(t), s.Width(180))
-				menuAction(t, attachments, icons.Paperclip, "选择本地文件", a.attachLocalFiles)
+		attachments := ui.MenuBase(ui.NewSignal(false))
+		attachments.Trigger.Style(pickerStyle(t), s.Width(29), s.Padding(0), s.NoShrink(true), s.Justify(s.Center)).Label("添加附件").Tooltip("添加附件 · 也可拖入文件或粘贴图片").Children(func() { treeIcon(icons.Plus, 16) })
+		attachments.Popup(func(panel ui.Element) {
+			panel.Style(menuStyle(t), s.Width(180))
+			menuAction(t, attachments, icons.Paperclip, "选择本地文件", a.attachLocalFiles)
+			if a.host == nil {
 				menuAction(t, attachments, icons.PenTool, "引用设计画布", a.attachCanvas)
-			}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
-		}
+			}
+		}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 		a.modelPicker(t, size)
 		ui.Show(func() bool { return a.composerHasPermissions() && size.Get().Width >= composerPermissionWidth }, func() {
 			a.permissionPicker(t, func() bool { return size.Get().Width >= composerPermissionLabelWidth })
@@ -550,7 +550,7 @@ func (a *App) composerIntent(t design.Tokens) {
 func (a *App) composerSend(t design.Tokens) {
 	stop := func() bool {
 		turn := a.runningTurn()
-		return turn != nil && (turn.Stopping || strings.TrimSpace(a.draft.Get()) == "")
+		return turn != nil && (turn.Stopping || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0))
 	}
 	label := func() string {
 		switch {

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto"
 
 type Server = { name: string, command: string, args?: string[], env?: Record<string,string> }
 type Open = { cli: string, cwd: string, catalog: boolean, servers: Server[] | null }
-type Prompt = { text: string, model: string, effort: EffortLevel | null, mode: "default" | "plan" }
+type Prompt = { text: string, images?: { mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: string }[], model: string, effort: EffortLevel | null, mode: "default" | "plan" }
 type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
   apiError?: string, retry?: string, limit?: string
@@ -237,7 +237,7 @@ async function consume() {
   }
 }
 
-let previous: Prompt | undefined
+let previous: Pick<Prompt, "model" | "effort"> | undefined
 async function prompt(id: number, params: Prompt) {
   if (turn) return fail(id, "Claude Code 正忙")
   const t: Turn = { id, uuid: randomUUID(), sent: false, cancelled: false, streamed: false, hasText: false }
@@ -247,12 +247,18 @@ async function prompt(id: number, params: Prompt) {
     if (mode && mode.mode !== params.mode) return finish(t, "Claude Code 拒绝切换权限模式")
     if (params.model !== (previous?.model ?? "")) await session.setModel(params.model || undefined)
     if (params.effort !== (previous?.effort ?? null)) await session.applyFlagSettings({ effortLevel: params.effort })
-    previous = params
+    previous = { model: params.model, effort: params.effort }
     if (t.cancelled) return finish(t)
     t.sent = true
     input.write({
       type: "user", uuid: t.uuid, session_id: "", parent_tool_use_id: null,
-      message: { role: "user", content: params.text },
+      message: { role: "user", content: params.images?.length ? [
+        { type: "text", text: params.text },
+        ...params.images.map(({mimeType, data}) => ({
+          type: "image" as const,
+          source: {type: "base64" as const, media_type: mimeType, data},
+        })),
+      ] : params.text },
     } satisfies SDKUserMessage)
     write({ method: "steerReady", params: { id: t.uuid } })
   } catch (error) {

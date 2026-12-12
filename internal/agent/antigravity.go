@@ -22,7 +22,8 @@ func init() {
 type agySession struct {
 	steerInbox
 	session
-	retryLog string
+	retryLog      string
+	acceptsImages bool
 	// The reader may deliver configuration updates between any two calls.
 	id      string
 	config  []agyOption
@@ -92,7 +93,10 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	s := &agySession{}
 	s.rpc = newPeer(child, "2.0")
 	s.rpc.start(s.handle)
-	var init struct{ ProtocolVersion int }
+	var init struct {
+		ProtocolVersion   int
+		AgentCapabilities struct{ PromptCapabilities struct{ Image bool } }
+	}
 	err = s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientInfo": map[string]string{"name": "myade", "version": "1"}, "clientCapabilities": map[string]any{"elicitation": map[string]any{"form": struct{}{}}}}, &init)
 	if err != nil || init.ProtocolVersion != 1 {
 		s.Close()
@@ -101,6 +105,7 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 		}
 		return nil, fmt.Errorf("Antigravity 握手失败，请检查 agy update：%w", err)
 	}
+	s.acceptsImages = init.AgentCapabilities.PromptCapabilities.Image
 	servers := make([]any, 0, len(c.MCP))
 	for _, server := range c.MCP {
 		env := make([]map[string]string, 0, len(server.Env))
@@ -243,6 +248,11 @@ func (s *agySession) Prompt(ctx context.Context, text string, f Sink) error {
 	return s.PromptWithSettings(ctx, text, Settings{}, f)
 }
 func (s *agySession) PromptWithSettings(ctx context.Context, text string, cfg Settings, f Sink) error {
+	return s.PromptWithImages(ctx, text, cfg, nil, f)
+}
+func (s *agySession) SupportsImages() bool { return s.acceptsImages }
+
+func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Settings, images []PromptImage, f Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -285,10 +295,10 @@ func (s *agySession) PromptWithSettings(ctx context.Context, text string, cfg Se
 	}
 	retries := watchAgyRetries(s.retryLog)
 	defer retries.close()
-	prompt := func(text string) (chan wire, func(), error) {
-		return s.rpc.request("session/prompt", map[string]any{"sessionId": s.id, "prompt": []map[string]string{{"type": "text", "text": text}}})
+	prompt := func(text string, pictures []PromptImage) (chan wire, func(), error) {
+		return s.rpc.request("session/prompt", map[string]any{"sessionId": s.id, "prompt": append([]map[string]string{{"type": "text", "text": text}}, imageBlocks(pictures)...)})
 	}
-	ch, cleanup, err := prompt(text)
+	ch, cleanup, err := prompt(text, images)
 	if err != nil {
 		return err
 	}
@@ -311,7 +321,7 @@ func (s *agySession) PromptWithSettings(ctx context.Context, text string, cfg Se
 				return s.finish(m)
 			default:
 			}
-			next, release, err := prompt(req.text)
+			next, release, err := prompt(req.text, nil)
 			if err != nil {
 				req.result <- err
 				return err

@@ -124,6 +124,12 @@ func (s *ocSession) Prompt(ctx context.Context, text string, sink Sink) error {
 }
 
 func (s *ocSession) PromptWithSettings(ctx context.Context, text string, cfg Settings, sink Sink) error {
+	return s.PromptWithImages(ctx, text, cfg, nil, sink)
+}
+
+func (*ocSession) SupportsImages() bool { return true }
+
+func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Settings, images []PromptImage, sink Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	if err := s.configure(ctx, cfg); err != nil {
@@ -143,7 +149,16 @@ func (s *ocSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.call(ctx, "POST", s.path+"/prompt", map[string]string{"text": text}, nil); err != nil {
+	body := map[string]any{"text": text}
+	if len(images) > 0 {
+		// OpenCode 2.5 PromptInput.FileAttachment accepts inline data: URIs.
+		files := make([]map[string]string, 0, len(images))
+		for _, img := range images {
+			files = append(files, map[string]string{"uri": img.dataURI()})
+		}
+		body["files"] = files
+	}
+	if err := s.call(ctx, "POST", s.path+"/prompt", body, nil); err != nil {
 		if ctx.Err() != nil {
 			s.Close()
 			return ctx.Err()

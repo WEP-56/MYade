@@ -215,6 +215,7 @@ func (a *App) selectConversation(id string) {
 	if a.host != nil {
 		a.draft.Set(a.drafts[id])
 		delete(a.drafts, id)
+		a.restoreAttachmentDraft(id)
 	}
 }
 func (a *App) archiveConversation(id string, archived bool) {

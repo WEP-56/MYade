@@ -213,6 +213,11 @@ func (s *codexSession) Prompt(ctx context.Context, text string, f Sink) error {
 }
 
 func (s *codexSession) PromptWithSettings(ctx context.Context, text string, settings Settings, f Sink) error {
+	return s.PromptWithImages(ctx, text, settings, nil, f)
+}
+func (s *codexSession) SupportsImages() bool { return true }
+
+func (s *codexSession) PromptWithImages(ctx context.Context, text string, settings Settings, images []PromptImage, f Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -240,7 +245,11 @@ func (s *codexSession) PromptWithSettings(ctx context.Context, text string, sett
 	init, initCancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer initCancel()
 	var started struct{ Turn turnState }
-	args := map[string]any{"threadId": s.thread, "input": []map[string]string{{"type": "text", "text": text}}}
+	input := []map[string]string{{"type": "text", "text": text}}
+	for _, img := range images {
+		input = append(input, map[string]string{"type": "image", "url": img.dataURI()})
+	}
+	args := map[string]any{"threadId": s.thread, "input": input}
 	if err := codexPermissionArgs(args, settings.Permission); err != nil {
 		return err
 	}

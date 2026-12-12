@@ -152,6 +152,11 @@ func (s *claudeSession) Prompt(ctx context.Context, text string, f Sink) error {
 }
 
 func (s *claudeSession) PromptWithSettings(ctx context.Context, text string, cfg Settings, f Sink) error {
+	return s.PromptWithImages(ctx, text, cfg, nil, f)
+}
+func (s *claudeSession) SupportsImages() bool { return true }
+
+func (s *claudeSession) PromptWithImages(ctx context.Context, text string, cfg Settings, images []PromptImage, f Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -184,7 +189,11 @@ func (s *claudeSession) PromptWithSettings(ctx context.Context, text string, cfg
 		}
 		effort = &cfg.Effort
 	}
-	ch, cleanup, err := s.rpc.request("prompt", map[string]any{"text": text, "model": cfg.Model, "effort": effort, "mode": mode})
+	body := map[string]any{"text": text, "model": cfg.Model, "effort": effort, "mode": mode}
+	if len(images) > 0 {
+		body["images"] = images
+	}
+	ch, cleanup, err := s.rpc.request("prompt", body)
 	if err != nil {
 		return err
 	}

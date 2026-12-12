@@ -77,7 +77,8 @@ type PermissionRequest struct {
 
 type Attachment struct {
 	ID    string
-	Kind  string // canvas | file | element | terminal
+	Kind  string // canvas | file | image | element | terminal
+	Size  int64  `json:",omitempty"`
 	Path  string
 	Label string
 	Meta  string
