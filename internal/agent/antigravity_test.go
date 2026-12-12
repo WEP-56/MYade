@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -324,10 +325,18 @@ func TestAntigravityDelayedCommandDiscovery(t *testing.T) {
 		defer s.Close()
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
+		var mu sync.Mutex
 		var text string
-		err = s.Prompt(ctx, "/plan example", func(e Event) { text += e.Text })
-		if err != nil || text != "command received" {
-			t.Fatalf("command text %q err=%v", text, err)
+		err = s.Prompt(ctx, "/plan example", func(e Event) {
+			mu.Lock()
+			text += e.Text
+			mu.Unlock()
+		})
+		mu.Lock()
+		got := text
+		mu.Unlock()
+		if err != nil || got != "command received" {
+			t.Fatalf("command text %q err=%v", got, err)
 		}
 	})
 }
