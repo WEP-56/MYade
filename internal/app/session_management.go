@@ -52,6 +52,7 @@ func (a *App) deleteConversation(id string) {
 	delete(a.catalogs, id)
 	delete(a.usage, id)
 	a.convs = slices.Delete(a.convs, i, i+1)
+	a.forgetAttachmentDraft(id)
 	a.bump(a.convRev)
 	a.saveLocal()
 	a.pushToast("已删除本地会话", "neutral")
@@ -96,7 +97,7 @@ func (a *App) removeProject(id string) {
 	if c := a.activeConversation(); c != nil && c.ProjectID == id {
 		a.startNewSession("")
 	} else if a.draftProject.Peek() == id {
-		a.draftProject.Set("")
+		a.chooseAttachmentProject("")
 		a.permission.Set(data.PermissionSupervised)
 	}
 	if p := a.panelStates[id]; p != nil {

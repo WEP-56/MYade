@@ -262,3 +262,58 @@ func TestHiddenProjectArchiveActions(t *testing.T) {
 		t.Fatal("explicit project + archive restore failed")
 	}
 }
+
+func TestSessionAndWorkspaceAttachmentIsolation(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	a := v.app
+	run := v.send(t, "会话附件")
+	run.finish(nil)
+	v.Frame()
+
+	if err := a.attachBitmap(testPicture(t)); err != nil {
+		t.Fatal(err)
+	}
+	clipboardPath := a.attachments[0].Path
+	originalFile := filepath.Join(v.root, "keep-this.txt")
+	if err := os.WriteFile(originalFile, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.attachPaths([]string{originalFile})
+	v.Frame()
+	if err := v.RightClick("会话：会话附件"); err != nil {
+		t.Fatal(err)
+	}
+	v.Frame()
+	v.click(t, "删除会话")
+	v.click(t, "确认删除会话")
+	if _, err := os.Stat(clipboardPath); !os.IsNotExist(err) {
+		t.Fatalf("unreferenced clipboard image was not removed: %v", err)
+	}
+	if got, err := os.ReadFile(originalFile); err != nil || string(got) != "keep" {
+		t.Fatalf("original attachment was modified: %q %v", got, err)
+	}
+	if len(a.attachmentDrafts[run.id]) != 0 {
+		t.Fatal("deleted conversation still has an attachment draft")
+	}
+
+	project := a.projects[0]
+	a.attachPaths([]string{originalFile})
+	v.Frame()
+	if err := v.RightClick("项目：测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	v.Frame()
+	v.click(t, "移除工作区")
+	v.click(t, "确认移除工作区")
+	if len(a.attachments) != 0 || len(a.attachmentDrafts["new:"+project.ID]) != 1 {
+		t.Fatal("workspace attachment escaped its removed workspace")
+	}
+	readded, err := a.importProject(project.Name, project.Path)
+	if err != nil || readded.ID != project.ID {
+		t.Fatalf("workspace was not restored: %v %v", readded, err)
+	}
+	a.startNewSession(readded.ID)
+	if len(a.attachments) != 1 || a.attachments[0].Path != originalFile {
+		t.Fatal("re-added workspace lost its attachment draft")
+	}
+}
