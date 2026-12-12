@@ -48,6 +48,7 @@ func (a *App) deleteConversation(id string) {
 		a.host.Drop(id)
 	}
 	delete(a.drafts, id)
+	delete(a.edits, id)
 	delete(a.handoffs, id)
 	delete(a.catalogs, id)
 	delete(a.usage, id)

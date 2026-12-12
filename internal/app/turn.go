@@ -52,14 +52,14 @@ func (a *App) resetComposer() {
 	a.bump(a.canvasHistRev)
 }
 func (a *App) leaveComposer() {
-	if a.host != nil {
+	if a.host != nil || a.editMessage.Peek() != "" {
 		id := a.activeConv.Peek()
 		if id == "" {
 			id = "new:" + a.draftProject.Peek()
 		}
 		a.stashAttachmentDraft(id)
 	}
-	if id := a.activeConv.Peek(); a.host != nil && id != "" {
+	if id := a.activeConv.Peek(); (a.host != nil || a.editMessage.Peek() != "") && id != "" {
 		if text := a.draft.Peek(); text != "" {
 			a.drafts[id] = text
 		} else {
@@ -127,6 +127,13 @@ func (a *App) createSession() {
 	a.activeConv.Set(id)
 	a.saveLocal()
 }
+func messageTitle(m data.Message) string {
+	if m.Content == "" && len(m.Attachments) > 0 {
+		return shortTitle(m.Attachments[0].Label)
+	}
+	return shortTitle(m.Content)
+}
+
 func (a *App) localMessage(text string) data.Message {
 	return data.Message{ID: a.uid("message"), Role: "user", Content: text, Timestamp: nowTime(), Attachments: append([]data.Attachment(nil), a.attachments...)}
 }
@@ -159,8 +166,8 @@ func (a *App) submit() {
 	if text == "" && len(a.attachments) == 0 {
 		return
 	}
-	id, edit := c.ID, a.editMessage.Peek()
-	if edit != "" && !canEditLastMessage(c, edit) {
+	id, edit := c.ID, a.edits[c.ID]
+	if edit != nil && edit.tail[len(edit.tail)-1].ID != a.editMessage.Peek() {
 		a.pushToast("此消息已不能撤回", "warn")
 		return
 	}
@@ -171,18 +178,22 @@ func (a *App) submit() {
 	if !a.startLive(c, &m, a.projectByID(c.ProjectID).Path) {
 		return
 	}
+	delete(a.edits, id)
 	a.mutateConv(id, func(c *data.Conversation) {
-		if len(c.Messages) == 0 && c.Title == "新会话" {
-			c.Title = shortTitle(text)
+		if len(c.Messages) == 0 && (c.Title == "新会话" || (edit != nil && c.Title == messageTitle(edit.tail[0]))) {
+			c.Title = messageTitle(m)
 		}
 		c.UpdatedAt = nowTime()
-		if edit != "" {
-			c.Messages = append(c.Messages[:len(c.Messages)-1], m)
-		} else {
-			c.Messages = append(c.Messages, m)
+		if edit != nil {
+			expireFollowUps(c)
 		}
+		c.Messages = append(c.Messages, m)
 	})
-	a.clearDraft()
+	if edit != nil {
+		a.restoreBeforeEdit(edit)
+	} else {
+		a.clearDraft()
+	}
 }
 
 func (a *App) openProjectDialog() {

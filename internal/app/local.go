@@ -91,7 +91,8 @@ func (a *App) saveLocal() {
 	for i := range state.Conversations {
 		// Canvas replaces slices atomically on the UI thread; the message slice is
 		// cloned before append can reuse its backing array.
-		state.Conversations[i].Messages = slices.Clone(state.Conversations[i].Messages)
+		c := &state.Conversations[i]
+		c.Messages = a.committedMessages(c)
 	}
 	select {
 	case <-l.pending:

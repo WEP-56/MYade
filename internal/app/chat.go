@@ -115,6 +115,7 @@ func (a *App) composer(t design.Tokens) {
 				} else {
 					a.composerIntent(t)
 				}
+				a.editBanner(t)
 				a.attachmentTiles(t)
 				var editor *ui.TextAreaElement
 				if a.host != nil {

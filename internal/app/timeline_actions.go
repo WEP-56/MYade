@@ -16,13 +16,13 @@ func lastMessage(c *data.Conversation) *data.Message {
 
 func canEditLastMessage(c *data.Conversation, id string) bool {
 	m := lastMessage(c)
-	return m != nil && !c.Archived && m.ID == id && m.Role == "user" && (m.Turn == nil || m.Turn.State != data.TurnRunning)
+	return m != nil && !c.Archived && m.ID == id && m.Role == "user" && !m.Unsent && (m.AgentID == "" || m.AgentID == c.AgentID) && (m.Turn == nil || m.Turn.State != data.TurnRunning)
 }
 
 func (a *App) canRetry(id string) bool {
 	c := a.activeConversation()
 	m := lastMessage(c)
-	return a.host != nil && m != nil && m.ID == id && m.Role == "user" && !c.Archived &&
+	return a.host != nil && a.editMessage.Get() == "" && m != nil && m.ID == id && m.Role == "user" && !c.Archived &&
 		!a.handoffPending() && !m.Unsent && m.AgentID == c.AgentID && (m.Content != "" || len(m.Attachments) > 0) && m.Turn != nil && m.Turn.State == data.TurnFailed
 }
 
@@ -36,33 +36,13 @@ func (a *App) retryFailed(id string) {
 	// the reconnect prefix and keep their original entries visible.
 	attempt := data.Message{ID: a.uid("retry"), Role: "user", AgentID: m.AgentID, Timestamp: nowTime(), Content: m.Content, Attachments: slices.Clone(m.Attachments), RetryOf: id}
 	history := *c
-	for previous := id; previous != "" && lastMessage(&history) != nil && lastMessage(&history).ID == previous; {
-		previous = lastMessage(&history).RetryOf
-		history.Messages = history.Messages[:len(history.Messages)-1]
-	}
+	history.Messages = history.Messages[:beforeAttempt(c)]
 	if a.startLive(&history, &attempt, a.projectByID(c.ProjectID).Path) {
 		c.Messages = append(c.Messages, attempt)
 		c.UpdatedAt = attempt.Timestamp
 		a.bump(a.convRev)
 		a.saveLocal()
 	}
-}
-
-func (a *App) beginMessageEdit(id string) {
-	c := a.activeConversation()
-	if !canEditLastMessage(c, id) || a.editMessage.Peek() == id {
-		return
-	}
-	if strings.TrimSpace(a.draft.Peek()) != "" || len(a.attachments) != 0 {
-		a.pushToast("请先处理输入框中未发送的草稿", "neutral")
-		return
-	}
-	m := lastMessage(c)
-	a.draft.Set(m.Content)
-	a.attachments = slices.Clone(m.Attachments)
-	a.bump(a.attachRev)
-	a.editMessage.Set(id)
-	a.composerInput.Focus()
 }
 
 func (a *App) runningTurn() *data.Turn {

@@ -18,6 +18,7 @@ func (a *App) overlays(t design.Tokens) {
 	a.projectDialog(t)
 	a.renameDialog(t)
 	a.removalDialog(t)
+	a.editDialog(t)
 }
 
 func (a *App) commandPalette(t design.Tokens) {

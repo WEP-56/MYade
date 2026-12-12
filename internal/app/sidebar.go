@@ -192,7 +192,10 @@ func (a *App) selectConversation(id string) {
 	}
 	a.leaveComposer()
 	a.activeConv.Set(id)
-	if a.host != nil {
+	if edit := a.edits[id]; edit != nil {
+		a.editMessage.Set(edit.tail[len(edit.tail)-1].ID)
+	}
+	if a.host != nil || a.edits[id] != nil {
 		a.draft.Set(a.drafts[id])
 		delete(a.drafts, id)
 		a.restoreAttachmentDraft(id)

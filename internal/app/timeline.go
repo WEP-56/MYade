@@ -27,6 +27,9 @@ func (a *App) sessionBody(t design.Tokens) {
 			if c == nil || c.ID != id {
 				return nil
 			}
+			if c.Archived {
+				return a.committedMessages(c)
+			}
 			return slices.Clone(c.Messages)
 		}, nil)
 		scroll := ui.NewScrollState()
@@ -35,7 +38,7 @@ func (a *App) sessionBody(t design.Tokens) {
 			viewport := ui.Column().TrackScroll(scroll).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Overflow(s.Scroll))
 			viewport.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(700), s.MarginX(s.AutoMargin), s.Padding(16, 20, 24), s.Gap(20), s.NoShrink(true)).Children(func() {
-					ui.Show(func() bool { return len(messages.Get()) == 0 }, func() {
+					ui.Show(func() bool { return len(messages.Get()) == 0 && a.editMessage.Get() == "" }, func() {
 						ui.Text("还没有消息").Style(s.AlignSelf(s.Center), s.FontSize(12), s.TextColor(t.TextMuted))
 					})
 					ui.ForStore(messages.Get, func(m data.Message) string { return m.ID }, func(m *ui.Store[data.Message]) { a.timelineMessage(t, m) })
@@ -95,8 +98,8 @@ func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) {
 		}, func() {
 			ui.Text(func() string { return m.Get().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))
 			ui.Show(func() bool { return m.Get().Content != "" }, func() { copyTimeline(t, "复制消息", func() string { return m.Get().Content }) })
-			ui.Show(func() bool { return a.host == nil && canEditLastMessage(a.activeConversation(), id) }, func() {
-				iconButton(t, BtnGhost, BtnIconSM, icons.Pencil, 13, "撤回并编辑消息", "撤回并编辑消息", func() { a.beginMessageEdit(id) })
+			ui.Show(func() bool { return a.canBeginEdit(id) }, func() {
+				iconButton(t, BtnGhost, BtnIconSM, icons.Pencil, 13, "撤回并编辑消息", "从这里重新编辑", func() { a.requestMessageEdit(id) })
 			})
 		})
 		ui.Show(func() bool { return m.Get().Turn != nil }, func() { a.timelineTurn(t, m) })

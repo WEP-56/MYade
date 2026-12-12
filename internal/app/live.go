@@ -437,7 +437,17 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			a.bump(a.convRev)
 		})
 	}
+	// A revised turn must use the cut history, not a runtime which still
+	// remembers the removed reply. Keep that runtime intact until resend.
+	editing := a.edits[id] != nil
+	if editing {
+		a.host.Drop(id)
+	}
 	if err := a.host.StartTurn(req, sink, finish); err != nil {
+		if editing {
+			a.pushToast("未能重发："+err.Error(), "warn")
+			return false
+		}
 		finish(err)
 	}
 	return true
@@ -545,6 +555,10 @@ func (a *App) prepareFollowUp(c *data.Conversation, m *data.Message, index int, 
 }
 
 func (a *App) respondTurn(message, request, option string) {
+	if a.editMessage.Peek() != "" {
+		a.pushToast("请先放回原处或完成重编", "neutral")
+		return
+	}
 	if a.host == nil {
 		a.respondPreview(message, request, option)
 		return

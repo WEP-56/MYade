@@ -72,6 +72,8 @@ type App struct {
 
 	timelinePreview bool
 	editMessage     *ui.Signal[string]
+	editTarget      *ui.Signal[editTarget]
+	edits           map[string]*messageEdit
 	composerInput   ui.Element
 
 	draftCanvas  []data.CanvasItem
@@ -166,6 +168,8 @@ func New() *App {
 
 		toastRev:    ui.NewSignal(0),
 		editMessage: ui.NewSignal(""),
+		editTarget:  ui.NewSignal(editTarget{}),
+		edits:       make(map[string]*messageEdit),
 	}
 	a.pickDirectory = a.nativeProjectFolder
 	return a

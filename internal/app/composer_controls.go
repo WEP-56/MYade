@@ -532,12 +532,6 @@ func (a *App) composerCanSteer() bool {
 }
 
 func (a *App) composerIntent(t design.Tokens) {
-	ui.Show(func() bool { return a.editMessage.Get() != "" }, func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Background(t.AccentSoft), s.Radius(7)).Children(func() {
-			ui.Text("正在编辑 · 重发后替换上一轮").Style(s.FontSize(11), s.TextColor(t.Accent), s.Grow(1), s.MinWidth(0))
-			iconButton(t, BtnGhost, BtnIconSM, icons.X, 13, "取消重编", "取消重编", func() { a.clearDraft(); a.composerInput.Focus() })
-		})
-	})
 	ui.Show(func() bool { return a.runningTurn() != nil }, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Height(32), s.Background(t.Sunken), s.Radius(7)).Children(func() {
 			ui.Text(func() string {

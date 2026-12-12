@@ -122,14 +122,16 @@ func TestTimelinePreviewFlow(t *testing.T) {
 		frame()
 	}
 	click("撤回并编辑消息")
-	if a.draft.Peek() != prompt || lastMessage(a.activeConversation()).ID != messageID {
-		t.Fatal("edit should restore input without mutating history")
+	click("确认重新编辑")
+	if a.draft.Peek() != prompt || len(a.activeConversation().Messages) != 1 {
+		t.Fatal("edit should restore input and temporarily cut the last turn")
 	}
-	click("取消重编")
+	click("放回原处")
 	if a.draft.Peek() != "" || lastMessage(a.activeConversation()).ID != messageID {
 		t.Fatal("cancel should leave history untouched")
 	}
 	click("撤回并编辑消息")
+	click("确认重新编辑")
 	tt.Key(ui.Ctrl, ui.KeyA)
 	tt.Type("重新检查。")
 	frame()

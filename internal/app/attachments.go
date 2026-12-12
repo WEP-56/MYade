@@ -279,11 +279,19 @@ func (a *App) sweepPictures() {
 	}
 	if !a.closed {
 		mark(a.attachments)
+		for _, edit := range a.edits {
+			mark(edit.files)
+		}
 		for _, draft := range a.attachmentDrafts {
 			mark(draft)
 		}
 	}
 	if !a.closed || a.local != nil {
+		for _, edit := range a.edits {
+			for _, m := range edit.tail {
+				mark(m.Attachments)
+			}
+		}
 		for _, c := range a.convs {
 			for _, m := range c.Messages {
 				mark(m.Attachments)
