@@ -244,7 +244,7 @@ func (a *App) importProject(name, path string) (data.Project, error) {
 	if err != nil || !st.IsDir() {
 		return data.Project{}, errors.New("目录不存在或无法访问，请重新选择")
 	}
-	for _, p := range a.projects {
+	for i, p := range a.projects {
 		equal := p.Path == path || (runtime.GOOS == "windows" && strings.EqualFold(p.Path, path))
 		if !equal {
 			if existing, e := os.Stat(p.Path); e == nil {
@@ -252,6 +252,13 @@ func (a *App) importProject(name, path string) (data.Project, error) {
 			}
 		}
 		if equal {
+			if p.Hidden {
+				// Reconnect the same project ID, including its existing sessions.
+				p.Hidden, p.Expanded, p.Path = false, true, path
+				a.projects[i] = p
+				a.bump(a.projRev)
+				a.saveLocal()
+			}
 			return p, nil
 		}
 	}

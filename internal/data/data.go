@@ -176,6 +176,7 @@ type Project struct {
 	Color          string
 	DefaultAgentID string
 	Expanded       bool
+	Hidden         bool `json:",omitempty"` // Removed from the workspace list; history stays linked.
 }
 
 type FileNode struct {

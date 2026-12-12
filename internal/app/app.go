@@ -108,6 +108,7 @@ type App struct {
 	hubOpen      *ui.Signal[bool]
 	settingsOpen *ui.Signal[bool]
 	settingsTab  *ui.Signal[string]
+	removal      *ui.Signal[removalTarget]
 	commandOpen  *ui.Signal[bool]
 
 	toasts   []data.Toast
@@ -160,6 +161,7 @@ func New() *App {
 		hubOpen:      ui.NewSignal(false),
 		settingsOpen: ui.NewSignal(false),
 		settingsTab:  ui.NewSignal("appearance"),
+		removal:      ui.NewSignal(removalTarget{}),
 		commandOpen:  ui.NewSignal(false),
 
 		toastRev:    ui.NewSignal(0),
@@ -177,8 +179,18 @@ func (a *App) SetFloating(v bool) { a.floating.Set(v) }
 
 // The lists change as a whole, so each has a revision every read follows.
 
-func (a *App) agentList() []data.Agent           { return a.agents }
-func (a *App) projectList() []data.Project       { a.projRev.Get(); return a.projects }
+func (a *App) agentList() []data.Agent { return a.agents }
+func (a *App) projectList() []data.Project {
+	a.projRev.Get()
+	var visible []data.Project
+	for _, p := range a.projects {
+		if !p.Hidden {
+			visible = append(visible, p)
+		}
+	}
+	return visible
+}
+
 func (a *App) convList() []data.Conversation     { a.convRev.Get(); return a.convs }
 func (a *App) attachmentList() []data.Attachment { a.attachRev.Get(); return a.attachments }
 func (a *App) toastList() []data.Toast           { a.toastRev.Get(); return a.toasts }

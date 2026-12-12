@@ -17,6 +17,7 @@ func (a *App) overlays(t design.Tokens) {
 	a.fullAccessDialog(t)
 	a.projectDialog(t)
 	a.renameDialog(t)
+	a.removalDialog(t)
 }
 
 func (a *App) commandPalette(t design.Tokens) {
@@ -44,7 +45,7 @@ func (a *App) commandPalette(t design.Tokens) {
 				ui.For(func() []data.Conversation {
 					var out []data.Conversation
 					for _, c := range a.convList() {
-						if !c.Archived && matches(c.Title) {
+						if !c.Archived && matches(c.Title) && a.projectByID(c.ProjectID).ID != "" {
 							out = append(out, c)
 						}
 					}
@@ -95,7 +96,7 @@ func (a *App) settingsDialog(t design.Tokens) {
 						ui.Text("把 MYade 捏成你最顺手的样子").Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
 					})
 					ui.DynamicOn(a.settingsTab.Get, func(selected string) {
-						for _, id := range []string{"appearance", "agents", "extensions", "shortcuts"} {
+						for _, id := range []string{"appearance", "agents", "archive", "extensions", "shortcuts"} {
 							tab := id
 							active := selected == tab
 							ui.ButtonBase().Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(9), s.Align(s.Center), s.Justify(s.Start), s.Radius(design.RadiusControl), s.Background(func() s.Color {
@@ -137,6 +138,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 						switch tab {
 						case "agents":
 							a.settingsAgents(t)
+						case "archive":
+							a.settingsArchive(t)
 						case "extensions":
 							a.settingsExtensions(t)
 						case "shortcuts":
@@ -155,6 +158,8 @@ func settingsTabIcon(id string) *ui.SVG {
 	switch id {
 	case "agents":
 		return icons.Radar
+	case "archive":
+		return icons.Archive
 	case "extensions":
 		return icons.Sliders
 	case "shortcuts":
@@ -168,6 +173,8 @@ func settingsTabLabel(id string) string {
 	switch id {
 	case "agents":
 		return "Agent 管理"
+	case "archive":
+		return "归档"
 	case "extensions":
 		return "扩展与权限"
 	case "shortcuts":

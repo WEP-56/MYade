@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -60,26 +59,14 @@ func (a *App) projectRow(t design.Tokens, p *ui.Store[data.Project]) {
 				a.pushToast("已复制项目路径", "neutral")
 			})
 			menuAction(t, menu, icons.ChevronRight, "展开或收起项目", func() { a.toggleProject(id) })
+			menuAction(t, menu, icons.Minus, "移除工作区", func() {
+				a.requestProjectRemoval(id)
+			})
 		})
 		ui.Show(func() bool { return p.Get().Expanded }, func() {
 			ui.Column().Style(s.PaddingLeft(16), s.Gap(1)).Children(func() {
 				ui.ForStore(func() []data.Conversation { return a.convsOf(id, false) }, func(c data.Conversation) string { return c.ID }, func(c *ui.Store[data.Conversation]) { a.threadRow(t, c) })
-				archived := ui.NewSignal(false)
-				ui.Show(func() bool { return len(a.convsOf(id, true)) > 0 }, func() {
-					ui.ButtonBase().Style(treeRowStyle(t, 29, 8), s.TextColor(t.TextMuted)).Label(func() string { return "已归档：" + p.Get().Name }).OnClick(func() { archived.Update(func(v bool) bool { return !v }) }).Children(func() {
-						ui.Icon(icons.ChevronRight).Style(s.Width(10), s.Height(10), s.Rotate(func() float32 {
-							if archived.Get() {
-								return 90
-							}
-							return 0
-						}))
-						ui.Text(func() string { return fmt.Sprintf("已归档 · %d", len(a.convsOf(id, true))) }).Style(s.FontSize(11.5))
-					})
-					ui.Show(archived.Get, func() {
-						ui.ForStore(func() []data.Conversation { return a.convsOf(id, true) }, func(c data.Conversation) string { return c.ID }, func(c *ui.Store[data.Conversation]) { a.threadRow(t, c) })
-					})
-				})
-				ui.Show(func() bool { return len(a.convsOf(id, false)) == 0 && len(a.convsOf(id, true)) == 0 }, func() {
+				ui.Show(func() bool { return len(a.convsOf(id, false)) == 0 }, func() {
 					ui.ButtonBase().Style(treeRowStyle(t, 29, 8), s.TextColor(t.TextMuted)).Label("在此项目新建会话").OnClick(func() { a.startNewSession(id) }).Children(func() { treeIcon(icons.Plus, 13); ui.Text("新建会话").Style(s.FontSize(11.5)) })
 				})
 			})
@@ -89,7 +76,7 @@ func (a *App) projectRow(t design.Tokens, p *ui.Store[data.Project]) {
 
 func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 	id := c.Peek().ID
-	busy := func() bool { return a.host != nil && runningTurnFor(a.convByID(id)) != nil }
+	busy := func() bool { return runningTurnFor(a.convByID(id)) != nil }
 	ui.Row().Style(s.Height(31), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Align(s.Center), s.Gap(1), s.PaddingRight(3), s.Background(func() s.Color {
 		if a.activeConv.Get() == id {
 			return t.AccentSoft
@@ -117,23 +104,16 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 			ui.Dynamic(func() {
 				v := c.Get()
 				menuAction(t, menu, icons.Pencil, "重命名会话", func() { a.openRename("session", id) })
-				if v.Archived {
-					menuAction(t, menu, icons.RotateCcw, "恢复会话", func() { a.archiveConversation(id, false) })
-					return
-				}
 				title := "置顶会话"
 				if v.Pinned {
 					title = "取消置顶"
 				}
 				menuAction(t, menu, icons.ArrowUp, title, func() { a.mutateConv(id, func(c *data.Conversation) { c.Pinned = !c.Pinned }) })
 				menuAction(t, menu, icons.Archive, "归档会话", func() { a.archiveConversation(id, true) }).Disabled(busy)
+				menuAction(t, menu, icons.Trash2, "删除会话", func() { a.requestConversationDeletion(id) }).Disabled(busy).Style(s.TextColor(t.StatusDanger))
 			})
 		})
-		ui.Show(func() bool { return c.Get().Archived }, func() {
-			smallTreeAction(t, icons.RotateCcw, "恢复会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, false) })
-		}, func() {
-			smallTreeAction(t, icons.Archive, "归档会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, true) }).Disabled(busy)
-		})
+		smallTreeAction(t, icons.Archive, "归档会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, true) }).Disabled(busy)
 	})
 }
 
@@ -185,7 +165,7 @@ func (a *App) enabledAgents() []data.Agent {
 func (a *App) projectByID(id string) data.Project {
 	a.projRev.Get()
 	for _, p := range a.projects {
-		if p.ID == id {
+		if p.ID == id && !p.Hidden {
 			return p
 		}
 	}
@@ -207,7 +187,7 @@ func (a *App) selectConversation(id string) {
 		return
 	}
 	c := a.convByID(id)
-	if c == nil {
+	if c == nil || a.projectByID(c.ProjectID).ID == "" {
 		return
 	}
 	a.leaveComposer()
@@ -223,14 +203,21 @@ func (a *App) archiveConversation(id string, archived bool) {
 	if c == nil || c.Archived == archived {
 		return
 	}
-	if archived && a.host != nil {
-		if runningTurnFor(c) != nil {
-			a.pushToast("请先停止当前回合，再归档会话", "warn")
-			return
-		}
+	if archived && runningTurnFor(c) != nil {
+		a.pushToast("请先停止当前回合，再归档会话", "warn")
+		return
 	}
 	if archived {
 		delete(a.handoffs, id)
+	} else {
+		// A removed workspace stays hidden until an explicit restore.
+		for i := range a.projects {
+			if p := &a.projects[i]; p.ID == c.ProjectID {
+				p.Hidden, p.Expanded = false, true
+				a.bump(a.projRev)
+				break
+			}
+		}
 	}
 	project := c.ProjectID
 	a.mutateConv(id, func(c *data.Conversation) { c.Archived = archived })
@@ -238,7 +225,7 @@ func (a *App) archiveConversation(id string, archived bool) {
 		a.startNewSession(project)
 	}
 	if archived {
-		a.pushToast("会话已归档，可在项目下恢复", "neutral")
+		a.pushToast("会话已归档，可在设置 → 归档中查看", "neutral")
 	} else {
 		a.pushToast("会话已恢复", "success")
 	}

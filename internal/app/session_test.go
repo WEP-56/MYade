@@ -273,8 +273,14 @@ func TestOfflineSessionFlow(t *testing.T) {
 	if !a.convs[0].Archived || a.activeConv.Peek() != "" {
 		t.Fatal("archive failed")
 	}
-	click("已归档：界面 工程")
-	click("会话：" + c.Title)
+	if _, ok := tt.Find("会话：" + c.Title); ok || tt.HasText("已归档：界面 工程") {
+		t.Fatal("archived conversation leaked into the sidebar")
+	}
+	tt.Key(ui.Ctrl, ui.KeyComma)
+	advance()
+	click("归档")
+	capture("settings-archive")
+	click("查看归档会话：" + c.Title)
 	has("此会话已归档。恢复后可继续记录内容。")
 	click("恢复当前会话")
 	if a.convs[0].Archived {

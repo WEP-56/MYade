@@ -145,6 +145,7 @@ type conversationHost interface {
 	Respond(id, request, option string) error
 	PrepareSteer(id, text string) func() error
 	Cancel(id string)
+	Drop(id string)
 	Close()
 }
 
