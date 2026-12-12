@@ -118,12 +118,7 @@ func (a *App) composer(t design.Tokens) {
 				a.editBanner(t)
 				a.attachmentTiles(t)
 				var editor *ui.TextAreaElement
-				if a.host != nil {
-					a.commandSuggestions(t, func(text string) {
-						editor.ReplaceText(0, len([]rune(a.draft.Peek())), text)
-						editor.Focus()
-					})
-				}
+				slashKey := a.commandSuggestions(t, func() *ui.TextAreaElement { return editor })
 				mentionKey, observeCaret := a.mentionSuggestions(t, func() *ui.TextAreaElement { return editor })
 				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
 				editor.ObserveInput(observeCaret)
@@ -139,7 +134,7 @@ func (a *App) composer(t design.Tokens) {
 					}
 					return "说说你想做什么…"
 				}).OnTextKey(func(k ui.TextKey) bool {
-					if mentionKey(k) {
+					if slashKey(k) || mentionKey(k) {
 						return true
 					}
 					if k.Key == ui.KeyEnter && k.Mods&ui.Shift == 0 {
