@@ -141,7 +141,7 @@ func timelineNotice(t design.Tokens, entry func() data.TimelineEntry) {
 }
 
 func (a *App) replyText(t design.Tokens, text func() string, done func() bool) {
-	view := timelineMarkdown(t, text, done, a.activatePreview)
+	view := a.timelineMarkdown(t, text, done)
 	ui.Row().Group().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(5)).Children(func() {
 		view.Style(s.Grow(1), s.MinWidth(0))
 		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
@@ -211,7 +211,7 @@ func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, chi
 				})
 			})
 		})
-		ui.Show(func() bool { return entry().Text != "" }, func() { timelineMarkdown(t, func() string { return entry().Text }, nil, a.activatePreview) })
+		ui.Show(func() bool { return entry().Text != "" }, func() { a.timelineMarkdown(t, func() string { return entry().Text }, nil) })
 		ui.Show(func() bool { e := entry(); return e.Card != nil && len(e.Card.Items) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.PaddingLeft(22)).Children(func() {
 				ui.ForStore(func() []data.CardItem { return entry().Card.Items }, func(item data.CardItem) string { return item.Label + "\x00" + item.Value + "\x00" + item.Target }, func(item *ui.Store[data.CardItem]) {
@@ -223,7 +223,8 @@ func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, chi
 								return
 							}
 							activate := func() { a.activatePreview(target.address) }
-							ui.ButtonBase().Label(target.hint()).Tooltip(target.hint()).OnClick(activate).Style(s.Padding(3, 5), s.Radius(5), s.TextColor(t.Accent)).Children(func() { ui.Text(target.kind + "预览").Style(s.FontSize(10.5)) })
+							ui.ButtonBase().Label(target.hint()).Tooltip(target.hint()).OnClick(activate).
+								ContextMenu(func(m *ui.Menu) { a.chatLinkMenu(m, target.address) }).Style(s.Padding(3, 5), s.Radius(5), s.TextColor(t.Accent)).Children(func() { ui.Text(target.kind + "预览").Style(s.FontSize(10.5)) })
 						})
 					})
 				})

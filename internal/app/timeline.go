@@ -85,15 +85,16 @@ func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) {
 		messageBubble(t, isUser, func() {
 			ui.Show(func() bool { return m.Get().Content != "" }, func() {
 				if isUser {
-					sentText(t, func() string { return m.Get().Content }, a.activatePreview)
+					a.sentText(t, func() string { return m.Get().Content })
 				} else {
 					ui.Dynamic(func() {
-						timelineMarkdown(t, func() string { return m.Get().Content }, func() bool { turn := m.Get().Turn; return turn == nil || turn.State != data.TurnRunning }, a.activatePreview).Style(s.Width(s.Fill), s.MinWidth(0))
+						a.timelineMarkdown(t, func() string { return m.Get().Content }, func() bool { turn := m.Get().Turn; return turn == nil || turn.State != data.TurnRunning }).Style(s.Width(s.Fill), s.MinWidth(0))
 					})
 				}
 			})
 			ui.ForStore(func() []data.Attachment { return m.Get().Attachments }, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
-				ui.Text(func() string { return "附件 · " + att.Get().Label }).Selectable().Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
+				ui.Text(func() string { return "附件 · " + att.Get().Label }).Selectable().
+					ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
 			})
 		}, func() {
 			ui.Text(func() string { return m.Get().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))
@@ -205,7 +206,7 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 	kind := first.Kind
 	text := func() string { return entry().Text }
 	if kind == data.EntrySteer {
-		messageBubble(t, true, func() { sentText(t, text, a.activatePreview) }, func() {
+		messageBubble(t, true, func() { a.sentText(t, text) }, func() {
 			ui.Text(func() string { return entry().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))
 			copyTimeline(t, "复制补充消息", text)
 		})
@@ -241,7 +242,8 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 				return
 			}
 			activate := func() { a.activatePreview(preview.address) }
-			ui.ButtonBase().Label(preview.hint()).Tooltip(preview.hint()).OnClick(activate).Style(s.AlignSelf(s.Start), s.Padding(4, 6), s.Gap(5), s.Radius(6), s.TextColor(t.Accent), s.Hover(s.Background(t.AccentSoft))).Children(func() {
+			ui.ButtonBase().Label(preview.hint()).Tooltip(preview.hint()).OnClick(activate).
+				ContextMenu(func(m *ui.Menu) { a.chatLinkMenu(m, preview.address) }).Style(s.AlignSelf(s.Start), s.Padding(4, 6), s.Gap(5), s.Radius(6), s.TextColor(t.Accent), s.Hover(s.Background(t.AccentSoft))).Children(func() {
 				treeIcon(icons.ArrowUpRight, 13)
 				ui.Text(preview.kind + "预览").Style(s.FontSize(11.5))
 			})

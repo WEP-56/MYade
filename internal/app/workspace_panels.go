@@ -173,8 +173,11 @@ func (a *App) activatePreview(dest string) {
 		a.pushToast(err.Error(), "warn")
 		return
 	}
-	p := a.panelProject()
-	a.openProjectFile(p, loc.Path, loc.Line)
+	a.previewLocation(loc)
+}
+
+func (a *App) previewLocation(loc workspace.Location) {
+	a.openProjectFile(a.panelProject(), loc.Path, loc.Line)
 	a.openWorkspaceTab("files")
 }
 

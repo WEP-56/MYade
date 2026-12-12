@@ -16,7 +16,7 @@ import (
 // Only describe a destination here. The workspace panel owns navigation.
 type previewTarget struct{ kind, address string }
 
-var codePath = regexp.MustCompile("^(?:[A-Za-z]:)?(?:[./\\\\~]|[[:alnum:]_\\p{Han}-])+[.][[:alnum:]_+-]{1,16}(?::[0-9]+(?::[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)?$")
+var codePath = regexp.MustCompile("^(?:[A-Za-z]:)?(?:[./\\\\~]|[[:alnum:]_\\p{Han}-]|%[[:xdigit:]]{2})+[.][[:alnum:]_+-]{1,16}(?::[0-9]+(?::[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)?$")
 
 func previewOf(dest string) previewTarget {
 	lower := strings.ToLower(dest)
@@ -40,7 +40,7 @@ func (p previewTarget) hint() string {
 	return p.address + "\n点击后定位到右侧栏网页面板"
 }
 
-func timelineMarkdown(t design.Tokens, text func() string, done func() bool, onPreview ...func(string)) *markdown.ViewElement {
+func (a *App) timelineMarkdown(t design.Tokens, text func() string, done func() bool) *markdown.ViewElement {
 	th := &markdown.Theme{FontSize: 14, LineHeight: 1.55, CodeLineHeight: 1.45, BlockSpacing: .78, ItemSpacing: .26,
 		Text: t.TextPrimary, Strong: t.TextPrimary, Muted: t.TextMuted, Link: t.Accent, Code: t.TextPrimary, CodeBackground: t.Sunken,
 		CodeBlockBackground: t.CodeBg, CodeBlockBorder: t.SurfaceHover, CodeBlockRadius: 11, QuoteBar: t.TextMuted, QuoteText: t.TextSecondary,
@@ -53,8 +53,8 @@ func timelineMarkdown(t design.Tokens, text func() string, done func() bool, onP
 			return code, previewOf(code).kind != "" && !strings.ContainsAny(code, "\r\n\t")
 		},
 		OnLink: func(dest string) {
-			if len(onPreview) > 0 && previewOf(dest).kind != "" {
-				onPreview[0](dest)
+			if previewOf(dest).kind != "" {
+				a.activatePreview(dest)
 			}
 		},
 		Preview: func(dest string) func(ui.Element) {
@@ -64,10 +64,7 @@ func timelineMarkdown(t design.Tokens, text func() string, done func() bool, onP
 				ui.Text(p.hint()).Style(s.FontSize(12), s.MinWidth(0))
 			}
 		},
-		LinkMenu: func(menu *ui.Menu, dest string) {
-			menu.EditItems()
-			menu.Item("复制地址").OnClick(func() { ui.Current().WriteClipboard(dest) })
-		},
+		LinkMenu:  a.chatLinkMenu,
 		CodeBlock: func(b *markdown.CodeBlockView) { timelineCode(t, b) },
 	}
 	if done != nil {
@@ -154,12 +151,12 @@ func sentParts(src string) []sentPart {
 	flush(len(lines))
 	return parts
 }
-func sentText(t design.Tokens, text func() string, onPreview ...func(string)) {
+func (a *App) sentText(t design.Tokens, text func() string) {
 	ui.DynamicOn(text, func(src string) {
 		for _, part := range sentParts(src) {
 			switch part.kind {
 			case "code":
-				timelineMarkdown(t, func() string { return part.text }, nil, onPreview...)
+				a.timelineMarkdown(t, func() string { return part.text }, nil)
 			case "quote":
 				expanded := ui.NewSignal(false)
 				ui.Column().Style(s.MinWidth(0), s.PaddingLeft(10), s.BorderWidth(0, 0, 0, 2), s.BorderColor(t.TextMuted)).Children(func() {
@@ -176,7 +173,16 @@ func sentText(t design.Tokens, text func() string, onPreview ...func(string)) {
 					})
 				})
 			default:
-				sentParagraph(t, part.text, onPreview...).Selectable().Style(s.MinWidth(0), s.LineHeight(1.55), s.FontSize(14), s.TextColor(t.TextPrimary))
+				style := s.Of(s.MinWidth(0), s.LineHeight(1.55), s.FontSize(14), s.TextColor(t.TextPrimary))
+				if !sentURL.MatchString(part.text) {
+					ui.Text(part.text).Selectable().Style(style)
+					continue
+				}
+				// A Selectable directly on MyGo's RichText replaces its run
+				// menus. Give the paragraph its own selection scope instead.
+				ui.Column().Selectable().Style(s.MinWidth(0)).Children(func() {
+					a.sentParagraph(t, part.text).Style(style)
+				})
 			}
 		}
 	})
@@ -186,10 +192,7 @@ func sentText(t design.Tokens, text func() string, onPreview ...func(string)) {
 // clickable; punctuation and surrounding text keep their literal spelling.
 var sentURL = regexp.MustCompile("(?i)https?://[^\\s<>\"'`，。！？；：（）【】《》“”‘’]+")
 
-func sentParagraph(t design.Tokens, text string, onPreview ...func(string)) ui.Element {
-	if len(onPreview) == 0 || !sentURL.MatchString(text) {
-		return ui.Text(text)
-	}
+func (a *App) sentParagraph(t design.Tokens, text string) ui.Element {
 	return ui.RichText(func() {
 		start := 0
 		for _, match := range sentURL.FindAllStringIndex(text, -1) {
@@ -208,7 +211,8 @@ func sentParagraph(t design.Tokens, text string, onPreview ...func(string)) ui.E
 			if match[0] > start {
 				ui.Text(text[start:match[0]])
 			}
-			ui.Text(raw).Style(s.TextColor(t.Accent), s.Hover(s.Underline(true))).Tooltip(previewOf(dest).hint()).OnClick(func() { onPreview[0](dest) })
+			ui.Text(raw).Style(s.TextColor(t.Accent), s.Hover(s.Underline(true))).Tooltip(previewOf(dest).hint()).OnClick(func() { a.activatePreview(dest) }).
+				ContextMenu(func(m *ui.Menu) { a.chatLinkMenu(m, dest) })
 			start = match[0] + len(raw)
 		}
 		if start < len(text) {
