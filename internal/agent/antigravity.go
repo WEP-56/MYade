@@ -406,7 +406,7 @@ func (s *agySession) finish(m wire) error {
 	usage := s.usage
 	s.mu.Unlock()
 	if r.Usage.TotalTokens > 0 {
-		s.emit(Event{Usage: &usage})
+		s.emit(Event{Usage: &usage, Recorded: TurnTokens{Total: r.Usage.TotalTokens}})
 	}
 	if failure != nil {
 		return failure

@@ -10,6 +10,7 @@ type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
   apiError?: string, retry?: string, limit?: string
   inputTokens?: number, outputTokens?: number, model?: string
+  measured?: { input: number, output: number }
   plans?: Map<string, string>
   steers?: Set<string>
 }
@@ -140,11 +141,20 @@ async function consume() {
     if (!t?.sent) continue
     if (message.type === "result") {
       const failed = message.is_error || message.subtype !== "success"
-      if (t.inputTokens !== undefined) {
+      // SDK usage is per result (main loop), unlike cumulative modelUsage.
+      // One MYade turn may span several results when the user steers.
+      const u = message.usage
+      if (u && Number.isFinite(u.input_tokens) && Number.isFinite(u.output_tokens)) {
+        const sum = t.measured ??= { input: 0, output: 0 }
+        sum.input += u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
+        sum.output += u.output_tokens
+      }
+      if (t.inputTokens !== undefined || t.measured) {
         const usage = message.modelUsage ?? {}
         const current = usage[t.model ?? ""] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined)
         write({ method: "usage", params: {
-          contextUsed: t.inputTokens + (t.outputTokens ?? 0), contextWindow: current?.contextWindow,
+          contextUsed: (t.inputTokens ?? 0) + (t.outputTokens ?? 0), contextWindow: current?.contextWindow,
+          recorded: t.measured && { ...t.measured, total: t.measured.input + t.measured.output, split: true },
         } })
       }
       if (!failed && !t.hasText && message.subtype === "success" && message.result && !t.cancelled)

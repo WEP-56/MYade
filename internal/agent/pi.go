@@ -26,6 +26,7 @@ func init() {
 type piSession struct {
 	steerInbox
 	session
+	meter    tokenMeter
 	incoming chan piEvent
 	catalog  Catalog
 	dialogs  map[string]*piDialog
@@ -240,6 +241,7 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	if len(images) > 0 {
 		body["images"] = imageBlocks(images)
 	}
+	s.meter.begin()
 	err = t.call(ctx, "prompt", body, &reply)
 	if err == nil {
 		switch reply.Disposition {
@@ -264,11 +266,20 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	statsCtx, done := context.WithTimeout(ctx, 2*time.Second)
 	defer done()
 	var stats struct {
-		Tokens       struct{ Total int64 }
+		Tokens struct {
+			Total                 int64
+			Input, Output         *int64
+			CacheRead, CacheWrite int64
+		}
 		ContextUsage struct{ Tokens, ContextWindow int64 }
 	}
 	if err := t.call(statsCtx, "get_session_stats", nil, &stats); err == nil {
-		s.emit(Event{Usage: &Usage{ContextUsed: stats.ContextUsage.Tokens, ContextWindow: stats.ContextUsage.ContextWindow, Total: stats.Tokens.Total}})
+		v := stats.Tokens
+		count := tokenReading(v.Total, v.Input, v.Output)
+		if count.Split {
+			count.Input += v.CacheRead + v.CacheWrite
+		}
+		s.emit(Event{Recorded: s.meter.read(count), Usage: &Usage{ContextUsed: stats.ContextUsage.Tokens, ContextWindow: stats.ContextUsage.ContextWindow, Total: stats.Tokens.Total}})
 	}
 	if t.failure != "" {
 		return errors.New(t.failure)

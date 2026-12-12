@@ -246,6 +246,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	post := a.post
 	var mu sync.Mutex
 	var events []agent.Event
+	var recorded agent.TurnTokens
 	// Merge adjacent deltas while a UI delivery is already queued. An approval
 	// always breaks the text stream, as in Paseo's stream coalescer.
 	sink := func(ev agent.Event) {
@@ -283,6 +284,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 							turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("suggestion"), Kind: data.EntryNotice, Title: "扩展建议输入 · " + *e.EditorText})
 						}
 					case e.Usage != nil:
+						if e.Recorded.Total > 0 {
+							recorded = e.Recorded
+						}
 						a.usage[id] = *e.Usage
 						turn.TotalTokens = e.Usage.Total
 						turn.ContextUsed, turn.ContextWindow = e.Usage.ContextUsed, e.Usage.ContextWindow
@@ -368,7 +372,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	revision := a.probes[next.agent].revision(project)
 	finish := func(err error) {
 		post(func() {
-			_, row := a.liveMessage(id, messageID)
+			conv, row := a.liveMessage(id, messageID)
 			if row == nil || row.Turn.State != data.TurnRunning {
 				return
 			}
@@ -388,6 +392,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("error"), Kind: data.EntryNotice, Title: err.Error(), Card: &data.CardDetail{Kind: "error"}})
 			}
 			row.Turn = t
+			if !row.Unsent {
+				a.recordUsage(conv, next.agent, started, recorded)
+			}
 			if !row.Unsent && configChanged(revision, a.probes[next.agent].revision(project)) {
 				delete(a.catalogs, id)
 			}

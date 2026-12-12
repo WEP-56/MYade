@@ -248,6 +248,7 @@ func claudeResult(msg wire) error {
 func (s *claudeSession) handle(m wire) {
 	var p struct {
 		Usage
+		Recorded                     TurnTokens
 		Text, ID, Name, Status, Tool string
 		Plan, Title, Description     string
 		Args                         json.RawMessage
@@ -263,7 +264,7 @@ func (s *claudeSession) handle(m wire) {
 		s.mu.Unlock()
 		s.emit(Event{SteerReady: true})
 	case "usage":
-		s.emit(Event{Usage: &p.Usage, Method: m.Method})
+		s.emit(Event{Usage: &p.Usage, Recorded: p.Recorded, Method: m.Method})
 	case "status":
 		s.emit(Event{Status: diagnostic(p.Text), Method: m.Method})
 	case "notice":

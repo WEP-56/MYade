@@ -152,6 +152,7 @@ type RpcPacket struct {
 }
 
 type Conversation struct {
+	Usage          []UsageDay `json:",omitempty"`
 	Model, Effort  string
 	PermissionMode PermissionMode
 	Archived       bool

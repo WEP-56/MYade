@@ -18,6 +18,7 @@ func (a *App) sidebar(t design.Tokens) {
 				ui.Text("新建会话").Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))
 				keycap(t, "Ctrl N")
 			})
+			a.usageButton(t)
 			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.PaddingLeft(5)).Children(func() {
 				ui.Text("项目").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(t.TextSecondary))
 				iconButton(t, BtnGhost, BtnIconSM, icons.FolderPlus, 15, "添加项目", "添加本地工作区", a.openProjectDialog)
@@ -78,7 +79,7 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 	id := c.Peek().ID
 	busy := func() bool { return runningTurnFor(a.convByID(id)) != nil }
 	ui.Row().Style(s.Height(31), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Align(s.Center), s.Gap(1), s.PaddingRight(3), s.Background(func() s.Color {
-		if a.activeConv.Get() == id {
+		if !a.usageOpen.Get() && a.activeConv.Get() == id {
 			return t.AccentSoft
 		}
 		return s.Transparent
@@ -188,6 +189,7 @@ func (a *App) setProjectExpanded(id string, v bool) {
 }
 func (a *App) toggleProject(id string) { p := a.projectByID(id); a.setProjectExpanded(id, !p.Expanded) }
 func (a *App) selectConversation(id string) {
+	a.usageOpen.Set(false)
 	if id == a.activeConv.Peek() {
 		return
 	}

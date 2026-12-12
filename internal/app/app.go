@@ -52,11 +52,13 @@ type App struct {
 	appearance *ui.Signal[design.Appearance]
 	extensions *ui.Signal[data.Extensions]
 
-	agents   []data.Agent
-	projects []data.Project
-	projRev  *ui.Signal[int]
-	convs    []data.Conversation
-	convRev  *ui.Signal[int]
+	agents    []data.Agent
+	projects  []data.Project
+	projRev   *ui.Signal[int]
+	convs     []data.Conversation
+	convRev   *ui.Signal[int]
+	usageOpen *ui.Signal[bool]
+	usageRev  *ui.Signal[int]
 
 	activeConv, draftProject, draftAgent, draftModel, draftEffort *ui.Signal[string]
 	permission                                                    *ui.Signal[data.PermissionMode]
@@ -131,9 +133,10 @@ func New() *App {
 		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
 		probes: make(map[string]modelProbeState), panelStates: make(map[string]*panelProjectState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
-		agents:  append([]data.Agent(nil), data.Agents...),
-		projRev: ui.NewSignal(0),
-		convRev: ui.NewSignal(0),
+		agents:    append([]data.Agent(nil), data.Agents...),
+		projRev:   ui.NewSignal(0),
+		convRev:   ui.NewSignal(0),
+		usageOpen: ui.NewSignal(false), usageRev: ui.NewSignal(0),
 
 		activeConv: ui.NewSignal(""), draftProject: ui.NewSignal(""), draftAgent: ui.NewSignal(data.Agents[0].ID), draftModel: ui.NewSignal("default"), draftEffort: ui.NewSignal("default"), permission: ui.NewSignal(data.PermissionSupervised), draft: ui.NewSignal(""), attachRev: ui.NewSignal(0),
 		addProjectOpen: ui.NewSignal(false), renameOpen: ui.NewSignal(false), projectName: ui.NewSignal(""), projectPath: ui.NewSignal(""), projectError: ui.NewSignal(""), renameText: ui.NewSignal(""),
@@ -363,7 +366,11 @@ func (a *App) shell(t design.Tokens, ap design.Appearance) {
 	ui.Shortcut(ui.Ctrl, ui.KeyK, func() { a.commandOpen.Set(true) })
 	ui.Shortcut(ui.Ctrl, ui.KeyComma, func() { a.settingsOpen.Set(true) })
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() { a.startNewSession(a.activeProjectID()) })
-	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyA, func() { a.archiveConversation(a.activeConv.Peek(), true) })
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyA, func() {
+		if !a.usageOpen.Peek() {
+			a.archiveConversation(a.activeConv.Peek(), true)
+		}
+	})
 	ui.Shortcut(ui.Ctrl, ui.KeyBackslash, func() { a.leftOpen.Update(func(v bool) bool { return !v }) })
 	ui.Shortcut(ui.Ctrl, ui.KeyPeriod, a.toggleWorkspace)
 
@@ -418,9 +425,11 @@ func (a *App) mainPane(t design.Tokens) {
 		s.Shadow(t.ShadowPane),
 		s.Overflow(s.Clip),
 	).Children(func() {
-		a.chatPane(t)
-		a.chatHandle(t)
-		a.workspacePane(t)
+		ui.Show(a.usageOpen.Get, func() { a.usagePage(t) }, func() {
+			a.chatPane(t)
+			a.chatHandle(t)
+			a.workspacePane(t)
+		})
 	})
 
 	// The chat column animates between its own width and the whole pane,
@@ -531,5 +540,8 @@ func clampF(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
 
 // Folding the pane leaves the current project's tabs and shell intact.
 func (a *App) toggleWorkspace() {
+	if a.usageOpen.Peek() {
+		return
+	}
 	a.workspaceOpen.Update(func(open bool) bool { return !open })
 }

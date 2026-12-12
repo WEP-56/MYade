@@ -18,6 +18,7 @@ type codexSession struct {
 	thread   string
 	catalog  Catalog
 	turnMu   sync.Mutex
+	meter    tokenMeter
 	turn     *codexTurn
 	warnings map[string]bool
 }
@@ -240,6 +241,7 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	t := &codexTurn{done: make(chan turnState, 1), streamed: map[string]bool{}}
 	s.turnMu.Lock()
 	s.turn = t
+	s.meter.begin()
 	s.turnMu.Unlock()
 	defer func() { s.turnMu.Lock(); s.turn = nil; s.turnMu.Unlock() }()
 	init, initCancel := context.WithTimeout(ctx, handshakeTimeout)
@@ -325,7 +327,10 @@ func (s *codexSession) handle(m wire) {
 		RequestID  json.RawMessage
 		Plan       []struct{ Step, Status string }
 		TokenUsage struct {
-			Last, Total        struct{ TotalTokens int64 }
+			Last, Total struct {
+				TotalTokens               int64
+				InputTokens, OutputTokens *int64
+			}
 			ModelContextWindow int64
 		}
 		ThreadID, TurnID, ItemID, Delta, Command, Reason string
@@ -360,9 +365,10 @@ func (s *codexSession) handle(m wire) {
 		s.requestInput(m)
 		return
 	case "thread/tokenUsage/updated":
-		s.turnMu.Unlock()
 		u := p.TokenUsage
-		s.emit(Event{Usage: &Usage{ContextUsed: u.Last.TotalTokens, ContextWindow: u.ModelContextWindow, Total: u.Total.TotalTokens}, Method: m.Method})
+		report := s.meter.read(tokenReading(u.Total.TotalTokens, u.Total.InputTokens, u.Total.OutputTokens))
+		s.turnMu.Unlock()
+		s.emit(Event{Recorded: report, Usage: &Usage{ContextUsed: u.Last.TotalTokens, ContextWindow: u.ModelContextWindow, Total: u.Total.TotalTokens}, Method: m.Method})
 		return
 	case "serverRequest/resolved":
 		s.turnMu.Unlock()

@@ -69,6 +69,7 @@ func (a *App) leaveComposer() {
 	a.resetComposer()
 }
 func (a *App) startNewSession(projectID string) {
+	a.usageOpen.Set(false)
 	a.leaveComposer()
 	if a.host != nil {
 		a.permission.Set(data.PermissionSupervised)

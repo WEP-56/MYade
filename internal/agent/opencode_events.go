@@ -42,6 +42,7 @@ func (t ocTokens) total() int64 {
 }
 
 type ocEvent struct {
+	ID   string
 	Type string
 	Data struct {
 		SessionID, ID, RequestID, AssistantMessageID, Name string
@@ -227,6 +228,8 @@ type ocTurn struct {
 	blocks    map[ocBlock]*strings.Builder
 	lastError string
 	usage     Usage
+	recorded  TurnTokens
+	steps     map[string]bool
 }
 
 func (t *ocTurn) handle(e ocEvent) (bool, error) {
@@ -267,16 +270,35 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		wait := time.Until(time.UnixMilli(d.At)).Seconds()
 		emit(Event{Status: fmt.Sprintf("第 %d 次重试 · %.1f 秒后 · %s", d.Attempt, max(0, wait), t.lastError)})
 	case "session.step.ended":
+		// Only the envelope ID identifies a distinct event. Several valid
+		// steps can belong to one assistant message.
+		if e.ID != "" {
+			if t.steps[e.ID] {
+				return false, nil
+			}
+			if t.steps == nil {
+				t.steps = make(map[string]bool)
+			}
+			t.steps[e.ID] = true
+		}
 		if d.Finish == "length" {
 			emit(Event{Notice: "已达到模型输出长度上限"})
 		}
 		if d.Finish == "content-filter" {
 			emit(Event{Notice: "模型服务限制了本次输出"})
 		}
+		// Each step reports one model call. session.usage.updated below is a
+		// session snapshot, not another call.
+		if v := d.Tokens; v.total() > 0 {
+			t.recorded.Input += v.Input + v.Cache.Read + v.Cache.Write
+			t.recorded.Output += v.Output + v.Reasoning
+			t.recorded.Total += v.total()
+			t.recorded.Split = true
+		}
 		t.usage.ContextUsed = d.Tokens.total()
 		t.usage.ContextWindow = s.windows[s.catalog.Current.Model]
 		snapshot := t.usage
-		emit(Event{Usage: &snapshot})
+		emit(Event{Usage: &snapshot, Recorded: t.recorded})
 	case "session.usage.updated":
 		t.usage.Total = d.Tokens.total()
 		snapshot := t.usage
