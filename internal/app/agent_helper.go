@@ -80,6 +80,9 @@ func (a *App) agentInstallations(t design.Tokens) {
 					return ""
 				}).Selectable().Style(s.FontSize(11), s.MinWidth(0), s.TextColor(t.TextMuted))
 			})
+			if p.Setup != "" {
+				ui.Text(p.Setup).Selectable().Style(s.FontSize(11.5), s.TextColor(t.TextSecondary), s.MinWidth(0))
+			}
 			ui.Row().Style(s.Gap(5), s.Wrap(true), s.MinWidth(0)).Children(func() {
 				button(t, BtnGhost, BtnXS, func() { c.OpenURL(p.DocsURL) }, func() { treeIcon(icons.ExternalLink, 12); ui.Text("官方安装 / 更新") }).Label(p.Name + " 官方安装和更新")
 			})

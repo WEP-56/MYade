@@ -111,6 +111,36 @@ func (v liveTestUI) visible(t *testing.T, text string, want bool) {
 	}
 }
 
+func TestPiLiveQuestion(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	v.app.changeDraftAgent(agent.Pi)
+	v.Frame()
+	run := v.send(t, "/edit")
+	if run.provider != agent.Pi || run.settings.Permission != "" || v.app.composerHasPermissions() {
+		t.Fatal("unexpected permission control for Pi")
+	}
+	run.sink(agent.Event{Approval: &agent.Approval{ID: "edit", Title: "编辑", Question: true, Input: &agent.Input{Multiline: true, Prefill: "cancel"}}})
+	v.Frame()
+	v.visible(t, "等待回答", true)
+	v.click(t, "提交回答")
+	select {
+	case got := <-v.host.responses:
+		if got != [3]string{run.id, "edit", "value:cancel"} {
+			t.Fatalf("unexpected answer %v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no answer")
+	}
+	run.sink(agent.Event{Approval: &agent.Approval{ID: "ask", Title: "输入", Question: true, Input: &agent.Input{}}})
+	v.Frame()
+	v.visible(t, "取消回答", true)
+	run.sink(agent.Event{WithdrawnApproval: "ask"})
+	v.Frame()
+	v.visible(t, "取消回答", false)
+	run.finish(nil)
+	v.Frame()
+}
+
 func TestLiveSendApprovalAndStop(t *testing.T) {
 	v := newLiveTestUI(t, t.TempDir())
 	first := v.send(t, "检查项目")

@@ -13,7 +13,7 @@ MyGo 前端
 internal/agenthost     发现入口、会话绑定、回合/审批路由、取消、关闭
   │ Driver / Session
   ▼
-internal/agent         codex.go / claude.go / 以后每家一份
+internal/agent         codex.go / claude.go / pi.go 及各自事件处理
   │ 各自的 RPC、审批 ID、协议适配、MCP 配置映射
   ▼
 共用 stdio/JSONL 与 Windows launcher → 用户设备上的工具
@@ -41,7 +41,15 @@ Codex 首轮及后续回合都可选模型、推理强度和权限。权限按 P
 
 **Agent Hub / 设置 → Agent 管理**复用 Provider 的入口和官方指南链接。手动检查运行有时限的 `--version`，显示本机路径和版本；Claude 另检查内嵌资源及系统 Node.js 版本。检查不发送提示词、不检查登录、不联网比较最新版本，安装和升级均交给用户按官方文档操作。当前不在应用内安装、更新或登录。
 
-重启后历史只读，不恢复厂商会话。真实插话、询问、撤回、附件和 MYade 自带 MCP 服务还未接通；不把演练动作冒充厂商能力。
+重启后历史只读，不恢复厂商会话。真实插话、附件和 MYade 自带 MCP 服务还未接通。
+
+### Pi
+
+Pi 使用本机 `pi --mode rpc --no-session`，可用 `MYADE_PI_PATH` 指定入口。已在 Windows 的 Pi 1.9.1 验证。每个对话复用一个进程，工具沿用 Pi 本机权限，界面隐藏权限菜单。模型标识为 `provider/id`，当前模型的推理强度以 Pi 返回值为准。模型探测禁用项目文件与 MCP，保留用户扩展提供的模型。
+
+Pi 的 `prompt` 可在扩展预处理时提出问题。`handled` 表示扩展已消费输入，普通回合等待 `agent_settled`，中途的 `agent_end` 仍可能触发重试或压缩。取消时清空待执行队列、停止重试并中止执行。扩展确认、选择、输入和编辑走提问卡片，文本回答用 `value:` 前缀区分取消操作，历史只保存提交状态。状态和文字组件映射为活动，扩展建议只自动写入空白的当前草稿。仅在 Pi 终端内渲染的自定义组件不在 RPC 中提供。
+
+设置 `MYADE_MCP_SERVERS` 后，适配器给当前 Pi 进程加载一个临时扩展，通过 `pi.registerMcpServer` 注册服务。脚本不含服务器配置，Pi 自有的同名配置优先。启用 MCP 时，Windows 批处理入口要求临时脚本路径符合宿主的安全参数限制。
 
 ### 状态与错误
 
@@ -79,6 +87,10 @@ go test ./internal/agent -run '^TestLocalProviderHandshake$' -v -count=1
 $env:MYADE_SMOKE_PROVIDER = 'claude-code'
 $env:MYADE_CLAUDE_CLI_PATH = 'C:\path\to\claude.exe'
 go test ./internal/agent -run '^TestLocalProviderHandshake$' -v -count=1
+
+# 本机 Pi 握手及隔离的本地 HTTP 模型测试，不请求真实模型。
+$env:MYADE_SMOKE_PROVIDER = 'pi'
+go test ./internal/agent -run '^(TestLocalProviderHandshake|TestPiLocalFixture)$' -v -count=1
 ```
 
 可选变量：`MYADE_CODEX_PATH` 指向实际 `codex.exe` 或受支持的 `.cmd`；`MYADE_CLAUDE_CLI_PATH` 覆盖 Claude CLI 路径。Claude 显式使用本机 CLI；该变量未设置时也会尝试 `CLAUDE_CODE_EXECUTABLE`、PATH 和常见 Windows 安装位置。Windows 上传给 Claude SDK 的必须是原生 `.exe`。`MYADE_MCP_SERVERS` 值为 JSON 数组，如 `[ { "name": "myade-preview", "command": "<可信 MCP 可执行文件的绝对路径>", "args": [], "env": {} } ]`。不用时不设置。源码不会打印原始协议或 stderr。

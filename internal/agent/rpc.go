@@ -49,6 +49,29 @@ func newPeer(p *process, version string) *peer {
 	return &peer{p: p, version: version, done: make(chan struct{}), pending: map[string]chan wire{}}
 }
 func (p *peer) start(handle func(wire)) {
+	p.readLines(func(line []byte) error {
+		var m wire
+		if json.Unmarshal(line, &m) != nil || (m.Method == "" && len(m.ID) == 0) {
+			return errors.New("agent stdout 不是预期的 JSONL 协议")
+		}
+		if m.Method != "" {
+			handle(m)
+			return nil
+		}
+		p.mu.Lock()
+		c := p.pending[string(m.ID)]
+		p.mu.Unlock()
+		if c != nil {
+			select {
+			case c <- m:
+			default:
+			}
+		}
+		return nil
+	})
+}
+
+func (p *peer) readLines(handle func([]byte) error) {
 	// Never log untrusted stderr or raw RPC (they can contain credentials).
 	go func() { _, _ = io.Copy(io.Discard, p.p.stderr) }()
 	go func() { _ = p.p.wait(); _ = p.p.stderr.Close() }()
@@ -56,23 +79,9 @@ func (p *peer) start(handle func(wire)) {
 		scan := bufio.NewScanner(p.p.out)
 		scan.Buffer(make([]byte, 64<<10), 32<<20)
 		for scan.Scan() {
-			var m wire
-			if json.Unmarshal(scan.Bytes(), &m) != nil || (m.Method == "" && len(m.ID) == 0) {
-				p.fail(errors.New("agent stdout 不是预期的 JSONL 协议"))
+			if err := handle(scan.Bytes()); err != nil {
+				p.fail(err)
 				return
-			}
-			if m.Method != "" {
-				handle(m)
-				continue
-			}
-			p.mu.Lock()
-			c := p.pending[string(m.ID)]
-			p.mu.Unlock()
-			if c != nil {
-				select {
-				case c <- m:
-				default:
-				}
 			}
 		}
 		err := scan.Err()
@@ -95,6 +104,10 @@ func (p *peer) fail(err error) {
 func (p *peer) close()          { p.fail(errors.New("会话已关闭")) }
 func raw(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 func (p *peer) send(m wire) error {
+	m.Version = p.version
+	return p.sendJSON(m)
+}
+func (p *peer) sendJSON(m any) error {
 	p.write.Lock()
 	defer p.write.Unlock()
 	select {
@@ -102,7 +115,6 @@ func (p *peer) send(m wire) error {
 		return p.err
 	default:
 	}
-	m.Version = p.version
 	// A peer that stops reading must not hang approval, cancellation or teardown.
 	watchdog := time.AfterFunc(stopTimeout, func() { p.fail(errors.New("Agent 未及时读取协议消息")) })
 	defer watchdog.Stop()

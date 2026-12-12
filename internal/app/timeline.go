@@ -170,7 +170,7 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 				return
 			}
 			el := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
-				a.timelineEntry(t, id, first.Kind, func() data.TimelineEntry { return row.Get().entries[0] }, func(entry string) string {
+				a.timelineEntry(t, id, first, func() data.TimelineEntry { return row.Get().entries[0] }, func(entry string) string {
 					for _, r := range rows.Get() {
 						for _, e := range r.entries {
 							if e.ID == entry {
@@ -186,7 +186,8 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 	})
 }
 
-func (a *App) timelineEntry(t design.Tokens, messageID string, kind data.EntryKind, entry func() data.TimelineEntry, jumpTitle func(string) string, jump func(string)) {
+func (a *App) timelineEntry(t design.Tokens, messageID string, first data.TimelineEntry, entry func() data.TimelineEntry, jumpTitle func(string) string, jump func(string)) {
+	kind := first.Kind
 	text := func() string { return entry().Text }
 	if kind == data.EntryText {
 		ui.Row().Group().Style(s.Align(s.Start), s.Gap(6), s.Padding(2, 4)).Children(func() {
@@ -218,7 +219,7 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, kind data.EntryKi
 		})
 		ui.Show(func() bool { return text() != "" }, func() { timelineText(t, text) })
 		if kind == data.EntryApproval || kind == data.EntryQuestion {
-			a.timelineRequest(t, messageID, entry)
+			a.timelineRequest(t, messageID, first, entry)
 		}
 		ui.Show(func() bool { return entry().JumpTo != "" && jumpTitle(entry().JumpTo) != "" }, func() {
 			button(t, BtnGhost, BtnSM, func() { jump(entry().JumpTo) }, func() {
@@ -229,7 +230,7 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, kind data.EntryKi
 	})
 }
 
-func (a *App) timelineRequest(t design.Tokens, messageID string, entry func() data.TimelineEntry) {
+func (a *App) timelineRequest(t design.Tokens, messageID string, first data.TimelineEntry, entry func() data.TimelineEntry) {
 	respond := func(value string) { a.respondTurn(messageID, entry().ID, value) }
 	ui.Show(func() bool { return entry().Request == data.RequestPending }, func() {
 		ui.Show(func() bool { return len(entry().Choices) > 0 }, func() {
@@ -241,15 +242,29 @@ func (a *App) timelineRequest(t design.Tokens, messageID string, entry func() da
 				})
 			})
 		}, func() {
-			answer := ui.NewSignal("")
+			answer := ui.NewSignal(first.Prefill)
 			submit := func() {
-				if strings.TrimSpace(answer.Peek()) != "" {
+				if a.host != nil {
+					respond("value:" + answer.Peek())
+				} else if strings.TrimSpace(answer.Peek()) != "" {
 					respond(answer.Peek())
 				}
 			}
+			placeholder := first.Placeholder
+			if placeholder == "" {
+				placeholder = "输入回答…"
+			}
+			if first.Multiline {
+				ui.TextArea(answer).Placeholder(placeholder).Label("编辑回答").Style(s.Width(s.Fill), s.MinWidth(0), s.Height(104), s.Padding(8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
+			}
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.TextInput(answer).Placeholder("输入回答…").OnSubmit(submit).Label("回答 Agent").Style(s.Grow(1), s.MinWidth(0), s.Height(31), s.Padding(0, 8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
-				button(t, BtnSoft, BtnSM, submit, func() { ui.Text("提交回答") }).Label("提交回答").Disabled(func() bool { return strings.TrimSpace(answer.Get()) == "" }).Style(s.NoShrink(true))
+				if !first.Multiline {
+					ui.TextInput(answer).Placeholder(placeholder).OnSubmit(submit).Label("回答 Agent").Style(s.Grow(1), s.MinWidth(0), s.Height(31), s.Padding(0, 8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
+				}
+				button(t, BtnSoft, BtnSM, submit, func() { ui.Text("提交回答") }).Label("提交回答").Disabled(func() bool { return a.host == nil && strings.TrimSpace(answer.Get()) == "" }).Style(s.NoShrink(true))
+				if a.host != nil {
+					button(t, BtnGhost, BtnSM, func() { respond("cancel") }, func() { ui.Text("取消") }).Label("取消回答")
+				}
 			})
 		})
 	}, func() {

@@ -16,6 +16,9 @@ import (
 
 func extraPaths() []string {
 	var paths []string
+	if home := os.Getenv("USERPROFILE"); home != "" {
+		paths = append(paths, filepath.Join(home, ".pi", "agent", "bin"))
+	}
 	for _, entry := range [][2]string{{"APPDATA", "npm"}, {"LOCALAPPDATA", `Programs\nodejs`}, {"LOCALAPPDATA", `pnpm`}, {"LOCALAPPDATA", `Volta\bin`}, {"USERPROFILE", `scoop\shims`}, {"USERPROFILE", `.local\bin`}} {
 		if base := os.Getenv(entry[0]); base != "" {
 			paths = append(paths, filepath.Join(base, entry[1]))

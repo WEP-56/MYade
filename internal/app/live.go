@@ -193,6 +193,12 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						turn.Status = e.Status
 					}
 					switch {
+					case e.EditorText != nil:
+						if a.activeConv.Peek() == id && a.draft.Peek() == "" {
+							a.draft.Set(*e.EditorText)
+						} else if *e.EditorText != "" {
+							turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("suggestion"), Kind: data.EntryNotice, Title: "扩展建议输入 · " + *e.EditorText})
+						}
 					case e.Usage != nil:
 						a.usage[id] = *e.Usage
 					case e.Notice != "":
@@ -224,13 +230,19 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						}
 					case e.WithdrawnApproval != "":
 						for i, entry := range turn.Entries {
-							if entry.Kind == data.EntryApproval && entry.ID == e.WithdrawnApproval {
+							if (entry.Kind == data.EntryApproval || entry.Kind == data.EntryQuestion) && entry.ID == e.WithdrawnApproval {
 								turn.Entries[i].Request = data.RequestExpired
 							}
 						}
 					case e.Approval != nil:
 						req := e.Approval
 						entry := data.TimelineEntry{ID: req.ID, Kind: data.EntryApproval, Title: req.Title, Text: req.Detail, Request: data.RequestPending}
+						if req.Question {
+							entry.Kind = data.EntryQuestion
+						}
+						if req.Input != nil {
+							entry.Placeholder, entry.Prefill, entry.Multiline = req.Input.Placeholder, req.Input.Prefill, req.Input.Multiline
+						}
 						for _, o := range req.Options {
 							entry.Choices = append(entry.Choices, data.TimelineChoice{ID: o.ID, Label: o.Label})
 						}
@@ -350,7 +362,15 @@ func (a *App) respondTurn(message, request, option string) {
 	}
 	entry := m.Turn.Entries[index]
 	oi := slices.IndexFunc(entry.Choices, func(o data.TimelineChoice) bool { return o.ID == option })
-	if oi < 0 {
+	var label string
+	if oi >= 0 {
+		label = entry.Choices[oi].Label
+	} else if entry.Kind == data.EntryQuestion && len(entry.Choices) == 0 {
+		label = "已提交"
+		if option == "cancel" {
+			label = "已取消"
+		}
+	} else {
 		return
 	}
 	set := func(m *data.Message, state data.RequestState, answer string) {
@@ -389,7 +409,7 @@ func (a *App) respondTurn(message, request, option string) {
 				a.pushToast(err.Error(), "warn")
 				return
 			}
-			set(row, data.RequestAnswered, entry.Choices[oi].Label)
+			set(row, data.RequestAnswered, label)
 			a.saveLocal()
 		})
 	}()

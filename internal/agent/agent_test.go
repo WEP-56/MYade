@@ -283,7 +283,7 @@ func TestInstallationRunsVersionWithoutOpeningSession(t *testing.T) {
 func TestLocalProviderHandshake(t *testing.T) {
 	id := os.Getenv("MYADE_SMOKE_PROVIDER")
 	if id == "" {
-		t.Skip("set MYADE_SMOKE_PROVIDER to codex or claude-code")
+		t.Skip("set MYADE_SMOKE_PROVIDER to codex, claude-code or pi")
 	}
 	p, ok := Lookup(id)
 	if !ok {
@@ -300,6 +300,17 @@ func TestLocalProviderHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if ps, ok := s.(*piSession); ok {
+		turn := piTurn{s: ps}
+		if err := turn.readCatalog(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cat, err := p.Driver.(CatalogDriver).ReadCatalog(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("Pi returned %d session models, %d discovery models", len(ps.catalog.Models), len(cat.Models))
+	}
 	if cs, ok := s.(*claudeSession); ok {
 		catalog, err := p.Driver.(CatalogDriver).ReadCatalog(ctx, Config{Executable: c.Executable, Cwd: c.Cwd})
 		if err != nil {

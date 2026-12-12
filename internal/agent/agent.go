@@ -32,6 +32,12 @@ type Option struct {
 type Approval struct {
 	ID, Title, Detail string
 	Options           []Option
+	Question          bool
+	Input             *Input
+}
+type Input struct {
+	Placeholder, Prefill string
+	Multiline            bool
 }
 type Activity struct {
 	ID, Kind, Title, Status string
@@ -46,6 +52,7 @@ type Event struct {
 	// Status replaces the transient turn label. Notices remain in history.
 	Status            string
 	Notice            string
+	EditorText        *string
 	Activity          *Activity
 	Catalog           *Catalog
 	Text              string
@@ -70,6 +77,7 @@ type Provider struct {
 	ID, Name, Protocol, Command, PathEnv string
 	Driver                               Driver
 	DocsURL                              string
+	Setup                                string
 	ResolveCLI                           func() (string, error)
 	CheckRuntime                         func(context.Context) error
 	Permissions                          []Permission

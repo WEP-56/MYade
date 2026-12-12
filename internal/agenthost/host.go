@@ -181,6 +181,7 @@ func (h *Host) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error
 
 type ProviderInfo struct {
 	ID, Name, Protocol, DocsURL string
+	Setup                       string
 	Catalog                     bool
 	Permissions                 []agent.Permission
 }
@@ -189,7 +190,7 @@ func (h *Host) Providers() []ProviderInfo {
 	out := []ProviderInfo{}
 	for _, p := range agent.Providers() {
 		_, catalog := p.Driver.(agent.CatalogDriver)
-		info := ProviderInfo{ID: p.ID, Name: p.Name, Protocol: p.Protocol, DocsURL: p.DocsURL, Catalog: catalog, Permissions: slices.Clone(p.Permissions)}
+		info := ProviderInfo{ID: p.ID, Name: p.Name, Protocol: p.Protocol, DocsURL: p.DocsURL, Setup: p.Setup, Catalog: catalog, Permissions: slices.Clone(p.Permissions)}
 		if p.Default {
 			out = slices.Insert(out, 0, info)
 		} else {
