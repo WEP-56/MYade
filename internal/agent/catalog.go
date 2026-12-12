@@ -29,7 +29,10 @@ type CatalogDriver interface {
 }
 
 type Effort struct{ ID, Label string }
-type Command struct{ Name, Description, Hint string }
+type Command struct {
+	Name, Description, Hint string
+	skillPath               string
+}
 type Model struct {
 	ID, Label, DefaultEffort string
 	Efforts                  []Effort

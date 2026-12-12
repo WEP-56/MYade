@@ -290,7 +290,11 @@ func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Sett
 	usage := s.usage
 	s.mu.Unlock()
 	defer s.stopRequests()
-	s.emit(Event{Catalog: s.current()})
+	cat := s.current()
+	s.emit(Event{Catalog: cat})
+	if _, err := cat.command(text); err != nil {
+		return err
+	}
 	if usage.ContextWindow > 0 {
 		s.emit(Event{Usage: &usage})
 	}

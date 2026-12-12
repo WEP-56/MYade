@@ -65,14 +65,14 @@ func TestResolveAttachments(t *testing.T) {
 }
 
 // Run adapter serialization all the way to the CLI transport without a
-// live account. Stop at the prompt write; Pi performs two catalog RPCs first.
+// live account. Stop at the prompt write; Pi performs three catalog RPCs first.
 type imageWire struct{ message []byte }
 
 func (w *imageWire) Close() error { return nil }
 func (w *imageWire) Write(b []byte) (int, error) {
 	var cmd struct{ Type string }
 	_ = json.Unmarshal(b, &cmd)
-	if cmd.Type == "get_state" || cmd.Type == "get_available_models" {
+	if cmd.Type == "get_state" || cmd.Type == "get_available_models" || cmd.Type == "get_commands" {
 		return len(b), nil
 	}
 	w.message = bytes.Clone(b)
@@ -95,8 +95,8 @@ func TestNativePictureRequests(t *testing.T) {
 			case Claude:
 				s = &claudeSession{session: session{rpc: rpc}}
 			case Pi:
-				pi := &piSession{session: session{rpc: rpc}, incoming: make(chan piEvent, 2)}
-				for i, cmd := range []string{"get_state", "get_available_models"} {
+				pi := &piSession{session: session{rpc: rpc}, incoming: make(chan piEvent, 3)}
+				for i, cmd := range []string{"get_state", "get_available_models", "get_commands"} {
 					pi.incoming <- piEvent{Type: "response", Command: cmd, Success: true, ID: strconv.Itoa(i + 1), Data: json.RawMessage("{}")}
 				}
 				s = pi

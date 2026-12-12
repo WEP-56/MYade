@@ -42,7 +42,7 @@ func claudeFixture() int {
 			switch msg.Request.Subtype {
 			case "initialize":
 				mcp = mcp || strings.Contains(in.Text(), "example-readonly")
-				data = map[string]any{"mcp_servers_applied": mcp, "models": []any{map[string]any{"value": "fixture-model", "displayName": "Fixture", "supportedEffortLevels": []string{"high"}}}}
+				data = map[string]any{"mcp_servers_applied": mcp, "commands": []any{map[string]string{"name": "review", "argumentHint": "file", "description": "Review"}}, "models": []any{map[string]any{"value": "fixture-model", "displayName": "Fixture", "supportedEffortLevels": []string{"high"}}}}
 			case "set_permission_mode":
 				mode = msg.Request.Mode
 				data = map[string]any{"mode": mode}

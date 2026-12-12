@@ -74,16 +74,11 @@ func (s *agySession) applyMetadata(u agyUpdate) {
 			s.applyConfig(s.config)
 		}
 	case "available_commands_update":
-		s.catalog.Commands = []Command{}
-		seen := map[string]bool{}
+		var rows []Command
 		for _, item := range u.AvailableCommands {
-			name := strings.TrimPrefix(item.Name, "/")
-			if name == "" || seen[name] || strings.ContainsAny(name, " \r\n\t") {
-				continue
-			}
-			seen[name] = true
-			s.catalog.Commands = append(s.catalog.Commands, Command{name, diagnostic(item.Description), diagnostic(item.Input.Hint)})
+			rows = append(rows, Command{Name: item.Name, Description: item.Description, Hint: item.Input.Hint})
 		}
+		s.catalog.Commands = commands(rows)
 	}
 }
 

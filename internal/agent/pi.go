@@ -56,7 +56,7 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 	args := []string{"--mode", "rpc", "--no-session"}
 	var extension string
 	if probe {
-		args = append(args, "--no-approve", "--no-mcp", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes")
+		args = append(args, "--no-approve", "--no-mcp", "--no-context-files", "--no-themes")
 	} else if len(c.MCP) > 0 {
 		// Only the extension code goes to disk. Pi takes server configuration from
 		// the child environment and registers it for this process only.
@@ -173,6 +173,7 @@ func (t *piTurn) readCatalog(ctx context.Context) error {
 		}
 		cat.Models = append(cat.Models, m.model(levels))
 	}
+	cat.Commands = t.commands(ctx)
 	t.s.catalog = cat
 	t.s.emit(Event{Catalog: cat.snapshot()})
 	return nil
@@ -234,6 +235,9 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			s.Close()
 		}
+		return err
+	}
+	if _, err := s.catalog.command(text); err != nil {
 		return err
 	}
 	var reply struct{ Disposition string }

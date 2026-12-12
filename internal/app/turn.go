@@ -139,6 +139,9 @@ func (a *App) localMessage(text string) data.Message {
 	return data.Message{ID: a.uid("message"), Role: "user", Content: text, Timestamp: nowTime(), Attachments: append([]data.Attachment(nil), a.attachments...)}
 }
 func (a *App) submit() {
+	if a.host != nil && a.handleSlash() {
+		return
+	}
 	if a.activeConv.Peek() == "" {
 		a.createSession()
 		return

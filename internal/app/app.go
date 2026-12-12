@@ -116,6 +116,7 @@ type App struct {
 	settingsTab  *ui.Signal[string]
 	removal      *ui.Signal[removalTarget]
 	commandOpen  *ui.Signal[bool]
+	modelOpen    *ui.Signal[bool]
 
 	toasts   []data.Toast
 	toastRev *ui.Signal[int]
@@ -170,6 +171,7 @@ func New() *App {
 		settingsTab:  ui.NewSignal("appearance"),
 		removal:      ui.NewSignal(removalTarget{}),
 		commandOpen:  ui.NewSignal(false),
+		modelOpen:    ui.NewSignal(false),
 
 		toastRev:    ui.NewSignal(0),
 		editMessage: ui.NewSignal(""),

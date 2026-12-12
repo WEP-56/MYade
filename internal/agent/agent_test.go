@@ -55,6 +55,12 @@ func protocolFixture() int {
 		case "initialize":
 			reply(msg.ID, map[string]any{"protocolVersion": 1})
 		case "initialized":
+		case "skills/list":
+			var in struct{ Cwds []string }
+			if json.Unmarshal(msg.Params, &in) != nil || len(in.Cwds) != 1 || in.Cwds[0] == "" {
+				return 16
+			}
+			reply(msg.ID, json.RawMessage(`{"data":[{"skills":[{"name":"explain","description":"详细说明","shortDescription":"解释","path":"/fixture/SKILL.md","enabled":true},{"name":"nope","path":"/disabled","enabled":false}]}]}`))
 		case "model/list":
 			reply(msg.ID, map[string]any{"data": []map[string]any{{"id": "fixture-model", "displayName": "Fixture", "isDefault": true, "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "high"}}}}})
 		case "thread/start":

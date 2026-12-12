@@ -107,7 +107,8 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	s := &claudeSession{session: session{rpc: newPeer(p, "2.0")}}
 	s.rpc.start(s.handle)
 	var reply struct {
-		Models []struct {
+		Commands []Command
+		Models   []struct {
 			ID, Label string
 			Efforts   []string
 		}
@@ -117,6 +118,7 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 		s.Close()
 		return nil, fmt.Errorf("Claude SDK 启动失败：%w", err)
 	}
+	s.catalog.Commands = commands(reply.Commands)
 	for _, row := range reply.Models {
 		if row.ID == "" {
 			continue
@@ -167,6 +169,9 @@ func (s *claudeSession) PromptWithImages(ctx context.Context, text string, cfg S
 	defer s.setSink(nil)
 	defer func() { s.mu.Lock(); s.steerID = ""; s.mu.Unlock() }()
 	s.emit(Event{Catalog: s.catalog.snapshot()})
+	if _, err := s.catalog.command(text); err != nil {
+		return err
+	}
 	mode := "default"
 	switch cfg.Permission {
 	case "", PermissionAsk:

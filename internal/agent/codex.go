@@ -97,7 +97,11 @@ func (codexDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
 		return Catalog{}, err
 	}
 	defer s.Close()
-	return s.readCatalog(ctx)
+	cat, err := s.readCatalog(ctx)
+	if err == nil {
+		cat.Commands = s.skills(ctx, c.Cwd)
+	}
+	return cat, err
 }
 
 func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
@@ -141,6 +145,7 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	s.thread, s.threadModel = opened.Thread.ID, opened.Model
 	s.turnMu.Unlock()
 	s.catalog, _ = s.readCatalog(ctx)
+	s.catalog.Commands = s.skills(ctx, c.Cwd)
 	ok = true
 	return s, nil
 }
@@ -257,7 +262,10 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	init, initCancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer initCancel()
 	var started struct{ Turn turnState }
-	input := []map[string]string{{"type": "text", "text": text}}
+	input, err := s.commandInput(text)
+	if err != nil {
+		return err
+	}
 	for _, img := range images {
 		input = append(input, map[string]string{"type": "image", "url": img.dataURI()})
 	}

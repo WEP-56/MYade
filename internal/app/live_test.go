@@ -281,9 +281,25 @@ func TestLiveQuestionHistory(t *testing.T) {
 
 func TestPiLiveQuestion(t *testing.T) {
 	v := newLiveTestUI(t, t.TempDir())
+	v.host.catalogRead = func(_ context.Context, _ string) (agent.Catalog, error) {
+		return agent.Catalog{Models: []agent.Model{{ID: "pi"}}, Commands: []agent.Command{{Name: "edit"}}}, nil
+	}
 	v.app.changeDraftAgent(agent.Pi)
 	v.Frame()
-	run := v.send(t, "/edit")
+	waitSlash(t, v)
+	if err := v.Focus("会话内容"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("/edit")
+	v.Frame()
+	v.Key(0, ui.KeyEnter) // insert, then confirm
+	v.Frame()
+	v.Key(0, ui.KeyEnter)
+	v.Frame()
+	if len(v.host.starts) != 1 || v.host.starts[0].text != "/edit" {
+		t.Fatal("expected an explicit Pi command")
+	}
+	run := v.host.starts[0]
 	if run.provider != agent.Pi || run.settings.Permission != "" || v.app.composerHasPermissions() {
 		t.Fatal("unexpected permission control for Pi")
 	}

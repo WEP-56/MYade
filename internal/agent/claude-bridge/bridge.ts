@@ -121,7 +121,10 @@ async function open(id: number, params: Open) {
     }
   })
   const models = await session.supportedModels()
-  write({ id, result: { models: models.map(m => ({
+  const commands = (await session.supportedCommands().catch(() => [])) ?? []
+  write({ id, result: { commands: commands.map(c => ({
+    name: c.name, description: c.description, hint: c.argumentHint,
+  })), models: models.map(m => ({
     id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [],
   })) } })
   void consume().then(() => disconnected(), disconnected)

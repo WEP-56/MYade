@@ -137,6 +137,10 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		return err
 	}
 	sink(Event{Catalog: s.catalog.snapshot()})
+	cmd, err := s.catalog.command(text)
+	if err != nil {
+		return err
+	}
 	// Keep reading after caller cancellation until the server confirms termination.
 	stream, closeStream := context.WithCancel(context.Background())
 	defer closeStream()
@@ -150,7 +154,15 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	path := s.path + "/prompt"
 	body := map[string]any{"text": text}
+	if cmd.Name != "" {
+		// OpenCode 2.5.1 has a separate command endpoint. Do not retry
+		// as /prompt on unsupported versions or server errors.
+		_, args, _ := ParseCommand(text)
+		path = s.path + "/command"
+		body["name"], body["text"] = cmd.Name, args
+	}
 	if len(images) > 0 {
 		// OpenCode 2.5 PromptInput.FileAttachment accepts inline data: URIs.
 		files := make([]map[string]string, 0, len(images))
@@ -159,7 +171,7 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		}
 		body["files"] = files
 	}
-	if err := s.call(ctx, "POST", s.path+"/prompt", body, nil); err != nil {
+	if err := s.call(ctx, "POST", path, body, nil); err != nil {
 		if ctx.Err() != nil {
 			s.Close()
 			return ctx.Err()

@@ -233,6 +233,11 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if c.Archived || runningTurnFor(c) != nil || (len(m.Attachments) == 0 && m.Content == "") {
 		return false
 	}
+	_, _, command := agent.ParseCommand(m.Content)
+	if command && len(m.Attachments) != 0 {
+		a.pushToast("命令不支持附件，请先移除附件或改为普通消息", "warn")
+		return false
+	}
 	files, ok := a.prepareAttachments(m.Attachments)
 	if !ok {
 		return false
@@ -415,7 +420,10 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	}
 	m.Turn = &data.Turn{State: data.TurnRunning, StartedAt: started}
 	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Attachments: files, Settings: cfg}
-	if len(c.Messages) > 0 {
+	// On a fresh connection a history prefix would disable native command
+	// parsing. Never append conversation history as command arguments either.
+	skippedHistory := command && len(c.Messages) > 0
+	if len(c.Messages) > 0 && !command {
 		snapshot := *c
 		snapshot.Messages = slices.Clone(c.Messages)
 		req.History = func() string { return historyPrefix(snapshot, next.agent, cwd) }
@@ -432,6 +440,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			}
 			delete(a.catalogs, id)
 			delete(a.usage, id)
+			if skippedHistory {
+				a.pushToast("新连接中的命令不会附带历史对话", "neutral")
+			}
 			if switching {
 				row.HandoffFrom, row.Unsent = conv.AgentID, false
 				conv.AgentID, conv.Model, conv.Effort, conv.PermissionMode = next.agent, next.model, next.effort, next.permission

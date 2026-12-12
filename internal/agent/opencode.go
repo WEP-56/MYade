@@ -220,6 +220,9 @@ func (openCodeDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error
 	}
 	defer server.Close()
 	cat, _, err := server.models(ctx)
+	if err == nil {
+		cat.Commands = server.commands(ctx)
+	}
 	return cat, err
 }
 
@@ -258,6 +261,7 @@ func (openCodeDriver) Open(ctx context.Context, c Config) (Session, error) {
 			return nil, fmt.Errorf("OpenCode MCP %s：%w", m.Name, err)
 		}
 	}
+	cat.Commands = server.commands(ctx)
 	return &ocSession{ocServer: server, cwd: c.Cwd, catalog: cat, defaultModel: cat.Current.Model, windows: windows, pending: map[string]*ocRequest{}}, nil
 }
 

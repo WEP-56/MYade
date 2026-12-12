@@ -26,40 +26,6 @@ type composerConfig struct {
 	permission           data.PermissionMode
 }
 
-// Suggest only commands advertised by the active agent. Inserting a command
-// leaves it in the editor for review and arguments until the user sends it.
-func (a *App) commandSuggestions(t design.Tokens, insert func(string)) {
-	matches := ui.NewMemoFunc(func() []agent.Command {
-		query, ok := strings.CutPrefix(a.draft.Get(), "/")
-		if !ok || strings.ContainsAny(query, " \t\r\n") {
-			return nil
-		}
-		var out []agent.Command
-		if cat := a.liveCatalog(); cat != nil {
-			for _, command := range cat.Commands {
-				if strings.HasPrefix(strings.ToLower(command.Name), strings.ToLower(query)) {
-					out = append(out, command)
-				}
-			}
-		}
-		return out
-	}, slices.Equal)
-	ui.Show(func() bool { return len(matches.Get()) > 0 }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxHeight(150), s.Overflow(s.Scroll), s.Gap(2)).Children(func() {
-			ui.ForStore(matches.Get, func(cmd agent.Command) string { return cmd.Name }, func(cmd *ui.Store[agent.Command]) {
-				ui.ButtonBase().Label(func() string { return "插入命令 /" + cmd.Get().Name }).Style(treeRowStyle(t, 30, 8), s.NoShrink(true)).Tooltip(func() string {
-					return strings.TrimSpace(cmd.Get().Description + " " + cmd.Get().Hint)
-				}).OnClick(func() {
-					insert("/" + cmd.Peek().Name + " ")
-				}).Children(func() {
-					ui.Text(func() string { return "/" + cmd.Get().Name }).Style(s.TextColor(t.Accent), s.NoShrink(true))
-					ui.Text(func() string { return cmd.Get().Description }).Style(s.TextColor(t.TextMuted), s.MinWidth(0), s.SingleLine(true))
-				})
-			})
-		})
-	})
-}
-
 // currentComposerConfig reads either the new-session draft or the saved session.
 func (a *App) currentComposerConfig() composerConfig {
 	if c := a.activeConversation(); c != nil {
@@ -318,7 +284,7 @@ func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
 }
 
 func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
-	open := ui.NewSignal(false)
+	open := a.modelOpen
 	menu := a.settingsMenu(open)
 	if a.host != nil {
 		ui.Watch(func() bool { return open.Get() }, func(show, _ bool) {
