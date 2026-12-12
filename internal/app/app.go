@@ -68,6 +68,8 @@ type App struct {
 	projectName, projectPath, projectError, renameText            *ui.Signal[string]
 	renameKind, renameID                                          string
 	pickDirectory                                                 func() (string, error)
+	openPath                                                      func(string) error
+	showItemInFolder                                              func(string)
 	local                                                         *localStore
 
 	timelinePreview bool
@@ -172,6 +174,8 @@ func New() *App {
 		edits:       make(map[string]*messageEdit),
 	}
 	a.pickDirectory = a.nativeProjectFolder
+	a.openPath = mygo.Shell.OpenPath
+	a.showItemInFolder = mygo.Shell.ShowItemInFolder
 	return a
 }
 
