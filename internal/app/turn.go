@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"myade/internal/agent"
 	"myade/internal/data"
 )
 
@@ -76,7 +75,7 @@ func (a *App) changeDraftAgent(id string) {
 	}
 }
 func (a *App) canCreateSession() bool {
-	if a.host != nil && a.draftAgent.Get() == agent.Codex && a.modelProbe.Get().loading {
+	if a.host != nil && a.modelProbe().loading {
 		return false
 	}
 	ag := a.agent(a.draftAgent.Get())

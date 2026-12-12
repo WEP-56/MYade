@@ -3,6 +3,7 @@ package data
 // Turn is the presentation snapshot for a single agent run. Its entries are
 // ordered by the host; the frontend never branches on provider method names.
 type Turn struct {
+	Status         string `json:"-"`
 	State          TurnState
 	ElapsedSeconds int
 	Entries        []TimelineEntry

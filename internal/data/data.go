@@ -206,7 +206,7 @@ type Extensions struct {
 // Agents are the choices exposed by the offline session prototype, not installation results.
 var Agents = []Agent{
 	{ID: "codex", Name: "Codex", ShortName: "Codex", Icon: icons.AgentCodex, Color: "#10a37f", Protocol: ProtocolJSONRPC, Transport: TransportStdio, Enabled: true},
-	{ID: "claude-code", Name: "Claude Code", ShortName: "Claude", Icon: icons.AgentClaude, Color: "#d97757", Protocol: ProtocolACP, Transport: TransportStdio, Enabled: true},
+	{ID: "claude-code", Name: "Claude Code", ShortName: "Claude", Icon: icons.AgentClaude, Color: "#d97757", Protocol: "Claude Agent SDK", Transport: TransportStdio, Enabled: true},
 }
 
 var DefaultExtensions = Extensions{

@@ -417,7 +417,7 @@ func (a *App) fullAccessDialog(t design.Tokens) {
 		back.Style(s.Background(t.Backdrop))
 		panel.Style(s.Width(450), s.MaxWidth(s.Fill), s.Padding(18), s.Gap(12), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowFloat))
 		ui.Text("为此会话启用完全访问？").Style(s.FontSize(16), s.FontWeight(s.Semibold))
-		ui.Text("从下一轮开始，Codex 将不受工作区沙箱限制，且不再请求批准。只在信任此项目时使用。切回「请求批准」会恢复限制。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
+		ui.Text("从下一轮开始，当前 Agent 将不受工作区沙箱限制，且不再请求批准。只在信任此项目时使用。切回「请求批准」会恢复限制。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			button(t, BtnGhost, BtnSM, func() { a.confirmAccess = nil; a.fullAccessOpen.Set(false) }, func() { ui.Text("取消") }).Label("取消完全访问")
 			button(t, BtnDanger, BtnSM, func() {

@@ -10,6 +10,7 @@ mygo_windows_*.syso
 .DS_Store
 Thumbs.db
 node_modules/
+/internal/agent/claude-bridge/dist/bridge.mjs
 /ade-frontend-design-preview/dist/
 .env
 .env.*

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"myade/internal/agent"
+	"myade/internal/agenthost"
 	"myade/internal/data"
 	"myade/internal/design"
 
@@ -33,7 +34,9 @@ type App struct {
 	post              func(func())
 	liveIDs           map[string]bool
 	catalogs          map[string]*agent.Catalog
-	modelProbe        *ui.Signal[modelProbeState]
+	usage             map[string]agent.Usage
+	providers         map[string]agenthost.ProviderInfo
+	probes            map[string]modelProbeState
 	starting          *ui.Signal[bool]
 	startupCancel     context.CancelFunc
 	inspectLocalAgent func(context.Context, string) agent.Installation
@@ -121,14 +124,14 @@ func New() *App {
 		appearance: ui.NewSignal(design.DefaultAppearance),
 		extensions: ui.NewSignal(data.DefaultExtensions),
 
-		liveIDs: make(map[string]bool), catalogs: make(map[string]*agent.Catalog),
-		modelProbe: ui.NewSignal(modelProbeState{}), starting: ui.NewSignal(false), inspectLocalAgent: agent.Inspect, fullAccessOpen: ui.NewSignal(false),
+		liveIDs: make(map[string]bool), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
+		probes: make(map[string]modelProbeState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
 		agents:  append([]data.Agent(nil), data.Agents...),
 		projRev: ui.NewSignal(0),
 		convRev: ui.NewSignal(0),
 
-		activeConv: ui.NewSignal(""), draftProject: ui.NewSignal(""), draftAgent: ui.NewSignal("codex"), draftModel: ui.NewSignal("default"), draftEffort: ui.NewSignal("default"), permission: ui.NewSignal(data.PermissionSupervised), draft: ui.NewSignal(""), attachRev: ui.NewSignal(0),
+		activeConv: ui.NewSignal(""), draftProject: ui.NewSignal(""), draftAgent: ui.NewSignal(data.Agents[0].ID), draftModel: ui.NewSignal("default"), draftEffort: ui.NewSignal("default"), permission: ui.NewSignal(data.PermissionSupervised), draft: ui.NewSignal(""), attachRev: ui.NewSignal(0),
 		addProjectOpen: ui.NewSignal(false), renameOpen: ui.NewSignal(false), projectName: ui.NewSignal(""), projectPath: ui.NewSignal(""), projectError: ui.NewSignal(""), renameText: ui.NewSignal(""),
 		leftOpen:        ui.NewSignal(true),
 		leftWidth:       ui.NewSignal(float32(250)),

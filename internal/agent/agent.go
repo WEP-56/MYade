@@ -35,14 +35,23 @@ type Approval struct {
 }
 type Activity struct {
 	ID, Kind, Title, Status string
+	Detail                  string
+}
+type Usage struct {
+	ContextUsed, ContextWindow, Total int64
 }
 
 type Event struct {
-	Activity *Activity
-	Catalog  *Catalog
-	Text     string
-	Method   string
-	Approval *Approval
+	Usage *Usage
+	// Status replaces the transient turn label. Notices remain in history.
+	Status            string
+	Notice            string
+	Activity          *Activity
+	Catalog           *Catalog
+	Text              string
+	Method            string
+	Approval          *Approval
+	WithdrawnApproval string
 }
 type Sink func(Event)
 
@@ -60,8 +69,11 @@ type Driver interface {
 type Provider struct {
 	ID, Name, Protocol, Command, PathEnv string
 	Driver                               Driver
-	DocsURL, BridgeURL                   string
-	LocalCLI                             func() (string, error)
+	DocsURL                              string
+	ResolveCLI                           func() (string, error)
+	CheckRuntime                         func(context.Context) error
+	Permissions                          []Permission
+	Default                              bool
 }
 
 // Populated at startup by provider files. The host does not dispatch on IDs.
@@ -84,6 +96,9 @@ func Resolve(id string) (string, error) {
 	p, ok := Lookup(id)
 	if !ok {
 		return "", fmt.Errorf("未注册的 agent：%s", id)
+	}
+	if p.ResolveCLI != nil {
+		return p.ResolveCLI()
 	}
 	env, name := p.PathEnv, p.Command
 	if p := strings.TrimSpace(os.Getenv(env)); p != "" {
@@ -212,6 +227,18 @@ func (s *session) ask(id json.RawMessage, title, detail string, options []Option
 	s.mu.Unlock()
 	f(Event{Approval: &Approval{ID: key, Title: title, Detail: detail, Options: options}})
 	return true
+}
+func (s *session) withdraw(id json.RawMessage) {
+	s.mu.Lock()
+	for key, pending := range s.approvals {
+		if string(pending.id) == string(id) {
+			delete(s.approvals, key)
+			s.mu.Unlock()
+			s.emit(Event{WithdrawnApproval: key})
+			return
+		}
+	}
+	s.mu.Unlock()
 }
 func (s *session) Respond(id, option string) error {
 	s.mu.Lock()

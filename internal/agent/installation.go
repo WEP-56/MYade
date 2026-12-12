@@ -21,33 +21,19 @@ func Inspect(ctx context.Context, id string) Installation {
 	if !ok {
 		return Installation{Problem: "未注册的 Agent"}
 	}
-	path, resolveErr := Resolve(id)
-	cli := path
-	if p.LocalCLI != nil {
-		var cliErr error
-		cli, cliErr = p.LocalCLI()
-		if cliErr != nil {
-			return Installation{Problem: cliErr.Error()}
-		}
+	cli, err := Resolve(id)
+	if err != nil {
+		return Installation{Problem: err.Error()}
 	}
 	result := Installation{Path: cli}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if cli != "" {
-		var err error
-		result.Version, err = version(ctx, cli)
-		if err != nil {
-			result.Problem = "版本检查失败：" + err.Error()
-			return result
-		}
-	}
-	if path == "" {
-		result.Problem = resolveErr.Error()
-		return result
-	}
-	if path != cli {
-		if _, err := version(ctx, path); err != nil {
-			result.Problem = "桥接器无法启动：" + err.Error()
+	result.Version, err = version(ctx, cli)
+	if err != nil {
+		result.Problem = "版本检查失败：" + err.Error()
+	} else if p.CheckRuntime != nil {
+		if err := p.CheckRuntime(ctx); err != nil {
+			result.Problem = err.Error()
 		}
 	}
 	return result

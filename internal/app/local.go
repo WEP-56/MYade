@@ -30,7 +30,7 @@ type localStore struct {
 // NewDesktop restores local UI data. Invalid or unrecognized files are left alone.
 func NewDesktop() (*App, error) {
 	a := New()
-	a.host = agenthost.NewHost()
+	a.bindHost(agenthost.NewHost())
 	a.starting.Set(true)
 	root, err := os.UserConfigDir()
 	if err != nil {

@@ -31,7 +31,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-func (e *rpcError) Error() string { return fmt.Sprintf("RPC %d: %s", e.Code, e.Message) }
+func (e *rpcError) Error() string { return fmt.Sprintf("RPC %d: %s", e.Code, diagnostic(e.Message)) }
 
 type peer struct {
 	p       *process

@@ -60,7 +60,7 @@ func newLiveTestUI(t *testing.T, root string) liveTestUI {
 	t.Helper()
 	a := New()
 	host := &liveTestHost{Host: agenthost.NewHost(), responses: make(chan [3]string, 1)}
-	a.host = host
+	a.bindHost(host)
 	if err := a.attachLocal(filepath.Join(root, "sessions.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func (v liveTestUI) send(t *testing.T, text string) liveTestStart {
 		t.Fatalf("sending %q made %d host calls, want 1", text, len(v.host.starts)-before)
 	}
 	run := v.host.starts[before]
-	if run.id == "" || run.id != v.app.activeConv.Peek() || run.provider != "codex" || run.cwd != v.root || run.text != text {
+	if run.id == "" || run.id != v.app.activeConv.Peek() || run.provider != v.app.activeConversation().AgentID || run.cwd != v.root || run.text != text {
 		t.Fatalf("unexpected host start: id=%q provider=%q cwd=%q text=%q", run.id, run.provider, run.cwd, run.text)
 	}
 	return run
@@ -156,6 +156,10 @@ func TestLiveSendApprovalAndStop(t *testing.T) {
 	v.Frame()
 	v.visible(t, "过期回调", false)
 	v.visible(t, "继续检查", true)
+	second.sink(agent.Event{WithdrawnApproval: "req-18"})
+	v.Frame()
+	v.visible(t, "请求已失效", true)
+	v.visible(t, "继续检查", false)
 	v.click(t, "停止本轮")
 	if got := v.host.cancels; len(got) != 1 || got[0] != first.id {
 		t.Fatalf("wrong cancellation: %v", got)
@@ -299,17 +303,98 @@ func TestCodexDraftModelAndLivePermissions(t *testing.T) {
 	v.Frame()
 }
 
+func TestLiveRetryRecoveryAndFailure(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	run := v.send(t, "测试重试")
+	run.sink(agent.Event{Usage: &agent.Usage{ContextUsed: 42, ContextWindow: 200, Total: 150}})
+	v.Frame()
+	v.click(t, "上下文用量")
+	v.visible(t, "42 / 200 tokens · 21.0%", true)
+	v.visible(t, "会话累计 150 tokens", true)
+	v.Key(0, ui.KeyEscape)
+	v.Frame()
+	run.sink(agent.Event{Status: "HTTP 429 · 第 1/2 次重试"})
+	v.Frame()
+	v.visible(t, "HTTP 429 · 第 1/2 次重试", true)
+	run.sink(agent.Event{Status: "HTTP 429 · 第 2/2 次重试"})
+	v.Frame()
+	v.visible(t, "HTTP 429 · 第 1/2 次重试", false)
+	v.visible(t, "HTTP 429 · 第 2/2 次重试", true)
+	run.sink(agent.Event{Text: "恢复成功"})
+	v.Frame()
+	v.visible(t, "HTTP 429 · 第 2/2 次重试", false)
+	run.finish(nil)
+	v.Frame()
+	run = v.send(t, "测试失败")
+	run.sink(agent.Event{Activity: &agent.Activity{ID: "r1", Kind: "tool", Status: "running"}})
+	run.sink(agent.Event{Status: "正在重试"})
+	run.finish(errors.New("HTTP 429 · quota exceeded"))
+	v.Frame()
+	v.visible(t, "正在重试", false)
+	v.visible(t, "HTTP 429 · quota exceeded", true)
+	if lastMessage(v.app.activeConversation()).Turn.Entries[0].ActivityStatus != "incomplete" {
+		t.Fatal("tool still running")
+	}
+}
+
+func TestLiveProviderSwitchWhileReadingModels(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	release := make(chan struct{})
+	v.host.catalogRead = func(ctx context.Context, id string) (agent.Catalog, error) {
+		if id == agent.Codex {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return agent.Catalog{}, ctx.Err()
+			}
+		}
+		return agent.Catalog{Models: []agent.Model{{ID: id + "-model", Label: id + " 模型"}}}, nil
+	}
+	v.click(t, "选择 Agent、模型与思考强度")
+	v.click(t, "选择 Agent：Claude Code")
+	until := time.Now().Add(3 * time.Second)
+	for !v.HasText("claude-code 模型") && time.Now().Before(until) {
+		runtime.Gosched()
+		v.Frame()
+	}
+	v.click(t, "claude-code 模型")
+	close(release)
+	for v.app.probes[agent.Codex].loading && time.Now().Before(until) {
+		runtime.Gosched()
+		v.Frame()
+	}
+	if v.app.probes[agent.Codex].catalog == nil {
+		t.Fatal("missing late catalog")
+	}
+	v.visible(t, "codex 模型", false)
+	v.Key(0, ui.KeyEscape)
+	v.Frame()
+	v.click(t, "选择权限")
+	v.visible(t, "完全访问", false)
+	v.visible(t, "帮我批准", false)
+	v.click(t, "仅规划")
+	run := v.send(t, "规划")
+	if run.provider != agent.Claude || run.settings.Model != "claude-code-model" || run.settings.Permission != agent.PermissionPlan {
+		t.Fatal(run.provider, run.settings)
+	}
+	run.finish(nil)
+	v.Frame()
+	if reads := v.Untracked(); len(reads) > 0 {
+		t.Fatal(reads)
+	}
+}
+
 func TestDesktopStartupSyncPublishesBeforeComposer(t *testing.T) {
 	a := New()
 	release := make(chan struct{})
-	a.host = &liveTestHost{Host: agenthost.NewHost(), catalogRead: func(ctx context.Context, id string) (agent.Catalog, error) {
+	a.bindHost(&liveTestHost{Host: agenthost.NewHost(), catalogRead: func(ctx context.Context, id string) (agent.Catalog, error) {
 		select {
 		case <-ctx.Done():
 			return agent.Catalog{}, ctx.Err()
 		case <-release:
 			return agent.Catalog{Models: []agent.Model{{ID: "startup-model", Label: "启动同步模型"}}}, nil
 		}
-	}}
+	}})
 	a.inspectLocalAgent = func(context.Context, string) agent.Installation {
 		return agent.Installation{Version: "fixture-version"}
 	}

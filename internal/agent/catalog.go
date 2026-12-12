@@ -16,6 +16,7 @@ type Permission string
 
 const (
 	PermissionAsk    Permission = "ask"
+	PermissionPlan   Permission = "plan"
 	PermissionReview Permission = "review"
 	PermissionFull   Permission = "full"
 )

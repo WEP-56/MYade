@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -34,14 +35,35 @@ func (a *App) currentComposerConfig() composerConfig {
 }
 
 func (a *App) composerHasPermissions() bool {
-	return a.host == nil || a.currentComposerConfig().agent == agent.Codex
+	return a.host == nil || len(a.providers[a.currentComposerConfig().agent].Permissions) > 0
 }
 
 func (a *App) composerPermissions() []choice {
 	if a.host == nil {
 		return permissionChoices
 	}
-	return []choice{{string(data.PermissionSupervised), "请求批准"}, {string(data.PermissionReview), "帮我批准"}, {string(data.PermissionAuto), "完全访问"}}
+	var out []choice
+	for _, p := range a.providers[a.currentComposerConfig().agent].Permissions {
+		opt := permissionOptions[p]
+		out = append(out, opt)
+	}
+	return out
+}
+
+var permissionOptions = map[agent.Permission]choice{
+	agent.PermissionAsk:    {string(data.PermissionSupervised), "请求批准"},
+	agent.PermissionReview: {string(data.PermissionReview), "帮我批准"},
+	agent.PermissionFull:   {string(data.PermissionAuto), "完全访问"},
+	agent.PermissionPlan:   {string(data.PermissionPlan), "仅规划"},
+}
+
+func permissionValue(mode data.PermissionMode) agent.Permission {
+	for value, opt := range permissionOptions {
+		if opt.id == string(mode) {
+			return value
+		}
+	}
+	return agent.PermissionAsk
 }
 
 func (a *App) chooseComposerPermission(mode data.PermissionMode) {
@@ -49,9 +71,9 @@ func (a *App) chooseComposerPermission(mode data.PermissionMode) {
 		a.setComposerPermission(mode)
 		return
 	}
-	id, project := a.activeConv.Peek(), a.activeProjectID()
+	id, project, provider := a.activeConv.Peek(), a.activeProjectID(), a.currentComposerConfig().agent
 	a.confirmAccess = func() {
-		if id == a.activeConv.Peek() && project == a.activeProjectID() && a.currentComposerConfig().agent == agent.Codex {
+		if id == a.activeConv.Peek() && project == a.activeProjectID() && a.currentComposerConfig().agent == provider {
 			a.setComposerPermission(mode)
 		}
 	}
@@ -151,10 +173,10 @@ func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
 	})
 	menu.Popup(func(panel ui.Element) {
 		panel.Style(menuStyle(t), s.Width(162))
-		for _, item := range a.composerPermissions() {
+		ui.For(a.composerPermissions, func(item choice) string { return item.id }, func(item choice) {
 			selected := func() bool { return a.currentComposerConfig().permission == data.PermissionMode(item.id) }
 			pickerItem(t, menu, item.name, item.name, selected, func() { a.chooseComposerPermission(data.PermissionMode(item.id)) }, false)
-		}
+		})
 	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 }
 
@@ -162,7 +184,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 	open := ui.NewSignal(false)
 	menu := ui.MenuBase(open)
 	if a.host != nil {
-		ui.Watch(func() bool { return open.Get() && a.currentComposerConfig().agent == agent.Codex }, func(show, _ bool) {
+		ui.Watch(func() bool { return open.Get() }, func(show, _ bool) {
 			if show {
 				a.probeModels(false)
 			}
@@ -238,10 +260,10 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 				pickerHeading(t, "模型")
 				if a.host != nil {
 					ui.Show(func() bool {
-						return agentID.Get() == agent.Codex && (a.modelProbe.Get().loading || a.liveCatalog() == nil)
+						return a.providers[agentID.Get()].Catalog && (a.modelProbe().loading || a.liveCatalog() == nil)
 					}, func() {
 						ui.Text(func() string {
-							probe := a.modelProbe.Get()
+							probe := a.modelProbe()
 							if probe.loading {
 								return "正在读取模型…"
 							}
@@ -249,7 +271,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 								return "未能读取模型，重新打开可重试"
 							}
 							return "正在准备读取模型…"
-						}).Tooltip(func() string { return a.modelProbe.Get().problem }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(0, 8), s.MinWidth(0))
+						}).Tooltip(func() string { return a.modelProbe().problem }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(0, 8), s.MinWidth(0))
 					})
 				}
 				choices := ui.NewMemoFunc(func() []choice {
@@ -313,13 +335,27 @@ func pickerRowStyle(t design.Tokens) s.Attr {
 
 func (a *App) contextMeter(t design.Tokens) {
 	open := ui.NewSignal(false)
-	anchor := ui.ButtonBase().Style(pickerStyle(t), s.Width(29), s.Padding(0), s.NoShrink(true), s.Justify(s.Center)).Label("上下文用量").Tooltip("上下文 · 暂无统计").OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
+	usage := func() agent.Usage { a.convRev.Get(); return a.usage[a.activeConv.Get()] }
+	summary := func() string {
+		u := usage()
+		if u.ContextWindow > 0 {
+			return fmt.Sprintf("%d / %d tokens · %.1f%%", u.ContextUsed, u.ContextWindow, 100*float64(u.ContextUsed)/float64(u.ContextWindow))
+		}
+		if u.ContextUsed > 0 {
+			return fmt.Sprintf("已使用 %d tokens", u.ContextUsed)
+		}
+		return "暂无统计"
+	}
+	anchor := ui.ButtonBase().Style(pickerStyle(t), s.Width(29), s.Padding(0), s.NoShrink(true), s.Justify(s.Center)).Label("上下文用量").Tooltip(func() string { return "上下文 · " + summary() }).OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
 		ui.Box().Style(s.Width(15), s.Height(15), s.Radius(999), s.BorderWidth(2), s.BorderColor(t.TextMuted.Alpha(.45)))
 	})
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		panel.Style(menuStyle(t), s.Width(220), s.Padding(14), s.Gap(7))
 		ui.Text("上下文窗口").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(t.TextPrimary))
-		ui.Text("暂无统计").Style(s.FontSize(12), s.TextColor(t.TextSecondary))
+		ui.Text(summary).Style(s.FontSize(12), s.TextColor(t.TextSecondary))
+		ui.Show(func() bool { return usage().Total > 0 }, func() {
+			ui.Text(func() string { return fmt.Sprintf("会话累计 %d tokens", usage().Total) }).Style(s.FontSize(11), s.TextColor(t.TextMuted))
+		})
 		if a.host == nil {
 			ui.Text("连接 Agent 后显示上下文用量。\n当前会话仅保存在本地。").Style(s.FontSize(11), s.TextColor(t.TextMuted))
 		}

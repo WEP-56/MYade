@@ -20,7 +20,12 @@ func (a *App) startAgentSync() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	a.startupCancel = cancel
-	ids := []string{agent.Codex, agent.Claude}
+	ids := make([]string, 0, len(a.agents))
+	for _, ag := range a.agents {
+		ids = append(ids, ag.ID)
+	}
+	id := a.draftAgent.Peek()
+	preload := a.providers[id].Catalog
 	inspect := a.inspectLocalAgent
 	post := a.post
 	host := a.host
@@ -33,7 +38,9 @@ func (a *App) startAgentSync() {
 		for i, id := range ids {
 			wg.Go(func() { results[i] = inspect(ctx, id) })
 		}
-		wg.Go(func() { catalog, catalogErr = host.ReadCatalog(ctx, agent.Codex) })
+		if preload {
+			wg.Go(func() { catalog, catalogErr = host.ReadCatalog(ctx, id) })
+		}
 		wg.Wait()
 		post(func() {
 			if a.closed {
@@ -43,7 +50,9 @@ func (a *App) startAgentSync() {
 				a.installations[id] = &inspectionState{result: results[i]}
 			}
 			a.bump(a.agentRev)
-			a.applyCodexCatalog(catalog, catalogErr)
+			if preload {
+				a.applyCatalog(id, catalog, catalogErr)
+			}
 			a.starting.Set(false)
 		})
 	}()

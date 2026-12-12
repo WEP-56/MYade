@@ -2,82 +2,141 @@ package agent
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+	"time"
 )
 
 const Claude = "claude-code"
 
-type acpDriver struct{}
-type acpSession struct {
+//go:generate npm --prefix claude-bridge run build
+//go:embed claude-bridge/dist
+var claudeFiles embed.FS
+
+const bridgePath = "claude-bridge/dist/bridge.mjs"
+
+type claudeDriver struct{}
+type claudeSession struct {
 	session
-	id string
+	catalog Catalog
 }
 
-func (acpDriver) Open(ctx context.Context, c Config) (Session, error) {
+func init() {
+	register(Provider{ID: Claude, Name: "Claude Code", Protocol: "Claude Agent SDK",
+		ResolveCLI: claudeCLI, CheckRuntime: checkClaudeRuntime, Driver: claudeDriver{},
+		Permissions: []Permission{PermissionAsk, PermissionPlan}, DocsURL: "https://code.claude.com/docs/en/setup"})
+}
+
+func claudeNode() (string, error) {
+	if _, err := claudeFiles.Open(bridgePath); err != nil {
+		return "", errors.New("当前构建缺少 Claude SDK，请先构建 claude-bridge")
+	}
+	node, err := findExecutable("node")
+	if err != nil {
+		return "", errors.New("Claude SDK 需要本机 Node.js 20 或更高版本")
+	}
+	return node, nil
+}
+
+func checkClaudeRuntime(ctx context.Context) error {
+	node, err := claudeNode()
+	if err != nil {
+		return err
+	}
+	v, err := version(ctx, node)
+	if err != nil {
+		return fmt.Errorf("Node.js 版本检查失败：%w", err)
+	}
+	var major int
+	if _, err := fmt.Sscanf(v, "v%d.", &major); err != nil || major < 20 {
+		return errors.New("Claude SDK 需要 Node.js 20 或更高版本")
+	}
+	return nil
+}
+
+func (claudeDriver) Open(ctx context.Context, c Config) (Session, error) {
+	return openClaude(ctx, c, false)
+}
+
+func (claudeDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
+	s, err := openClaude(ctx, c, true)
+	if err != nil {
+		return Catalog{}, err
+	}
+	defer s.Close()
+	return s.catalog, nil
+}
+
+func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	cli, err := claudeCLI()
+	node, err := claudeNode()
 	if err != nil {
 		return nil, err
 	}
-	c.env = map[string]string{"CLAUDE_CODE_EXECUTABLE": cli}
-	child, err := spawn(c)
+	// Node loads only the embedded bundle. Never resolve JavaScript in the workspace.
+	bundle, err := claudeFiles.ReadFile(bridgePath)
 	if err != nil {
 		return nil, err
 	}
-	s := &acpSession{session: session{rpc: newPeer(child, "2.0")}}
-	success := false
-	defer func() {
-		if !success {
-			s.Close()
-		}
-	}()
+	file, err := os.CreateTemp("", "myade-claude-*.mjs")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(bundle)
+	closeErr := file.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	p, err := spawn(Config{Executable: node, Cwd: c.Cwd}, file.Name())
+	if err != nil {
+		return nil, err
+	}
+	s := &claudeSession{session: session{rpc: newPeer(p, "2.0")}}
 	s.rpc.start(s.handle)
-	var hello struct{ ProtocolVersion int }
-	if err = s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "myade", "version": "0.1.0"}}, &hello); err != nil {
-		return nil, fmt.Errorf("ACP initialize: %w", err)
-	}
-	if hello.ProtocolVersion != 1 {
-		return nil, fmt.Errorf("不支持的 ACP 版本 %d", hello.ProtocolVersion)
-	}
-	servers := make([]map[string]any, 0, len(c.MCP))
-	for _, m := range c.MCP {
-		keys := make([]string, 0, len(m.Env))
-		for k := range m.Env {
-			keys = append(keys, k)
+	var reply struct {
+		Models []struct {
+			ID, Label string
+			Efforts   []string
 		}
-		sort.Strings(keys)
-		env := make([]map[string]string, 0, len(keys))
-		for _, k := range keys {
-			env = append(env, map[string]string{"name": k, "value": m.Env[k]})
+	}
+	opts := map[string]any{"cli": c.Executable, "cwd": c.Cwd, "servers": c.MCP, "catalog": catalogOnly}
+	if err := s.rpc.call(ctx, "open", opts, &reply); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("Claude SDK 启动失败：%w", err)
+	}
+	for _, row := range reply.Models {
+		if row.ID == "" {
+			continue
 		}
-		args := append([]string{}, m.Args...)
-		servers = append(servers, map[string]any{"name": m.Name, "command": m.Command, "args": args, "env": env})
+		model := Model{ID: row.ID, Label: row.Label}
+		if row.ID == "default" {
+			s.catalog.Current.Model = row.ID
+			model.Label = "Agent 默认"
+		}
+		for _, level := range row.Efforts {
+			model.Efforts = append(model.Efforts, Effort{ID: level, Label: level})
+		}
+		s.catalog.Models = append(s.catalog.Models, model)
 	}
-	var opened struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err = s.rpc.call(ctx, "session/new", map[string]any{"cwd": c.Cwd, "mcpServers": servers}, &opened); err != nil {
-		return nil, fmt.Errorf("ACP session/new（请先确认本机 Claude Code 已登录）: %w", err)
-	}
-	if opened.SessionID == "" {
-		return nil, errors.New("ACP 未返回会话 ID")
-	}
-	s.mu.Lock()
-	s.id = opened.SessionID
-	s.mu.Unlock()
-	success = true
 	return s, nil
 }
 
-func (s *acpSession) Prompt(ctx context.Context, text string, f Sink) error {
+func (s *claudeSession) Prompt(ctx context.Context, text string, f Sink) error {
+	return s.PromptWithSettings(ctx, text, Settings{}, f)
+}
+
+func (s *claudeSession) PromptWithSettings(ctx context.Context, text string, cfg Settings, f Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -85,125 +144,133 @@ func (s *acpSession) Prompt(ctx context.Context, text string, f Sink) error {
 	}
 	s.setSink(f)
 	defer s.setSink(nil)
-	args := map[string]any{"sessionId": s.id, "prompt": []map[string]string{{"type": "text", "text": text}}}
-	c, cleanup, err := s.rpc.request("session/prompt", args)
+	s.emit(Event{Catalog: s.catalog.snapshot()})
+	mode := "default"
+	switch cfg.Permission {
+	case "", PermissionAsk:
+	case PermissionPlan:
+		mode = "plan"
+	default:
+		return errors.New("不支持的 Claude Code 权限选项")
+	}
+	id := cfg.Model
+	if id == "" {
+		id = s.catalog.Current.Model
+	}
+	model, ok := s.catalog.model(id)
+	if cfg.Model != "" && !ok {
+		return errModel
+	}
+	var effort *string
+	if cfg.Effort != "" {
+		if !model.supports(cfg.Effort) {
+			return errEffort
+		}
+		effort = &cfg.Effort
+	}
+	ch, cleanup, err := s.rpc.request("prompt", map[string]any{"text": text, "model": cfg.Model, "effort": effort, "mode": mode})
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	var result struct{ StopReason string }
 	select {
 	case <-s.rpc.done:
+		// The SDK can send its last diagnostic and close stdout in the same read.
+		select {
+		case msg := <-ch:
+			return claudeResult(msg)
+		default:
+		}
 		return s.rpc.err
-	case msg := <-c:
-		if err := decode(msg, &result); err != nil {
-			return err
-		}
-		if result.StopReason == "cancelled" {
-			return context.Canceled
-		}
-		return nil
+	case msg := <-ch:
+		return claudeResult(msg)
 	case <-ctx.Done():
-		stop, cancel := context.WithTimeout(context.Background(), stopTimeout)
-		defer cancel()
-		if s.rpc.notify("session/cancel", map[string]string{"sessionId": s.id}) != nil {
+		if err := s.rpc.notify("interrupt", nil); err != nil {
 			s.Close()
 			return ctx.Err()
 		}
+		// An interrupt receipt alone does not end a turn. Wait for the SDK result.
 		select {
-		case <-c:
+		case msg := <-ch:
+			if msg.Error != nil {
+				s.Close()
+			}
 		case <-s.rpc.done:
-		case <-stop.Done():
+		case <-time.After(stopTimeout):
 			s.Close()
 		}
 		return ctx.Err()
 	}
 }
 
-func (s *acpSession) handle(m wire) {
+func claudeResult(msg wire) error {
+	var result struct {
+		Cancelled bool
+		Failure   string
+	}
+	if err := decode(msg, &result); err != nil {
+		return err
+	}
+	if result.Cancelled {
+		return context.Canceled
+	}
+	if result.Failure != "" {
+		return errors.New(diagnostic(result.Failure))
+	}
+	return nil
+}
+
+func (s *claudeSession) handle(m wire) {
 	var p struct {
-		SessionID string `json:"sessionId"`
-		Update    struct {
-			SessionUpdate                   string
-			ToolCallID, Title, Kind, Status string
-			Content                         struct{ Type, Text string }
-		}
-		ToolCall struct {
-			Title    string
-			RawInput json.RawMessage
-		}
-		Options []struct {
-			OptionID   string `json:"optionId"`
-			Name, Kind string
-		}
+		Usage
+		Text, ID, Name, Status, Tool string
+		Args                         json.RawMessage
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
 		s.rpc.unsupported(m)
 		return
 	}
-	s.mu.Lock()
-	id := s.id
-	s.mu.Unlock()
-	if id == "" || p.SessionID != id {
-		s.rpc.unsupported(m)
-		return
-	}
 	switch m.Method {
-	case "session/update":
-		if p.Update.SessionUpdate == "agent_message_chunk" && p.Update.Content.Type == "text" {
-			s.emit(Event{Text: p.Update.Content.Text, Method: m.Method})
-		} else if u := p.Update; u.ToolCallID != "" && (u.SessionUpdate == "tool_call" || u.SessionUpdate == "tool_call_update") {
-			kind := ""
-			switch u.Kind {
-			case "execute":
-				kind = "command"
-			case "read", "edit", "search":
-				kind = u.Kind
-			case "":
-			default:
-				kind = "tool"
-			}
-			s.emit(Event{Activity: &Activity{ID: u.ToolCallID, Kind: kind, Title: u.Title, Status: u.Status}})
+	case "usage":
+		s.emit(Event{Usage: &p.Usage, Method: m.Method})
+	case "status":
+		s.emit(Event{Status: diagnostic(p.Text), Method: m.Method})
+	case "notice":
+		s.emit(Event{Notice: diagnostic(p.Text), Method: m.Method})
+	case "text":
+		s.emit(Event{Text: p.Text})
+	case "tool":
+		kind := ""
+		switch p.Name {
+		case "Bash", "PowerShell":
+			kind = "command"
+		case "Read":
+			kind = "read"
+		case "Edit", "Write", "NotebookEdit":
+			kind = "edit"
+		case "Grep", "Glob", "WebSearch":
+			kind = "search"
+		case "":
+		default:
+			kind = "tool"
 		}
-	case "session/request_permission":
+		s.emit(Event{Activity: &Activity{ID: p.ID, Title: p.Name, Kind: kind, Status: p.Status}})
+	case "approve":
 		if len(m.ID) == 0 {
 			return
 		}
-		options := []Option{}
-		mappings := map[string]any{}
-		for _, opt := range p.Options {
-			if opt.OptionID == "" {
-				continue
-			}
-			switch opt.Kind {
-			case "allow_once", "allow_always", "reject_once", "reject_always":
-			default:
-				continue
-			}
-			options = append(options, Option{ID: opt.OptionID, Label: opt.Name, Allow: opt.Kind == "allow_once" || opt.Kind == "allow_always"})
-			mappings[opt.OptionID] = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": opt.OptionID}}
+		choices := []Option{{ID: "allow", Label: "允许一次", Allow: true}, {ID: "decline", Label: "拒绝"}}
+		if !s.ask(m.ID, p.Tool, string(p.Args), choices, map[string]any{"allow": true, "decline": false}) {
+			_ = s.rpc.reply(m.ID, false)
 		}
-		key := "myade:cancel"
-		for mappings[key] != nil {
-			key += ":"
-		}
-		stopped := map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-		mappings[key] = stopped
-		options = append(options, Option{ID: key, Label: "取消审批"})
-		if !s.ask(m.ID, p.ToolCall.Title, string(p.ToolCall.RawInput), options, mappings) {
-			_ = s.rpc.reply(m.ID, stopped)
-		}
+	case "withdraw":
+		s.withdraw(raw(p.ID))
 	default:
 		s.rpc.unsupported(m)
 	}
 }
 
-func init() {
-	register(Provider{ID: Claude, Name: "Claude Code", Protocol: "ACP", Command: "claude-agent-acp", PathEnv: "MYADE_CLAUDE_ACP_PATH", Driver: acpDriver{}, LocalCLI: claudeCLI, DocsURL: "https://code.claude.com/docs/en/setup", BridgeURL: "https://github.com/agentclientprotocol/claude-agent-acp"})
-}
-
-// The external ACP bridge must target the user's Claude CLI, not the SDK's
-// bundled default. On Windows, the official npm shim points to this native exe.
+// Windows npm shims point at the native CLI shipped by the user's installation.
 func claudeCLI() (string, error) {
 	for _, key := range []string{"MYADE_CLAUDE_CLI_PATH", "CLAUDE_CODE_EXECUTABLE"} {
 		if path := strings.TrimSpace(os.Getenv(key)); path != "" {
@@ -222,7 +289,7 @@ func claudeCLI() (string, error) {
 }
 func checkClaudeCLI(path string) (string, error) {
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", errors.New("Claude ACP 需要原生 claude.exe，不能将 .cmd 或 .ps1 传给 SDK")
+		return "", errors.New("Claude SDK 需要原生 claude.exe，不能将 .cmd 或 .ps1 传给 SDK")
 	}
 	return checkExecutable(path)
 }

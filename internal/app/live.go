@@ -8,48 +8,78 @@ import (
 	"time"
 
 	"myade/internal/agent"
+	"myade/internal/agenthost"
 	"myade/internal/data"
+	"myade/internal/icons"
 )
 
 type modelProbeState struct {
 	loading bool
 	problem string
+	catalog *agent.Catalog
+}
+
+func (a *App) bindHost(h conversationHost) {
+	a.host = h
+	a.inspectLocalAgent = h.Inspect
+	a.providers = make(map[string]agenthost.ProviderInfo)
+	var agents []data.Agent
+	for _, p := range h.Providers() {
+		a.providers[p.ID] = p
+		ag := data.Agent{ID: p.ID, ShortName: p.Name, Icon: icons.AgentCustom, Color: "#64748b"}
+		if known := a.agent(p.ID); known != nil {
+			ag = *known
+		}
+		ag.Name, ag.Protocol, ag.Enabled = p.Name, data.Protocol(p.Protocol), true
+		agents = append(agents, ag)
+	}
+	a.agents = agents
+	if len(agents) > 0 {
+		a.draftAgent.Set(agents[0].ID)
+	}
+}
+
+func (a *App) modelProbe() modelProbeState {
+	a.convRev.Get()
+	return a.probes[a.currentComposerConfig().agent]
 }
 
 func (a *App) probeModels(refresh bool) {
-	if a.host == nil || a.currentComposerConfig().agent != agent.Codex || (!refresh && a.catalogs[agent.Codex] != nil) || a.modelProbe.Peek().loading || a.closed {
+	id := a.currentComposerConfig().agent
+	probe := a.probes[id]
+	if a.host == nil || !a.providers[id].Catalog || (!refresh && probe.catalog != nil) || probe.loading || a.closed {
 		return
 	}
 	host := a.host
-	a.modelProbe.Set(modelProbeState{loading: true})
+	a.probes[id] = modelProbeState{loading: true}
+	a.bump(a.convRev)
 	post := a.post
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		cat, err := host.ReadCatalog(ctx, agent.Codex)
+		cat, err := host.ReadCatalog(ctx, id)
 		post(func() {
 			if a.closed {
 				return
 			}
-			a.applyCodexCatalog(cat, err)
+			a.applyCatalog(id, cat, err)
 		})
 	}()
 }
 
-func (a *App) applyCodexCatalog(cat agent.Catalog, err error) {
+func (a *App) applyCatalog(id string, cat agent.Catalog, err error) {
 	state := modelProbeState{}
 	switch {
 	case err != nil:
 		state.problem = err.Error()
 	case len(cat.Models) == 0:
-		state.problem = "Codex 未返回模型"
+		state.problem = "Agent 未返回模型"
 	}
 	if state.problem == "" {
-		a.catalogs[agent.Codex] = &cat
-	} else {
-		delete(a.catalogs, agent.Codex)
+		state.catalog = &cat
 	}
-	if a.draftAgent.Peek() == agent.Codex {
+	a.probes[id] = state
+	if a.draftAgent.Peek() == id {
 		selected := a.draftModel.Peek()
 		if selected != "default" && !slices.ContainsFunc(cat.Models, func(m agent.Model) bool { return m.ID == selected }) {
 			a.draftModel.Set("default")
@@ -66,7 +96,6 @@ func (a *App) applyCodexCatalog(cat agent.Catalog, err error) {
 		}
 	}
 	a.bump(a.convRev)
-	a.modelProbe.Set(state)
 }
 
 func (a *App) liveCatalog() *agent.Catalog {
@@ -74,13 +103,12 @@ func (a *App) liveCatalog() *agent.Catalog {
 	if c := a.catalogs[a.activeConv.Get()]; c != nil {
 		return c
 	}
-	if a.currentComposerConfig().agent == agent.Codex && !a.modelProbe.Get().loading {
-		return a.catalogs[agent.Codex]
-	}
-	return nil
+	return a.modelProbe().catalog
 }
 
 type conversationHost interface {
+	Providers() []agenthost.ProviderInfo
+	Inspect(context.Context, string) agent.Installation
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
 	StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
@@ -96,6 +124,9 @@ func (a *App) liveModelChoices() []choice {
 	options := []choice{{"default", "Agent 默认"}}
 	if cat := a.liveCatalog(); cat != nil {
 		for _, m := range cat.Models {
+			if m.ID == "default" {
+				continue
+			}
 			options = append(options, choice{m.ID, m.Label})
 		}
 	}
@@ -158,7 +189,14 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				turn := *row.Turn
 				turn.Entries = slices.Clone(turn.Entries)
 				for _, e := range batch {
+					if e.Status != "" || e.Text != "" || e.Activity != nil || e.Approval != nil || e.Notice != "" {
+						turn.Status = e.Status
+					}
 					switch {
+					case e.Usage != nil:
+						a.usage[id] = *e.Usage
+					case e.Notice != "":
+						turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("notice"), Kind: data.EntryNotice, Title: e.Notice})
 					case e.Catalog != nil:
 						if len(e.Catalog.Models) > 0 {
 							a.catalogs[id] = e.Catalog
@@ -178,8 +216,17 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						if work.Title != "" {
 							entry.Title = work.Title
 						}
+						if work.Detail != "" || work.Status == "completed" {
+							entry.Text = work.Detail
+						}
 						if work.Status != "" {
 							entry.ActivityStatus = work.Status
+						}
+					case e.WithdrawnApproval != "":
+						for i, entry := range turn.Entries {
+							if entry.Kind == data.EntryApproval && entry.ID == e.WithdrawnApproval {
+								turn.Entries[i].Request = data.RequestExpired
+							}
 						}
 					case e.Approval != nil:
 						req := e.Approval
@@ -228,15 +275,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		})
 	}
 	cfg := agent.Settings{Model: c.Model, Effort: c.Effort}
-	if c.AgentID == agent.Codex {
-		switch c.PermissionMode {
-		case data.PermissionReview:
-			cfg.Permission = agent.PermissionReview
-		case data.PermissionAuto:
-			cfg.Permission = agent.PermissionFull
-		default:
-			cfg.Permission = agent.PermissionAsk
-		}
+	if len(a.providers[c.AgentID].Permissions) > 0 {
+		cfg.Permission = permissionValue(c.PermissionMode)
 	}
 	if cfg.Model == "default" {
 		cfg.Model = ""
@@ -254,9 +294,17 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 
 func settledTurn(old *data.Turn) *data.Turn {
 	t := *old
+	t.Status = ""
 	t.Entries = slices.Clone(old.Entries)
 	t.State = data.TurnStopped
 	for i := range t.Entries {
+		entry := &t.Entries[i]
+		if entry.Kind == data.EntryActivity {
+			switch entry.ActivityStatus {
+			case "inProgress", "running", "in_progress", "pending":
+				entry.ActivityStatus = "incomplete"
+			}
+		}
 		if t.Entries[i].Request == data.RequestPending || t.Entries[i].Request == data.RequestSending {
 			t.Entries[i].Request = data.RequestExpired
 		}
@@ -335,7 +383,7 @@ func (a *App) respondTurn(message, request, option string) {
 				return
 			}
 			if err != nil {
-				if row.Turn.State == data.TurnRunning {
+				if row.Turn.State == data.TurnRunning && row.Turn.Entries[index].Request == data.RequestSending {
 					set(row, data.RequestPending, "")
 				}
 				a.pushToast(err.Error(), "warn")

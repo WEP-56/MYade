@@ -18,33 +18,31 @@ func TestMain(m *testing.M) {
 		fmt.Println("fixture 1.2.3")
 		os.Exit(0)
 	}
-	if flavor := os.Getenv("MYADE_TEST_PROVIDER"); flavor != "" && (len(os.Args) == 1 || os.Args[1] == "app-server") {
-		os.Exit(protocolFixture(flavor))
+	if os.Getenv("MYADE_TEST_PROVIDER") == Claude {
+		os.Exit(claudeFixture())
+	}
+	if os.Getenv("MYADE_TEST_PROVIDER") == Codex {
+		os.Exit(protocolFixture())
 	}
 	os.Exit(m.Run())
 }
 
 // A fake executable at the OS boundary: real stdio, real process ownership,
 // no account, network or tool execution.
-func protocolFixture(flavor string) int {
+func protocolFixture() int {
 	enc := json.NewEncoder(os.Stdout)
 	scan := bufio.NewScanner(os.Stdin)
-	v := ""
-	if flavor == Claude {
-		v = "2.0"
-	}
-	if flavor == Codex && strings.Join(os.Args[1:], " ") != "app-server --listen stdio://" {
+	if strings.Join(os.Args[1:], " ") != "app-server --listen stdio://" {
 		return 2
 	}
-	reply := func(id json.RawMessage, out any) { _ = enc.Encode(wire{Version: v, ID: id, Result: raw(out)}) }
+	reply := func(id json.RawMessage, out any) { _ = enc.Encode(wire{ID: id, Result: raw(out)}) }
 	evt := func(method string, body string) {
-		_ = enc.Encode(wire{Version: v, Method: method, Params: json.RawMessage(body)})
+		_ = enc.Encode(wire{Method: method, Params: json.RawMessage(body)})
 	}
-	var promptID json.RawMessage
 	approved := false
 	for scan.Scan() {
 		var msg wire
-		if json.Unmarshal(scan.Bytes(), &msg) != nil || msg.Version != v {
+		if json.Unmarshal(scan.Bytes(), &msg) != nil || msg.Version != "" {
 			return 3
 		}
 		switch msg.Method {
@@ -53,7 +51,7 @@ func protocolFixture(flavor string) int {
 		case "initialized":
 		case "model/list":
 			reply(msg.ID, map[string]any{"data": []map[string]any{{"id": "fixture-model", "displayName": "Fixture", "isDefault": true, "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "high"}}}}})
-		case "thread/start", "session/new":
+		case "thread/start":
 			if os.Getenv("MYADE_TEST_CATALOG_ONLY") == "yes" {
 				return 11
 			}
@@ -61,81 +59,88 @@ func protocolFixture(flavor string) int {
 			if !strings.Contains(string(msg.Params), "空间") || !strings.Contains(cwd, "空间") || !strings.Contains(string(msg.Params), "example-readonly") {
 				return 4
 			}
-			if flavor == Codex {
-				reply(msg.ID, map[string]any{"thread": map[string]string{"id": "thread-1"}})
-			} else {
-				reply(msg.ID, map[string]string{"sessionId": "session-1"})
+			reply(msg.ID, map[string]any{"thread": map[string]string{"id": "thread-1"}})
+		case "turn/start":
+			var cfg struct {
+				Model, Effort, ApprovalPolicy, ApprovalsReviewer string
+				SandboxPolicy                                    struct{ Type string }
 			}
-		case "turn/start", "session/prompt":
-			if flavor == Codex {
-				var cfg struct {
-					Model, Effort, ApprovalPolicy, ApprovalsReviewer string
-					SandboxPolicy                                    struct{ Type string }
+			if json.Unmarshal(msg.Params, &cfg) != nil {
+				return 12
+			}
+			switch {
+			case strings.Contains(string(msg.Params), "review-fixture"):
+				if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "auto_review" || cfg.SandboxPolicy.Type != "workspaceWrite" || cfg.Model != "fixture-model" || cfg.Effort != "high" {
+					return 13
 				}
-				if json.Unmarshal(msg.Params, &cfg) != nil {
-					return 12
+			case strings.Contains(string(msg.Params), "full-fixture"):
+				if cfg.ApprovalPolicy != "never" || cfg.SandboxPolicy.Type != "dangerFullAccess" {
+					return 14
 				}
-				switch {
-				case strings.Contains(string(msg.Params), "review-fixture"):
-					if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "auto_review" || cfg.SandboxPolicy.Type != "workspaceWrite" || cfg.Model != "fixture-model" || cfg.Effort != "high" {
-						return 13
-					}
-				case strings.Contains(string(msg.Params), "full-fixture"):
-					if cfg.ApprovalPolicy != "never" || cfg.SandboxPolicy.Type != "dangerFullAccess" {
-						return 14
-					}
-				default:
-					if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "user" || cfg.SandboxPolicy.Type != "workspaceWrite" {
-						return 15
-					}
+			default:
+				if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "user" || cfg.SandboxPolicy.Type != "workspaceWrite" {
+					return 15
 				}
 			}
-			promptID = msg.ID
-			if flavor == Codex {
-				reply(msg.ID, map[string]any{"turn": map[string]string{"id": "turn-1"}})
+			reply(msg.ID, map[string]any{"turn": map[string]string{"id": "turn-1"}})
+			if strings.Contains(string(msg.Params), "quota-fixture") {
+				evt("error", `{"threadId":"thread-1","turnId":"turn-1","willRetry":true,"error":{"message":"retry","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}}`)
+				evt("error", `{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"quota exceeded","additionalDetails":"Bearer example-private","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}}`)
+				evt("turn/completed", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"failed","error":{"message":"quota exceeded"}}}`)
+				continue
 			}
 			if strings.Contains(string(msg.Params), "cancel-me") {
 				continue
 			}
-			if flavor == Codex {
-				evt("item/agentMessage/delta", `{"threadId":"another-thread","turnId":"turn-1","itemId":"item","delta":"ignored"}`)
-				evt("item/agentMessage/delta", `{"threadId":"thread-1","turnId":"turn-1","itemId":"item","delta":"hello"}`)
-				_ = enc.Encode(wire{ID: raw("permission-1"), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","command":"fixture only","availableDecisions":["accept","decline"]}`)})
-			} else {
-				evt("session/update", `{"sessionId":"another-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ignored"}}}`)
-				evt("session/update", `{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}`)
-				_ = enc.Encode(wire{Version: v, ID: raw("permission-1"), Method: "session/request_permission", Params: json.RawMessage(`{"sessionId":"session-1","toolCall":{"title":"fixture only"},"options":[{"optionId":"native-no","name":"Native reject","kind":"reject_once"}]}`)})
-			}
+			evt("item/agentMessage/delta", `{"threadId":"another-thread","turnId":"turn-1","itemId":"item","delta":"ignored"}`)
+			evt("item/agentMessage/delta", `{"threadId":"thread-1","turnId":"turn-1","itemId":"item","delta":"hello"}`)
+			_ = enc.Encode(wire{ID: raw("permission-1"), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","command":"fixture only","availableDecisions":["accept","decline"]}`)})
 		case "":
 			if string(msg.ID) != `"permission-1"` {
 				return 5
 			}
-			approved = strings.Contains(string(msg.Result), "decline") || strings.Contains(string(msg.Result), "native-no")
+			approved = strings.Contains(string(msg.Result), "decline")
 			if !approved {
 				return 6
 			}
-			if flavor == Codex {
-				evt("item/completed", `{"threadId":"thread-1","turnId":"turn-1","item":{"id":"item","type":"agentMessage","text":"hello"}}`)
-				evt("turn/completed", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}`)
-			} else {
-				reply(promptID, map[string]string{"stopReason": "end_turn"})
-			}
+			evt("item/completed", `{"threadId":"thread-1","turnId":"turn-1","item":{"id":"item","type":"agentMessage","text":"hello"}}`)
+			evt("turn/completed", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}`)
 		case "turn/interrupt":
 			if !approved {
 				return 7
 			}
 			reply(msg.ID, map[string]any{})
 			evt("turn/completed", `{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}`)
-		case "session/cancel":
-			if !approved {
-				return 7
-			}
-			reply(promptID, map[string]string{"stopReason": "cancelled"})
 		default:
 			return 8
 		}
 	}
 	return 0
+}
+
+func TestCodexTurnProgress(t *testing.T) {
+	s := &codexSession{thread: "t", turn: &codexTurn{id: "run"}}
+	var events []Event
+	s.setSink(func(e Event) { events = append(events, e) })
+	send := func(method, body string) {
+		s.handle(wire{Method: method, Params: json.RawMessage(body)})
+	}
+	send("warning", `{"threadId":"other","message":"ignored"}`)
+	for range 2 {
+		send("warning", `{"threadId":"t","message":"model warning"}`)
+	}
+	send("thread/tokenUsage/updated", `{"threadId":"t","turnId":"run","tokenUsage":{"last":{"totalTokens":42},"total":{"totalTokens":150},"modelContextWindow":200}}`)
+	send("turn/plan/updated", `{"threadId":"t","turnId":"run","plan":[{"step":"read","status":"completed"},{"step":"edit","status":"inProgress"}]}`)
+	send("item/mcpToolCall/progress", `{"threadId":"t","turnId":"run","itemId":"call","message":"fetching"}`)
+	send("item/completed", `{"threadId":"t","turnId":"run","item":{"id":"call","type":"mcpToolCall","server":"demo","tool":"read","status":"failed","error":{"message":"not found"}}}`)
+	s.ask(raw(37), "request", "", nil, nil)
+	send("serverRequest/resolved", `{"threadId":"t","requestId":37}`)
+	if len(events) != 7 || events[0].Notice != "model warning" || events[1].Usage == nil || *events[1].Usage != (Usage{ContextUsed: 42, ContextWindow: 200, Total: 150}) {
+		t.Fatalf("wrong notifications: %+v", events)
+	}
+	if events[2].Activity.Title != "执行计划 1/2" || events[3].Activity.Detail != "fetching" || events[4].Activity.Detail != "not found" || events[5].Approval.ID != events[6].WithdrawnApproval {
+		t.Fatal("wrong progress or approval")
+	}
 }
 
 func TestProviderConversation(t *testing.T) {
@@ -148,7 +153,9 @@ func TestProviderConversation(t *testing.T) {
 				t.Fatal(err)
 			}
 			if id == Claude {
-				t.Setenv("MYADE_CLAUDE_CLI_PATH", exe)
+				if _, err := claudeNode(); err != nil {
+					t.Skip(err)
+				}
 			}
 			dir := filepath.Join(t.TempDir(), "项目 空间")
 			if err := os.Mkdir(dir, 0700); err != nil {
@@ -174,11 +181,7 @@ func TestProviderConversation(t *testing.T) {
 			}()
 			select {
 			case a := <-events:
-				opt := "decline"
-				if id == Claude {
-					opt = "native-no"
-				}
-				if err := s.Respond(a.ID, opt); err != nil {
+				if err := s.Respond(a.ID, "decline"); err != nil {
 					t.Fatal(err)
 				}
 			case err := <-finished:
@@ -200,7 +203,7 @@ func TestProviderConversation(t *testing.T) {
 			turn, cancelTurn := context.WithCancel(ctx)
 			defer cancelTurn()
 			go func() { finished <- s.Prompt(turn, "cancel-me", nil) }()
-			// A cancelled ACP prompt must already be in flight; likewise Codex must
+			// A cancelled SDK prompt must already be in flight; likewise Codex must
 			// have the turn ID to test protocol interrupt instead of startup timeout.
 			time.AfterFunc(200*time.Millisecond, cancelTurn)
 			select {
@@ -215,6 +218,12 @@ func TestProviderConversation(t *testing.T) {
 				t.Fatal("agent should remain connected after acknowledged cancel")
 			}
 			prompt := s.Prompt
+			if id == Claude {
+				cfg := Settings{Model: "fixture-model", Effort: "high", Permission: PermissionPlan}
+				if err := s.(ConfigurableSession).PromptWithSettings(ctx, "plan-fixture", cfg, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if id == Codex {
 				for _, tc := range []struct {
 					text string
@@ -231,14 +240,22 @@ func TestProviderConversation(t *testing.T) {
 			}
 			if err := prompt(ctx, "third", func(e Event) {
 				if e.Approval != nil {
-					opt := "decline"
-					if id == Claude {
-						opt = "native-no"
-					}
-					_ = s.Respond(e.Approval.ID, opt)
+					_ = s.Respond(e.Approval.ID, "decline")
 				}
 			}); err != nil {
 				t.Fatal(err)
+			}
+			var retry bool
+			err = prompt(ctx, "quota-fixture", func(e Event) {
+				if strings.Contains(e.Status, "重试") && strings.Contains(e.Status, "429") {
+					retry = true
+				}
+				if strings.Contains(e.Status, "example-private") || e.Text != "" {
+					t.Error("raw error exposed")
+				}
+			})
+			if !retry || err == nil || !strings.Contains(err.Error(), "429") || !strings.Contains(err.Error(), "quota exceeded") || strings.Contains(err.Error(), "example-private") || strings.Contains(err.Error(), "success") {
+				t.Fatalf("retry=%t, error=%v", retry, err)
 			}
 		})
 	}
@@ -257,10 +274,9 @@ func TestInstallationRunsVersionWithoutOpeningSession(t *testing.T) {
 		t.Fatalf("unexpected installation: %+v", got)
 	}
 	t.Setenv("MYADE_CLAUDE_CLI_PATH", exe)
-	t.Setenv("MYADE_CLAUDE_ACP_PATH", filepath.Join(t.TempDir(), "missing-acp.exe"))
 	got = Inspect(t.Context(), Claude)
-	if got.Version != "fixture 1.2.3" || got.Problem == "" {
-		t.Fatalf("missing bridge reported as ready: %+v", got)
+	if got.Version != "fixture 1.2.3" || got.Path != exe {
+		t.Fatalf("wrong CLI: %+v", got)
 	}
 }
 
@@ -283,8 +299,18 @@ func TestLocalProviderHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
-	t.Log(fmt.Sprintf("initialized %s; session opened and closed without a prompt", p.Name))
+	defer s.Close()
+	if cs, ok := s.(*claudeSession); ok {
+		catalog, err := p.Driver.(CatalogDriver).ReadCatalog(ctx, Config{Executable: c.Executable, Cwd: c.Cwd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("Claude SDK returned %d session models, %d discovery models", len(cs.catalog.Models), len(catalog.Models))
+		if len(cs.catalog.Models) == 0 || len(catalog.Models) == 0 {
+			t.Fatal("no models")
+		}
+	}
+	t.Logf("initialized %s without a prompt", p.Name)
 }
 
 func TestCodexCatalogWithoutOpeningThread(t *testing.T) {

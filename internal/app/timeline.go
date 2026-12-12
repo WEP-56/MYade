@@ -117,7 +117,7 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 	}
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.PaddingBottom(6), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover)).Children(func() {
-			ui.Text(func() string { return turnStatus(m.Get().Turn) }).Style(s.FontSize(11), s.TextColor(t.TextMuted))
+			ui.Text(func() string { return turnStatus(m.Get().Turn) }).Selectable().Style(s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0))
 		})
 		ui.ForStore(rows.Get, func(row timelineRow) string { return row.id }, func(row *ui.Store[timelineRow]) {
 			first := row.Peek().entries[0]
@@ -153,7 +153,7 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 										switch work.ActivityStatus {
 										case "inProgress", "running", "in_progress", "pending":
 											return title + " · 进行中"
-										case "failed", "declined":
+										case "failed", "declined", "incomplete", "cancelled":
 											return title + " · 未完成"
 										}
 										return title
@@ -306,6 +306,8 @@ func turnStatus(turn *data.Turn) string {
 			return e.Kind == data.EntryQuestion && e.Request == data.RequestPending
 		}):
 			return "等待回答"
+		case turn.Status != "":
+			return turn.Status
 		default:
 			return "工作中"
 		}

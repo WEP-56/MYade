@@ -26,7 +26,7 @@ func (a *App) inspectAgent(id string) {
 	a.bump(a.agentRev)
 	post := a.post
 	go func() {
-		result := agent.Inspect(context.Background(), id)
+		result := a.inspectLocalAgent(context.Background(), id)
 		post(func() {
 			if a.closed {
 				return
@@ -44,7 +44,7 @@ func (a *App) agentInstallations(t design.Tokens) {
 	}
 	c := ui.Current()
 	ui.Text("检查本机程序和版本，不验证登录。安装和更新请按官方指南操作。").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MinWidth(0))
-	for _, p := range agent.Providers() {
+	for _, p := range a.host.Providers() {
 		ag := a.agent(p.ID)
 		if ag == nil {
 			continue
@@ -82,9 +82,6 @@ func (a *App) agentInstallations(t design.Tokens) {
 			})
 			ui.Row().Style(s.Gap(5), s.Wrap(true), s.MinWidth(0)).Children(func() {
 				button(t, BtnGhost, BtnXS, func() { c.OpenURL(p.DocsURL) }, func() { treeIcon(icons.ExternalLink, 12); ui.Text("官方安装 / 更新") }).Label(p.Name + " 官方安装和更新")
-				if p.BridgeURL != "" {
-					button(t, BtnGhost, BtnXS, func() { c.OpenURL(p.BridgeURL) }, func() { treeIcon(icons.ExternalLink, 12); ui.Text("ACP 桥接器说明") })
-				}
 			})
 		})
 	}

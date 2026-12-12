@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -14,19 +15,48 @@ const Codex = "codex"
 type codexDriver struct{}
 type codexSession struct {
 	session
-	thread  string
-	catalog Catalog
-	turnMu  sync.Mutex
-	turn    *codexTurn
+	thread   string
+	catalog  Catalog
+	turnMu   sync.Mutex
+	turn     *codexTurn
+	warnings map[string]bool
 }
 type turnState struct {
 	ID, Status string
-	Error      *struct{ Message string }
+	Error      *codexError
+	detail     string
 }
+type codexError struct {
+	Message, AdditionalDetails string
+	CodexErrorInfo             json.RawMessage
+}
+
+func (e *codexError) description() string {
+	if e == nil {
+		return ""
+	}
+	var parts []string
+	var variants map[string]struct{ HTTPStatusCode int }
+	if json.Unmarshal(e.CodexErrorInfo, &variants) == nil {
+		for _, v := range variants {
+			if v.HTTPStatusCode > 0 {
+				parts = append(parts, fmt.Sprintf("HTTP %d", v.HTTPStatusCode))
+			}
+		}
+	}
+	for _, v := range []string{e.Message, e.AdditionalDetails} {
+		if v != "" && !strings.Contains(strings.Join(parts, " · "), v) {
+			parts = append(parts, v)
+		}
+	}
+	return diagnostic(strings.Join(parts, " · "))
+}
+
 type codexTurn struct {
-	id       string
-	done     chan turnState
-	streamed map[string]bool
+	id        string
+	lastError string
+	done      chan turnState
+	streamed  map[string]bool
 }
 
 func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
@@ -246,12 +276,14 @@ func (s *codexSession) PromptWithSettings(ctx context.Context, text string, sett
 			case "interrupted":
 				return context.Canceled
 			case "failed":
-				if done.Error != nil {
-					return errors.New(done.Error.Message)
+				if done.detail != "" {
+					return errors.New(done.detail)
 				}
 				return errors.New("Codex 回合失败")
-			default:
+			case "completed":
 				return nil
+			default:
+				return fmt.Errorf("Codex 返回未知回合状态 %q", done.Status)
 			}
 		case <-ctx.Done():
 			stop, cancel := context.WithTimeout(context.Background(), stopTimeout)
@@ -279,10 +311,24 @@ func (s *codexSession) PromptWithSettings(ctx context.Context, text string, sett
 
 func (s *codexSession) handle(m wire) {
 	var p struct {
+		RequestID  json.RawMessage
+		Plan       []struct{ Step, Status string }
+		TokenUsage struct {
+			Last, Total        struct{ TotalTokens int64 }
+			ModelContextWindow int64
+		}
 		ThreadID, TurnID, ItemID, Delta, Command, Reason string
+		Message                                          string
+		WillRetry                                        bool
+		Error                                            *codexError
 		Turn                                             turnState
-		Item                                             struct{ ID, Type, Text, Command, Status, Query string }
-		AvailableDecisions                               []json.RawMessage
+		Item                                             struct {
+			ID, Type, Text, Command, Status, Query, Server, Tool string
+			ExitCode                                             *int
+			Changes                                              []struct{ Path string }
+			Error                                                *struct{ Message string }
+		}
+		AvailableDecisions []json.RawMessage
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
 		s.rpc.unsupported(m)
@@ -296,38 +342,148 @@ func (s *codexSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "thread/tokenUsage/updated":
+		s.turnMu.Unlock()
+		u := p.TokenUsage
+		s.emit(Event{Usage: &Usage{ContextUsed: u.Last.TotalTokens, ContextWindow: u.ModelContextWindow, Total: u.Total.TotalTokens}, Method: m.Method})
+		return
+	case "serverRequest/resolved":
+		s.turnMu.Unlock()
+		s.withdraw(p.RequestID)
+		return
+	case "turn/plan/updated":
+		s.turnMu.Unlock()
+		var steps []string
+		done := 0
+		for _, step := range p.Plan {
+			mark := "待办"
+			switch step.Status {
+			case "completed":
+				mark = "已完成"
+				done++
+			case "inProgress":
+				mark = "进行中"
+			}
+			steps = append(steps, mark+" · "+step.Step)
+		}
+		status := "running"
+		if done == len(steps) {
+			status = "completed"
+		}
+		s.emit(Event{Activity: &Activity{ID: "plan:" + p.TurnID, Kind: "thought", Title: fmt.Sprintf("执行计划 %d/%d", done, len(steps)), Detail: strings.Join(steps, "\n"), Status: status}, Method: m.Method})
+		return
+	case "item/mcpToolCall/progress":
+		s.turnMu.Unlock()
+		s.emit(Event{Activity: &Activity{ID: p.ItemID, Kind: "tool", Detail: diagnostic(p.Message), Status: "running"}, Method: m.Method})
+		return
+	case "error":
+		detail := p.Error.description()
+		t.lastError = detail
+		s.turnMu.Unlock()
+		if p.WillRetry {
+			detail = "正在重试 · " + detail
+		}
+		s.emit(Event{Status: detail, Method: m.Method})
+		return
+	case "warning":
+		message := diagnostic(p.Message)
+		if message == "" || s.warnings[message] {
+			break
+		}
+		if s.warnings == nil {
+			s.warnings = make(map[string]bool)
+		}
+		s.warnings[message] = true
+		s.turnMu.Unlock()
+		s.emit(Event{Notice: message, Method: m.Method})
+		return
 	case "turn/started":
 		if t.id == "" {
 			t.id = p.Turn.ID
 		}
 	case "turn/completed":
 		if t.id == "" || t.id == p.Turn.ID {
+			if p.Turn.Status == "failed" {
+				detail := p.Turn.Error.description()
+				if strings.Contains(t.lastError, detail) {
+					detail = t.lastError
+				} else if t.lastError != "" && !strings.Contains(detail, t.lastError) {
+					detail += " · " + t.lastError
+				}
+				p.Turn.detail = detail
+			}
 			select {
 			case t.done <- p.Turn:
 			default:
 			}
 		}
-	case "item/agentMessage/delta":
+	case "item/agentMessage/delta", "item/plan/delta":
+		t.lastError = ""
 		t.streamed[p.ItemID] = true
 		s.turnMu.Unlock()
 		s.emit(Event{Text: p.Delta, Method: m.Method})
 		return
 	case "item/started", "item/completed":
-		if m.Method == "item/completed" && p.Item.Type == "agentMessage" && !t.streamed[p.Item.ID] {
+		if m.Method == "item/started" {
+			var status string
+			switch p.Item.Type {
+			case "reasoning":
+				status = "思考中"
+			case "plan":
+				status = "正在规划"
+			case "contextCompaction":
+				status = "正在压缩上下文"
+			case "agentMessage":
+				status = "正在生成回复"
+			}
+			if status != "" {
+				s.turnMu.Unlock()
+				s.emit(Event{Status: status, Method: m.Method})
+				return
+			}
+		} else if p.Item.Type == "contextCompaction" {
+			s.turnMu.Unlock()
+			s.emit(Event{Notice: "上下文已压缩", Method: m.Method})
+			return
+		}
+		if m.Method == "item/completed" && (p.Item.Type == "agentMessage" || p.Item.Type == "plan") && !t.streamed[p.Item.ID] {
 			s.turnMu.Unlock()
 			s.emit(Event{Text: p.Item.Text, Method: m.Method})
 			return
 		}
-		kind, title := "", ""
+		kind, title, detail := "", "", ""
 		switch p.Item.Type {
 		case "commandExecution":
 			kind, title = "command", p.Item.Command
+			if p.Item.ExitCode != nil && *p.Item.ExitCode != 0 {
+				detail = fmt.Sprintf("退出码 %d", *p.Item.ExitCode)
+			}
 		case "fileChange":
 			kind, title = "edit", "文件修改"
+			var paths []string
+			for _, change := range p.Item.Changes {
+				paths = append(paths, change.Path)
+			}
+			detail = strings.Join(paths, "\n")
 		case "webSearch":
 			kind, title = "search", p.Item.Query
 		case "mcpToolCall", "dynamicToolCall":
-			kind, title = "tool", "调用工具"
+			kind, title = "tool", p.Item.Tool
+			if title == "" {
+				title = "调用工具"
+			}
+			if p.Item.Server != "" {
+				title = p.Item.Server + " · " + title
+			}
+			if p.Item.Error != nil {
+				detail = diagnostic(p.Item.Error.Message)
+			}
+		case "imageView":
+			kind, title = "image", "查看图片"
+		case "imageGeneration":
+			kind, title = "image", "生成图片"
+		case "collabAgentToolCall":
+			kind, title = "tool", "子 Agent · "+p.Item.Tool
 		}
 		if kind != "" && p.Item.ID != "" {
 			status := p.Item.Status
@@ -339,7 +495,7 @@ func (s *codexSession) handle(m wire) {
 				}
 			}
 			s.turnMu.Unlock()
-			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status}})
+			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail}, Method: m.Method})
 			return
 		}
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
@@ -390,5 +546,6 @@ func (s *codexSession) handle(m wire) {
 }
 
 func init() {
-	register(Provider{ID: Codex, Name: "Codex", Protocol: "JSON-RPC 2.0", Command: "codex", PathEnv: "MYADE_CODEX_PATH", Driver: codexDriver{}, DocsURL: "https://developers.openai.com/codex/cli"})
+	register(Provider{ID: Codex, Name: "Codex", Protocol: "JSON-RPC 2.0", Command: "codex", PathEnv: "MYADE_CODEX_PATH", Driver: codexDriver{}, DocsURL: "https://developers.openai.com/codex/cli",
+		Default: true, Permissions: []Permission{PermissionAsk, PermissionReview, PermissionFull}})
 }

@@ -1,0 +1,262 @@
+import { query, type Query, type CanUseTool, type SDKUserMessage, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk"
+import { createInterface } from "node:readline"
+import { PassThrough } from "node:stream"
+import { randomUUID } from "node:crypto"
+
+type Server = { name: string, command: string, args?: string[], env?: Record<string,string> }
+type Open = { cli: string, cwd: string, catalog: boolean, servers: Server[] | null }
+type Prompt = { text: string, model: string, effort: EffortLevel | null, mode: "default" | "plan" }
+type Turn = {
+  id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
+  apiError?: string, retry?: string, limit?: string
+  inputTokens?: number, outputTokens?: number, model?: string
+}
+
+// A bridge owns one Query. Keep its input open between prompts, including while
+// the SDK is waiting for a permission reply on the same stdio connection.
+const input = new PassThrough({ objectMode: true })
+let session: Query
+let turn: Turn | undefined
+let nextApproval = 0
+const pending = new Map<string, (allowed: boolean) => void>()
+
+function write(message: object) {
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n")
+}
+function fail(id: number, message: string) {
+  write({ id, error: { code: -32000, message } })
+}
+function finish(t: Turn, error?: string) {
+  if (turn !== t) return
+  turn = undefined
+  for (const reply of pending.values()) reply(false)
+  write({ id: t.id, result: { cancelled: t.cancelled, failure: t.cancelled ? undefined : error } })
+}
+
+const causes: Record<string,string> = {
+  rate_limit: "请求限流", overloaded: "服务过载", authentication_failed: "身份验证失败",
+  billing_error: "计费或余额异常", account_on_hold: "账号已暂停", verification_required: "需要验证账号",
+  invalid_request: "请求无效", model_not_found: "模型不可用", server_error: "服务端错误",
+  cloud_credential_error: "云服务凭据异常", max_output_tokens: "达到输出长度上限",
+  oauth_org_not_allowed: "组织不允许此登录方式", unknown: "请求失败",
+  error_max_turns: "达到最大回合数", error_max_budget_usd: "达到预算上限",
+  error_max_structured_output_retries: "结构化输出重试已耗尽", error_during_execution: "执行失败",
+}
+function apiCause(status: number | null | undefined, kind: string) {
+  return [status && "HTTP " + status, causes[kind] || kind].filter(Boolean).join(" · ")
+}
+function retry(t: Turn, info: { attempt: number, max_retries: number, retry_delay_ms: number, error_status: number | null }, kind: string) {
+  t.retry = apiCause(info.error_status, kind)
+  const delay = Math.ceil(info.retry_delay_ms / 1000)
+  const progress = "第 " + info.attempt + "/" + info.max_retries + " 次重试"
+  write({ method: "status", params: { text: [t.retry, progress, delay > 0 && "等待 " + delay + " 秒"].filter(Boolean).join(" · ") } })
+}
+function failure(t: Turn, m: SDKResultMessage) {
+  const parts = m.subtype === "success"
+    ? [m.api_error_status ? "HTTP " + m.api_error_status : t.retry, t.apiError, m.result?.trim()]
+    : [causes[m.subtype], ...(m.errors ?? []), t.apiError, t.retry]
+  const details: string[] = []
+  for (const part of parts) {
+    if (!part || details.some(detail => detail.includes(part))) continue
+    details.push(part)
+  }
+  if (!details.length && t.limit) details.push(t.limit)
+  return "Claude Code · " + (details.join(" · ") || "请求失败，服务未返回错误详情")
+}
+
+const canUseTool: CanUseTool = async (tool, args, { signal }) => {
+  const deny = { behavior: "deny", message: "Permission denied by MYade" } as const
+  if (!turn || turn.cancelled || signal.aborted || tool === "AskUserQuestion" || tool === "ExitPlanMode") return deny
+  const id = "approval-" + ++nextApproval
+  const allowed = await new Promise<boolean>(resolve => {
+    const abort = () => {
+      write({ method: "withdraw", params: { id } })
+      reply(false)
+    }
+    const reply = (ok: boolean) => {
+      pending.delete(id)
+      signal.removeEventListener("abort", abort)
+      resolve(ok)
+    }
+    pending.set(id, reply)
+    signal.addEventListener("abort", abort, { once: true })
+    write({ method: "approve", id, params: { tool, args } })
+  })
+  return allowed ? { behavior: "allow", updatedInput: args } : deny
+}
+
+async function open(id: number, params: Open) {
+  const servers = Object.fromEntries((params.servers ?? []).map(({name,...config}) => [name, config]))
+  session = query({
+    prompt: input as AsyncIterable<SDKUserMessage>,
+    options: {
+      pathToClaudeCodeExecutable: params.cli,
+      cwd: params.cwd,
+      permissionMode: "default",
+      systemPrompt: { type: "preset", preset: "claude_code" },
+      settingSources: params.catalog ? ["user"] : ["user","project","local"],
+      persistSession: !params.catalog,
+      strictMcpConfig: params.catalog,
+      mcpServers: servers,
+      includePartialMessages: true,
+      canUseTool,
+    }
+  })
+  const models = await session.supportedModels()
+  write({ id, result: { models: models.map(m => ({
+    id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [],
+  })) } })
+  void consume().then(() => disconnected(), disconnected)
+}
+
+function disconnected(error?: unknown) {
+  if (turn) {
+    const detail = turn.apiError || turn.retry || (error instanceof Error && error.message.split("\n")[0])
+    finish(turn, "Claude Code 连接中断" + (detail ? " · " + detail : ""))
+  }
+  process.stdout.end(() => process.exit(1))
+}
+
+async function consume() {
+  for await (const message of session) {
+    const t = turn
+    if (!t?.sent) continue
+    if (message.type === "result") {
+      const failed = message.is_error || message.subtype !== "success"
+      if (t.inputTokens !== undefined) {
+        const usage = message.modelUsage ?? {}
+        const current = usage[t.model ?? ""] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined)
+        write({ method: "usage", params: {
+          contextUsed: t.inputTokens + (t.outputTokens ?? 0), contextWindow: current?.contextWindow,
+        } })
+      }
+      if (!failed && !t.hasText && message.subtype === "success" && message.result && !t.cancelled)
+        write({ method: "text", params: { text: message.result } })
+      finish(t, failed ? failure(t, message) : undefined)
+      continue
+    }
+    if (t.cancelled || ("parent_tool_use_id" in message && message.parent_tool_use_id)) continue
+    if (message.type === "system") {
+      switch (message.subtype) {
+        case "api_retry": retry(t, message, message.error); break
+        case "status":
+          if (message.status === "compacting") write({ method: "status", params: { text: "正在压缩上下文" } })
+          else if (message.compact_result === "failed")
+            write({ method: "notice", params: { text: "上下文压缩失败 · " + (message.compact_error || "未知错误") } })
+          else write({ method: "status", params: { text: "工作中" } })
+          break
+        case "compact_boundary":
+          write({ method: "notice", params: { text: "上下文已压缩" } })
+          break
+      }
+    } else if (message.type === "rate_limit_event") {
+      const r = message.rate_limit_info
+      if (r.status === "allowed") {
+        if (t.limit) write({ method: "status", params: { text: "工作中" } })
+        t.limit = undefined
+      } else {
+        const hint = r.status === "rejected" ? "已达到用量限制" : "用量接近上限"
+        const text = r.resetsAt ? hint + " · " + new Date(r.resetsAt * 1000).toLocaleString("zh-CN") + " 重置" : hint
+        if (text !== t.limit) write({ method: r.status === "rejected" ? "status" : "notice", params: { text } })
+        t.limit = text
+      }
+    } else if (message.type === "tool_progress") {
+      write({ method: "tool", params: { id: message.tool_use_id, name: message.tool_name, status: "running" } })
+      if (message.subagent_retry) retry(t, message.subagent_retry, message.subagent_retry.error_category)
+    } else if (message.type === "stream_event") {
+      const e = message.event
+      if (e.type === "message_start") {
+        const u = e.message.usage
+        t.model = e.message.model
+        t.inputTokens = u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
+        t.outputTokens = u.output_tokens
+        t.streamed = false
+        t.retry = t.apiError = undefined
+        write({ method: "status", params: { text: "正在生成回复" } })
+      }
+      if (e.type === "message_delta") t.outputTokens = e.usage.output_tokens
+      if (e.type === "content_block_start" && e.content_block.type === "thinking")
+        write({ method: "status", params: { text: "思考中" } })
+      if (e.type === "content_block_delta" && e.delta.type === "text_delta" && e.delta.text) {
+        t.streamed = t.hasText = true
+        write({ method: "text", params: { text: e.delta.text } })
+      }
+    } else if (message.type === "assistant") {
+      if (message.error) {
+        const text = message.message.content.flatMap(b => b.type === "text" ? [b.text] : []).join("\n")
+        t.apiError = [causes[message.error] ?? message.error, text].filter(Boolean).join(" · ")
+        write({ method: "status", params: { text: t.apiError } })
+        continue
+      }
+      for (const block of message.message.content) {
+        if (block.type === "text" && !t.streamed) {
+          t.hasText = true
+          write({ method: "text", params: { text: block.text } })
+        } else if (block.type === "tool_use") {
+          write({ method: "tool", params: { id: block.id, name: block.name, status: "running" } })
+        }
+      }
+    } else if (message.type === "user" && Array.isArray(message.message.content)) {
+      for (const block of message.message.content) {
+        if (block.type === "tool_result")
+          write({ method: "tool", params: { id: block.tool_use_id, status: block.is_error ? "failed" : "completed" } })
+      }
+    }
+  }
+}
+
+let previous: Prompt | undefined
+async function prompt(id: number, params: Prompt) {
+  if (turn) return fail(id, "Claude Code 正忙")
+  const t: Turn = { id, uuid: randomUUID(), sent: false, cancelled: false, streamed: false, hasText: false }
+  turn = t
+  try {
+    const mode = await session.setPermissionMode(params.mode)
+    if (mode && mode.mode !== params.mode) return finish(t, "Claude Code 拒绝切换权限模式")
+    if (params.model !== (previous?.model ?? "")) await session.setModel(params.model || undefined)
+    if (params.effort !== (previous?.effort ?? null)) await session.applyFlagSettings({ effortLevel: params.effort })
+    previous = params
+    if (t.cancelled) return finish(t)
+    t.sent = true
+    input.write({
+      type: "user", uuid: t.uuid, session_id: "", parent_tool_use_id: null,
+      message: { role: "user", content: params.text },
+    } satisfies SDKUserMessage)
+  } catch (error) {
+    // A partial settings change would make the next turn's defaults ambiguous.
+    const detail = error instanceof Error ? error.message.split("\n")[0] : ""
+    finish(t, "Claude Code 无法应用回合设置，请新建会话" + (detail ? " · " + detail : ""))
+    session.close()
+  }
+}
+
+async function dispatch(line: string) {
+  const { id, method, params, result } = JSON.parse(line)
+  switch (method) {
+    case "open":
+      try { await open(id, params) }
+      catch (error) {
+        fail(id, String(error).includes("too old to read MCP servers")
+          ? "此版本的 Claude Code 无法通过 SDK 接收 MCP 配置，请更新本机 CLI"
+          : "Claude SDK 初始化失败，请检查本机 CLI、配置和登录状态")
+      }
+      break
+    case "prompt": await prompt(id, params); break
+    case "interrupt": {
+      const t = turn
+      if (!t) break
+      t.cancelled = true
+      if (t.sent) {
+        const receipt = await session.interrupt()
+        if (receipt?.still_queued.includes(t.uuid)) process.exit(1)
+      }
+      break
+    }
+    case undefined: pending.get(id)?.(result === true); break
+    default: fail(id, "未知 Claude SDK 请求")
+  }
+}
+
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+lines.on("line", line => { void dispatch(line).catch(() => process.exit(1)) })
+lines.on("close", () => { session?.close(); process.exit(0) })

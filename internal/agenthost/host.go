@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 
 	"myade/internal/agent"
@@ -35,6 +36,9 @@ func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agen
 	p, ok := agent.Lookup(providerID)
 	if !ok {
 		return fmt.Errorf("未注册的 agent：%s", providerID)
+	}
+	if settings.Permission != "" && !slices.Contains(p.Permissions, settings.Permission) {
+		return errors.New("该 Agent 不支持所选权限模式")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -175,13 +179,27 @@ func (h *Host) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error
 	return driver.ReadCatalog(ctx, agent.Config{Executable: exe, Cwd: cwd})
 }
 
-type ProviderInfo struct{ ID, Name, Protocol string }
+type ProviderInfo struct {
+	ID, Name, Protocol, DocsURL string
+	Catalog                     bool
+	Permissions                 []agent.Permission
+}
 
 func (h *Host) Providers() []ProviderInfo {
 	out := []ProviderInfo{}
 	for _, p := range agent.Providers() {
-		out = append(out, ProviderInfo{p.ID, p.Name, p.Protocol})
+		_, catalog := p.Driver.(agent.CatalogDriver)
+		info := ProviderInfo{ID: p.ID, Name: p.Name, Protocol: p.Protocol, DocsURL: p.DocsURL, Catalog: catalog, Permissions: slices.Clone(p.Permissions)}
+		if p.Default {
+			out = slices.Insert(out, 0, info)
+		} else {
+			out = append(out, info)
+		}
 	}
 	return out
 }
 func (h *Host) Resolve(id string) (string, error) { return agent.Resolve(id) }
+
+func (h *Host) Inspect(ctx context.Context, id string) agent.Installation {
+	return agent.Inspect(ctx, id)
+}
