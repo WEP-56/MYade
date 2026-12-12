@@ -197,3 +197,59 @@ func TestAttachmentRejectionsAndTextPriority(t *testing.T) {
 		t.Fatal("directory accepted")
 	}
 }
+
+func TestAttachmentDropAndRemoveKeepTyping(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	file := filepath.Join(v.root, "before.md")
+	if err := os.WriteFile(file, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !v.DropFiles(composerCenter(t, v), file) {
+		t.Fatal("file drop refused")
+	}
+	v.Frame()
+	v.Type("对比")
+	v.Frame()
+	if v.app.draft.Peek() != "对比" {
+		t.Error("typing immediately after a file drop did not reach the composer")
+	}
+	v.click(t, "移除附件：before.md")
+	v.Type("这两张图")
+	v.Frame()
+	if v.app.draft.Peek() != "对比这两张图" {
+		t.Error("typing immediately after removing an attachment did not reach the composer")
+	}
+	bitmap := transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, testPicture(t))))
+	if err := v.Focus("选择工作区"); err != nil {
+		t.Fatal(err)
+	}
+	if op := v.DropData(composerCenter(t, v), bitmap, transfer.Copy); op != transfer.Copy {
+		t.Fatal("image drop refused", op)
+	}
+	v.Frame()
+	if !v.Focused("会话内容") {
+		t.Error("image drop did not focus the composer")
+	}
+	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
+		t.Fatal(v.Untracked(), v.StaticEffects())
+	}
+}
+
+func TestAttachmentPasteSeveralImages(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	picture := transfer.NewItem(transfer.Bytes(transfer.PNG, testPicture(t)))
+	paste(t, v, transfer.New(picture, picture))
+	if len(v.app.attachments) != 2 {
+		t.Fatal(v.app.attachments)
+	}
+	first, second := v.app.attachments[0], v.app.attachments[1]
+	v.capture(t, "clipboard-images")
+	if first.Label != "粘贴图片 1" || second.Label != "粘贴图片 2" {
+		t.Fatalf("unexpected paste labels: %q, %q", first.Label, second.Label)
+	}
+	v.click(t, "移除附件："+first.Label)
+	paste(t, v, transfer.New(picture))
+	if len(v.app.attachments) != 2 || v.app.attachments[0] != second || v.app.attachments[1].Label != "粘贴图片 3" {
+		t.Fatal("removing and pasting images reassigned a label", v.app.attachments)
+	}
+}

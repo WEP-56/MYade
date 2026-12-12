@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -130,10 +131,25 @@ func (a *App) attachBitmap(raw []byte) error {
 		a.ownedPictures = make(map[string]bool)
 	}
 	a.ownedPictures[path] = true
-	if !a.addAttachment(data.Attachment{Kind: "file", Path: path, Label: "粘贴图片 · " + nowTime()}) {
+	if !a.addAttachment(data.Attachment{Kind: "file", Path: path, Label: a.nextPictureLabel()}) {
 		a.sweepPictures()
 	}
 	return nil
+}
+
+// Like Kettu, number pasted images within the draft. Never renumber a
+// surviving image: a user may already refer to its label in the prompt.
+func (a *App) nextPictureLabel() string {
+	const prefix = "粘贴图片 "
+	next := 1
+	for _, att := range a.attachments {
+		if number, ok := strings.CutPrefix(att.Label, prefix); ok {
+			if n, err := strconv.Atoi(number); err == nil && n >= next {
+				next = n + 1
+			}
+		}
+	}
+	return prefix + strconv.Itoa(next)
 }
 
 func (a *App) inspectAttachment(att *data.Attachment) error {
@@ -204,12 +220,14 @@ func (a *App) addAttachment(att data.Attachment) bool {
 	}
 	a.attachments = append(a.attachments, att)
 	a.bump(a.attachRev)
+	a.composerInput.Focus()
 	return true
 }
 
 func (a *App) removeAttachment(id string) {
 	a.attachments = slices.DeleteFunc(a.attachments, func(x data.Attachment) bool { return x.ID == id })
 	a.bump(a.attachRev)
+	a.composerInput.Focus()
 	a.sweepPictures()
 }
 
