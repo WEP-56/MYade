@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 
 	"myade/internal/agenthost"
 	"myade/internal/data"
@@ -20,11 +19,47 @@ type localSnapshot struct {
 	Conversations []data.Conversation `json:"conversations"`
 }
 type localStore struct {
-	path    string
-	pending chan localSnapshot
-	done    chan struct{}
-	mu      sync.Mutex
-	err     error
+	path, preferences string
+	pending           chan localBatch
+	done              chan struct{}
+	err, prefErr      error // owned by the worker until done closes
+}
+
+type localBatch struct {
+	history *localSnapshot
+	ui      *uiSnapshot
+	flush   chan error
+}
+
+// Keep the latest pending value of each file. Only the UI thread enqueues;
+// the worker never reads signals or retains the app.
+func (l *localStore) enqueue(next localBatch) {
+	select {
+	case pending := <-l.pending:
+		if next.history == nil {
+			next.history = pending.history
+		}
+		if next.ui == nil {
+			next.ui = pending.ui
+		}
+	default:
+	}
+	l.pending <- next
+}
+
+func (l *localStore) run() {
+	defer close(l.done)
+	for batch := range l.pending {
+		if batch.history != nil {
+			l.err = writeLocal(l.path, batch.history)
+		}
+		if batch.ui != nil {
+			l.prefErr = writeLocal(l.preferences, batch.ui)
+		}
+		if batch.flush != nil {
+			batch.flush <- errors.Join(l.err, l.prefErr)
+		}
+	}
 }
 
 // NewDesktop restores local UI data. Invalid or unrecognized files are left alone.
@@ -69,17 +104,13 @@ func (a *App) attachLocal(path string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	l := &localStore{path: path, pending: make(chan localSnapshot, 1), done: make(chan struct{})}
+	l := &localStore{path: path, preferences: filepath.Join(filepath.Dir(path), "ui-state.json"), pending: make(chan localBatch, 1), done: make(chan struct{})}
 	a.local = l
-	go func() {
-		defer close(l.done)
-		for state := range l.pending {
-			err := writeLocal(l.path, state)
-			l.mu.Lock()
-			l.err = err
-			l.mu.Unlock()
-		}
-	}()
+	go l.run()
+	if err := a.loadPreferences(l.preferences); err != nil {
+		l.preferences = "" // Never overwrite an unknown version, even on quit.
+		return fmt.Errorf("读取本地草稿和偏好: %w", err)
+	}
 	return nil
 }
 func (a *App) saveLocal() {
@@ -94,11 +125,7 @@ func (a *App) saveLocal() {
 		c := &state.Conversations[i]
 		c.Messages = a.committedMessages(c)
 	}
-	select {
-	case <-l.pending:
-	default:
-	}
-	l.pending <- state
+	l.enqueue(localBatch{history: &state})
 }
 func (a *App) Close() error {
 	if a.closed {
@@ -123,14 +150,13 @@ func (a *App) Close() error {
 	if l == nil {
 		return nil
 	}
+	a.savePreferences()
 	a.local = nil
 	close(l.pending)
 	<-l.done
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.err
+	return errors.Join(l.err, l.prefErr)
 }
-func writeLocal(path string, state localSnapshot) error {
+func writeLocal(path string, state any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -140,9 +166,20 @@ func writeLocal(path string, state localSnapshot) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	enc := json.NewEncoder(f)
-	enc.SetIndent("", "  ")
-	err = enc.Encode(state)
+	if _, ok := state.(*uiSnapshot); ok {
+		var b []byte
+		b, err = json.Marshal(state)
+		if err == nil && len(b) > maxUIBytes {
+			err = errUITooLarge
+		}
+		if err == nil {
+			_, err = f.Write(b)
+		}
+	} else {
+		enc := json.NewEncoder(f)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(state)
+	}
 	if err == nil {
 		err = f.Sync()
 	}

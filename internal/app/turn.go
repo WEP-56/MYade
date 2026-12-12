@@ -51,21 +51,37 @@ func (a *App) resetComposer() {
 	a.bump(a.canvasRev)
 	a.bump(a.canvasHistRev)
 }
+
+// Unsaved conversations have their own slots, including the one before
+// the first workspace is chosen. Hidden projects keep their original IDs.
+func (a *App) composerKey() string {
+	if id := a.activeConv.Peek(); id != "" {
+		return id
+	}
+	return "new:" + a.draftProject.Peek()
+}
+
+func (a *App) parkComposer() {
+	key := a.composerKey()
+	a.openPanes[key] = a.workspaceOpen.Peek()
+	a.stashAttachmentDraft(key)
+	if text := a.draft.Peek(); text != "" {
+		a.drafts[key] = text
+	} else {
+		delete(a.drafts, key)
+	}
+}
+
+func (a *App) restoreComposer() {
+	key := a.composerKey()
+	a.workspaceOpen.Set(a.openPanes[key])
+	a.draft.Set(a.drafts[key])
+	delete(a.drafts, key)
+	a.restoreAttachmentDraft(key)
+}
+
 func (a *App) leaveComposer() {
-	if a.host != nil || a.editMessage.Peek() != "" {
-		id := a.activeConv.Peek()
-		if id == "" {
-			id = "new:" + a.draftProject.Peek()
-		}
-		a.stashAttachmentDraft(id)
-	}
-	if id := a.activeConv.Peek(); (a.host != nil || a.editMessage.Peek() != "") && id != "" {
-		if text := a.draft.Peek(); text != "" {
-			a.drafts[id] = text
-		} else {
-			delete(a.drafts, id)
-		}
-	}
+	a.parkComposer()
 	a.resetComposer()
 }
 func (a *App) startNewSession(projectID string) {
@@ -76,8 +92,8 @@ func (a *App) startNewSession(projectID string) {
 	}
 	a.activeConv.Set("")
 	a.draftProject.Set(a.projectByID(projectID).ID)
+	a.restoreComposer()
 	if a.host != nil {
-		a.restoreAttachmentDraft("new:" + a.draftProject.Peek())
 		a.probeModels()
 	}
 }
@@ -124,6 +140,7 @@ func (a *App) createSession() {
 	a.convs = append([]data.Conversation{c}, a.convs...)
 	a.bump(a.convRev)
 	a.setProjectExpanded(project.ID, true)
+	a.openPanes[a.composerKey()] = a.workspaceOpen.Peek()
 	a.resetComposer()
 	a.activeConv.Set(id)
 	a.saveLocal()

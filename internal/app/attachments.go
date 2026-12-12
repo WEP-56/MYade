@@ -245,11 +245,19 @@ func (a *App) removeAttachment(id string) {
 // project of a new conversation. A draft without a project can go to the first.
 func (a *App) chooseAttachmentProject(id string) {
 	prev := a.draftProject.Peek()
-	if a.host != nil && prev != "" && prev != id {
-		a.stashAttachmentDraft("new:" + prev)
-		a.restoreAttachmentDraft("new:" + id)
+	if prev == id || a.activeConv.Peek() != "" {
+		// Removing an inactive workspace must not park the active chat's draft.
+		a.draftProject.Set(id)
+		return
 	}
+	next := "new:" + id
+	if prev == "" && (a.draft.Peek() != "" || len(a.attachments) > 0) && a.drafts[next] == "" && len(a.attachmentDrafts[next]) == 0 {
+		a.draftProject.Set(id)
+		return
+	}
+	a.parkComposer()
 	a.draftProject.Set(id)
+	a.restoreComposer()
 }
 
 func (a *App) stashAttachmentDraft(id string) {
@@ -272,8 +280,7 @@ func (a *App) forgetAttachmentDraft(id string) {
 	a.sweepPictures()
 }
 
-// Only remove files this running app created, never paths from persisted
-// metadata. Retain a saved picture as long as a message (including retry)
+// Keep a managed clipboard picture as long as a message (including retry)
 // or a current or parked draft still refers to it.
 func (a *App) sweepPictures() {
 	if len(a.ownedPictures) == 0 {
@@ -296,6 +303,11 @@ func (a *App) sweepPictures() {
 			mark(draft)
 		}
 	}
+	if a.closed && a.local != nil && a.local.preferences != "" {
+		for _, draft := range a.savedDrafts() {
+			mark(draft.Files)
+		}
+	}
 	if !a.closed || a.local != nil {
 		for _, edit := range a.edits {
 			for _, m := range edit.tail {
@@ -310,7 +322,7 @@ func (a *App) sweepPictures() {
 	}
 	for path := range a.ownedPictures {
 		if !inUse[path] {
-			if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+			if err := a.removePicture(path); err == nil || os.IsNotExist(err) {
 				delete(a.ownedPictures, path)
 			}
 		}
@@ -381,7 +393,7 @@ func (a *App) attachmentTiles(t design.Tokens) {
 				ui.ForStore(a.attachmentList, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
 					file := att.Peek()
 					ui.Row().Style(s.Width(188), s.MaxWidth(s.Fill), s.MinWidth(0), s.Height(43), s.Gap(7), s.Padding(4, 6), s.Align(s.Center), s.Background(t.Sunken), s.Radius(8)).Tooltip(func() string { return att.Get().Path }).Children(func() {
-						if file.Kind == "image" {
+						if file.Kind == "image" && !file.Restored {
 							thumb := ui.NewAsync(func() string { return att.Get().Path }, attachmentThumbnail)
 							ui.Image(thumb).Style(s.Width(31), s.Height(31), s.NoShrink(true), s.Radius(5))
 						} else {

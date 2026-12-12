@@ -208,11 +208,7 @@ func (a *App) selectConversation(id string) {
 	if edit := a.edits[id]; edit != nil {
 		a.editMessage.Set(edit.tail[len(edit.tail)-1].ID)
 	}
-	if a.host != nil || a.edits[id] != nil {
-		a.draft.Set(a.drafts[id])
-		delete(a.drafts, id)
-		a.restoreAttachmentDraft(id)
-	}
+	a.restoreComposer()
 }
 func (a *App) archiveConversation(id string, archived bool) {
 	c := a.convByID(id)

@@ -34,6 +34,7 @@ type App struct {
 	post              func(func())
 	handoffs          map[string]composerConfig
 	drafts            map[string]string
+	openPanes         map[string]bool
 	attachmentDrafts  map[string][]data.Attachment
 	ownedPictures     map[string]bool
 	catalogs          map[string]*agent.Catalog
@@ -132,7 +133,7 @@ func New() *App {
 		appearance: ui.NewSignal(design.DefaultAppearance),
 		extensions: ui.NewSignal(data.DefaultExtensions),
 
-		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
+		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), openPanes: make(map[string]bool), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
 		probes: make(map[string]modelProbeState), panelStates: make(map[string]*panelProjectState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
 		agents:    append([]data.Agent(nil), data.Agents...),
@@ -286,6 +287,7 @@ func (a *App) rpcLog() []data.RpcPacket {
 func (a *App) View() {
 	c := ui.Current()
 	a.post = c.Post
+	a.watchPreferences(c)
 	a.startAgentSync()
 	vibrant := c.Vibrancy()
 	ui.Effect(func() {

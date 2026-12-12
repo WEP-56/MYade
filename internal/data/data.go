@@ -76,12 +76,13 @@ type PermissionRequest struct {
 }
 
 type Attachment struct {
-	ID    string
-	Kind  string // canvas | file | image | reference (workspace path only) | element | terminal
-	Size  int64  `json:",omitempty"`
-	Path  string
-	Label string
-	Meta  string
+	Restored bool `json:"-"` // Restoring a draft must not automatically decode a local image.
+	ID       string
+	Kind     string // canvas | file | image | reference (workspace path only) | element | terminal
+	Size     int64  `json:",omitempty"`
+	Path     string
+	Label    string
+	Meta     string
 }
 
 type CanvasBadge struct {

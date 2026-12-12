@@ -733,6 +733,7 @@ func (a *App) steerLive(c *data.Conversation, text string) {
 						}
 					} else if a.drafts[id] == "" {
 						a.drafts[id] = draft
+						a.savePreferences()
 					}
 				}
 			}

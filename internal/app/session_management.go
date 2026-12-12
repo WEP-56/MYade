@@ -48,6 +48,7 @@ func (a *App) deleteConversation(id string) {
 		a.host.Drop(id)
 	}
 	delete(a.drafts, id)
+	delete(a.openPanes, id)
 	delete(a.edits, id)
 	delete(a.handoffs, id)
 	delete(a.catalogs, id)
@@ -55,6 +56,7 @@ func (a *App) deleteConversation(id string) {
 	a.convs = slices.Delete(a.convs, i, i+1)
 	a.bump(a.usageRev)
 	a.forgetAttachmentDraft(id)
+	a.savePreferences()
 	a.bump(a.convRev)
 	a.saveLocal()
 	a.pushToast("已删除本地会话", "neutral")

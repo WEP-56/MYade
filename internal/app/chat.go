@@ -211,6 +211,13 @@ func (a *App) workspacePicker(t design.Tokens) {
 				})
 			})
 		})
+		if a.drafts["new:"] != "" || len(a.attachmentDrafts["new:"]) > 0 {
+			ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label("未选工作区的草稿").OnClick(func() {
+				a.permission.Set(data.PermissionSupervised)
+				a.chooseAttachmentProject("")
+				open.Set(false)
+			}).Children(func() { treeIcon(icons.Pencil, 14); ui.Text("未选工作区的草稿") })
+		}
 		ui.ButtonBase().Style(treeRowStyle(t, 33, 9), s.TextColor(t.Accent)).Label("添加本地项目").OnClick(func() { open.Set(false); a.openProjectDialog() }).Children(func() { treeIcon(icons.FolderPlus, 15); ui.Text("添加本地项目") })
 	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 }
