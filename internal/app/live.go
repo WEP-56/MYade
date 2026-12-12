@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,6 +113,7 @@ type conversationHost interface {
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
 	StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
+	PrepareSteer(id, text string) func() error
 	Cancel(id string)
 	Close()
 }
@@ -236,11 +238,14 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						}
 					case e.Approval != nil:
 						req := e.Approval
-						entry := data.TimelineEntry{ID: req.ID, Kind: data.EntryApproval, Title: req.Title, Text: req.Detail, Request: data.RequestPending}
+						entry := data.TimelineEntry{ID: req.ID, Kind: data.EntryApproval, Title: req.Title, Text: req.Detail, Request: data.RequestPending, FollowUp: req.FollowUp, FreeText: req.Input != nil}
 						if req.Question {
 							entry.Kind = data.EntryQuestion
+							entry.MultiSelect = req.MultiSelect
+							entry.NonBlocking = req.NonBlocking || req.FollowUp != ""
 						}
 						if req.Input != nil {
+							entry.Secret = req.Input.Secret
 							entry.Placeholder, entry.Prefill, entry.Multiline = req.Input.Placeholder, req.Input.Prefill, req.Input.Multiline
 						}
 						for _, o := range req.Options {
@@ -272,7 +277,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			if row == nil || row.Turn.State != data.TurnRunning {
 				return
 			}
-			t := settledTurn(row.Turn)
+			t := settledTurn(row.Turn, err == nil)
 			t.ElapsedSeconds = int(time.Since(started).Seconds())
 			t.State = data.TurnDone
 			if errors.Is(err, context.Canceled) {
@@ -304,7 +309,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	return true
 }
 
-func settledTurn(old *data.Turn) *data.Turn {
+func settledTurn(old *data.Turn, keepFollowUps bool) *data.Turn {
 	t := *old
 	t.Status = ""
 	t.Entries = slices.Clone(old.Entries)
@@ -317,8 +322,11 @@ func settledTurn(old *data.Turn) *data.Turn {
 				entry.ActivityStatus = "incomplete"
 			}
 		}
-		if t.Entries[i].Request == data.RequestPending || t.Entries[i].Request == data.RequestSending {
-			t.Entries[i].Request = data.RequestExpired
+		if keepFollowUps && entry.FollowUp != "" {
+			continue
+		}
+		if entry.Request == data.RequestPending || entry.Request == data.RequestSending {
+			entry.Request = data.RequestExpired
 		}
 	}
 	return &t
@@ -346,14 +354,66 @@ func (a *App) stopTurn() {
 	}
 }
 
+// A follow-up group produces one conversational reply once every card is answered.
+func (a *App) prepareFollowUp(c *data.Conversation, m *data.Message, index int, answer string, dismiss bool) string {
+	t := *m.Turn
+	t.Entries = slices.Clone(t.Entries)
+	e := &t.Entries[index]
+	e.Request, e.Answer = data.RequestAnswered, answer
+	var pairs []string
+	for i := range t.Entries {
+		q := &t.Entries[i]
+		if q.FollowUp != e.FollowUp {
+			continue
+		}
+		if dismiss {
+			q.Request, q.Answer = data.RequestAnswered, "已取消"
+		}
+		if q.Request == data.RequestAnswered {
+			pairs = append(pairs, q.Title+"\n"+q.Answer)
+		} else {
+			pairs = nil
+			break
+		}
+	}
+	text := ""
+	if !dismiss && len(pairs) > 0 {
+		text = "以下是对提问的回答：\n\n" + strings.Join(pairs, "\n\n")
+	}
+	m.Turn = &t
+	if text != "" && a.runningTurn() != nil {
+		return text
+	}
+	if text != "" {
+		reply := data.Message{ID: a.uid("message"), Role: "user", Content: text, Timestamp: nowTime()}
+		if !a.startLive(c, &reply, a.projectByID(c.ProjectID).Path) {
+			e.Request, e.Answer = data.RequestPending, ""
+			return ""
+		}
+		c.Messages = append(c.Messages, reply)
+		c.UpdatedAt = reply.Timestamp
+	}
+	a.bump(a.convRev)
+	a.saveLocal()
+	return ""
+}
+
 func (a *App) respondTurn(message, request, option string) {
 	if a.host == nil {
 		a.respondPreview(message, request, option)
 		return
 	}
 	id := a.activeConv.Peek()
-	_, m := a.liveMessage(id, message)
-	if m == nil || m.Turn.State != data.TurnRunning {
+	c := a.convByID(id)
+	if c == nil || c.Archived || a.historyOnly(c) {
+		return
+	}
+	mi := slices.IndexFunc(c.Messages, func(m data.Message) bool { return m.ID == message })
+	if mi < 0 {
+		return
+	}
+	m := &c.Messages[mi]
+	if m.Turn == nil {
 		return
 	}
 	index := slices.IndexFunc(m.Turn.Entries, func(e data.TimelineEntry) bool { return e.ID == request && e.Request == data.RequestPending })
@@ -365,12 +425,29 @@ func (a *App) respondTurn(message, request, option string) {
 	var label string
 	if oi >= 0 {
 		label = entry.Choices[oi].Label
-	} else if entry.Kind == data.EntryQuestion && len(entry.Choices) == 0 {
+	} else if entry.Kind == data.EntryQuestion && entry.FreeText {
 		label = "已提交"
 		if option == "cancel" {
 			label = "已取消"
 		}
 	} else {
+		return
+	}
+	h := a.host
+	send := func() error { return h.Respond(id, request, option) }
+	if entry.FollowUp != "" {
+		if value, ok := strings.CutPrefix(option, "value:"); ok {
+			if strings.TrimSpace(value) == "" {
+				return
+			}
+			label = value
+		}
+		text := a.prepareFollowUp(c, m, index, label, option == "cancel")
+		if text == "" {
+			return
+		}
+		send = h.PrepareSteer(id, text)
+	} else if m.Turn.State != data.TurnRunning {
 		return
 	}
 	set := func(m *data.Message, state data.RequestState, answer string) {
@@ -382,9 +459,9 @@ func (a *App) respondTurn(message, request, option string) {
 		a.bump(a.convRev)
 	}
 	set(m, data.RequestSending, "")
-	post, h := a.post, a.host
+	post := a.post
 	go func() {
-		err := h.Respond(id, request, option)
+		err := send()
 		post(func() {
 			// A fast provider can finish (or the user can send again) before this acknowledgement arrives.
 			if a.closed {
@@ -403,7 +480,7 @@ func (a *App) respondTurn(message, request, option string) {
 				return
 			}
 			if err != nil {
-				if row.Turn.State == data.TurnRunning && row.Turn.Entries[index].Request == data.RequestSending {
+				if row.Turn.Entries[index].Request == data.RequestSending && (row.Turn.State == data.TurnRunning || entry.FollowUp != "") {
 					set(row, data.RequestPending, "")
 				}
 				a.pushToast(err.Error(), "warn")

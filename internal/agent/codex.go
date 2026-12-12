@@ -53,10 +53,11 @@ func (e *codexError) description() string {
 }
 
 type codexTurn struct {
-	id        string
-	lastError string
-	done      chan turnState
-	streamed  map[string]bool
+	asyncItems map[string]bool
+	id         string
+	lastError  string
+	done       chan turnState
+	streamed   map[string]bool
 }
 
 func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
@@ -323,6 +324,8 @@ func (s *codexSession) handle(m wire) {
 		Error                                            *codexError
 		Turn                                             turnState
 		Item                                             struct {
+			Delivery                                             string
+			Questions                                            []codexAsyncQuestion
 			ID, Type, Text, Command, Status, Query, Server, Tool string
 			ExitCode                                             *int
 			Changes                                              []struct{ Path string }
@@ -342,6 +345,10 @@ func (s *codexSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "item/tool/requestUserInput":
+		s.turnMu.Unlock()
+		s.requestInput(m)
+		return
 	case "thread/tokenUsage/updated":
 		s.turnMu.Unlock()
 		u := p.TokenUsage
@@ -424,6 +431,25 @@ func (s *codexSession) handle(m wire) {
 		s.emit(Event{Text: p.Delta, Method: m.Method})
 		return
 	case "item/started", "item/completed":
+		if p.Item.Type == "agentMessage" && p.Item.Delivery == "async" && p.Item.ID != "" && validAsyncQuestions(p.Item.Questions) {
+			if m.Method != "item/completed" || t.asyncItems[p.Item.ID] {
+				break
+			}
+			if t.asyncItems == nil {
+				t.asyncItems = map[string]bool{}
+			}
+			t.asyncItems[p.Item.ID] = true
+			s.turnMu.Unlock()
+			group := "question:" + p.Item.ID
+			for i, q := range p.Item.Questions {
+				a := &Approval{ID: fmt.Sprintf("%s:%d", group, i), Title: strings.TrimSpace(q.Title), Question: true, FollowUp: group, Input: &Input{Placeholder: "其他回答…"}}
+				for j, label := range q.Options {
+					a.Options = append(a.Options, Option{ID: fmt.Sprint(j), Label: label})
+				}
+				s.emit(Event{Approval: a, Method: m.Method})
+			}
+			return
+		}
 		if m.Method == "item/started" {
 			var status string
 			switch p.Item.Type {

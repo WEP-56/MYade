@@ -62,6 +62,11 @@ type TimelineEntry struct {
 	ActivityStatus string
 	Request        RequestState
 	Choices        []TimelineChoice // A question without choices accepts a free-text response.
+	FollowUp       string           `json:"-"`
+	FreeText       bool             `json:"-"`
+	MultiSelect    bool             `json:"-"`
+	Secret         bool             `json:"-"`
+	NonBlocking    bool             `json:"-"`
 	Placeholder    string           `json:"-"`
 	Prefill        string           `json:"-"`
 	Multiline      bool             `json:"-"`

@@ -33,11 +33,16 @@ type Approval struct {
 	ID, Title, Detail string
 	Options           []Option
 	Question          bool
-	Input             *Input
+	MultiSelect       bool
+	NonBlocking       bool
+	// FollowUp groups related questions answered by a conversational reply.
+	FollowUp string
+	Input    *Input
 }
 type Input struct {
 	Placeholder, Prefill string
 	Multiline            bool
+	Secret               bool
 }
 type Activity struct {
 	ID, Kind, Title, Status string
@@ -71,6 +76,11 @@ type Session interface {
 
 type Driver interface {
 	Open(context.Context, Config) (Session, error)
+}
+
+type SteerableSession interface {
+	// Capture the active turn before handing the blocking write to a worker.
+	PrepareSteer(string) func() error
 }
 
 type Provider struct {
@@ -190,8 +200,9 @@ type session struct {
 }
 
 type pendingApproval struct {
-	id      json.RawMessage
-	options map[string]any
+	id        json.RawMessage
+	options   map[string]any
+	questions *questionSet
 }
 
 func (s *session) Alive() bool {
@@ -220,6 +231,10 @@ func (s *session) emit(e Event) {
 	}
 }
 func (s *session) ask(id json.RawMessage, title, detail string, options []Option, mappings map[string]any) bool {
+	return s.present(pendingApproval{id: id, options: mappings}, &Approval{Title: title, Detail: detail, Options: options})
+}
+
+func (s *session) present(p pendingApproval, a *Approval) bool {
 	s.mu.Lock()
 	f := s.sink
 	if f == nil {
@@ -229,12 +244,15 @@ func (s *session) ask(id json.RawMessage, title, detail string, options []Option
 	if s.approvals == nil {
 		s.approvals = map[string]pendingApproval{}
 	}
-	s.requestNum++
-	key := fmt.Sprint(s.requestNum)
-	s.approvals[key] = pendingApproval{id, mappings}
+	s.registerCard(p, a)
 	s.mu.Unlock()
-	f(Event{Approval: &Approval{ID: key, Title: title, Detail: detail, Options: options}})
+	f(Event{Approval: a})
 	return true
+}
+func (s *session) registerCard(p pendingApproval, a *Approval) {
+	s.requestNum++
+	a.ID = fmt.Sprint(s.requestNum)
+	s.approvals[a.ID] = p
 }
 func (s *session) withdraw(id json.RawMessage) {
 	s.mu.Lock()
@@ -251,6 +269,24 @@ func (s *session) withdraw(id json.RawMessage) {
 func (s *session) Respond(id, option string) error {
 	s.mu.Lock()
 	pending, ok := s.approvals[id]
+	if pending.questions != nil {
+		set := pending.questions
+		if err := set.answer(option); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		delete(s.approvals, id)
+		if len(set.remaining) > 0 {
+			a := set.card()
+			s.registerCard(pending, a)
+			f := s.sink
+			s.mu.Unlock()
+			f(Event{Approval: a})
+			return nil
+		}
+		s.mu.Unlock()
+		return s.rpc.reply(pending.id, set.result(set.answers))
+	}
 	result, valid := pending.options[option]
 	if ok && valid {
 		delete(s.approvals, id)

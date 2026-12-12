@@ -208,6 +208,7 @@ var Agents = []Agent{
 	{ID: "codex", Name: "Codex", ShortName: "Codex", Icon: icons.AgentCodex, Color: "#10a37f", Protocol: ProtocolJSONRPC, Transport: TransportStdio, Enabled: true},
 	{ID: "claude-code", Name: "Claude Code", ShortName: "Claude", Icon: icons.AgentClaude, Color: "#d97757", Protocol: "Claude Agent SDK", Transport: TransportStdio, Enabled: true},
 	{ID: "pi", Name: "Pi", ShortName: "Pi", Icon: icons.AgentPi, Color: "#64748b", Protocol: "Pi RPC", Transport: TransportStdio, Enabled: true},
+	{ID: "opencode", Name: "OpenCode", ShortName: "OpenCode", Icon: icons.AgentOpenCode, Color: "#64748b", Protocol: "OpenCode v2", Transport: "HTTP + SSE", Enabled: true},
 }
 
 var DefaultExtensions = Extensions{

@@ -233,18 +233,51 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 func (a *App) timelineRequest(t design.Tokens, messageID string, first data.TimelineEntry, entry func() data.TimelineEntry) {
 	respond := func(value string) { a.respondTurn(messageID, entry().ID, value) }
 	ui.Show(func() bool { return entry().Request == data.RequestPending }, func() {
+		selected := ui.NewStore([]string(nil))
 		ui.Show(func() bool { return len(entry().Choices) > 0 }, func() {
 			ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				ui.ForStore(func() []data.TimelineChoice { return entry().Choices }, func(c data.TimelineChoice) string { return c.ID }, func(c *ui.Store[data.TimelineChoice]) {
-					button(t, BtnSoft, BtnSM, func() { respond(c.Peek().ID) }, func() {
+					button(t, BtnSoft, BtnSM, func() {
+						if !first.MultiSelect {
+							respond(c.Peek().ID)
+							return
+						}
+						ids := slices.Clone(selected.Peek())
+						id := c.Peek().ID
+						if i := slices.Index(ids, id); i >= 0 {
+							ids = slices.Delete(ids, i, i+1)
+						} else {
+							ids = append(ids, id)
+						}
+						selected.Set(ids)
+					}, func() {
+						if first.MultiSelect {
+							ui.Show(func() bool { return slices.Contains(selected.Get(), c.Get().ID) }, func() { treeIcon(icons.Check, 12) })
+						}
 						ui.Text(func() string { return c.Get().Label })
 					}).Label(func() string { return c.Get().Label })
 				})
 			})
-		}, func() {
+		})
+		ui.Show(func() bool { return len(entry().Choices) == 0 || entry().FreeText }, func() {
 			answer := ui.NewSignal(first.Prefill)
 			submit := func() {
-				if a.host != nil {
+				if first.MultiSelect {
+					var values []string
+					for _, o := range first.Choices {
+						if slices.Contains(selected.Peek(), o.ID) {
+							values = append(values, o.Label)
+						}
+					}
+					if other := strings.TrimSpace(answer.Peek()); other != "" {
+						values = append(values, other)
+					}
+					if len(values) > 0 {
+						respond("value:" + strings.Join(values, ", "))
+					}
+					return
+				}
+				if a.host != nil && (len(first.Choices) == 0 || strings.TrimSpace(answer.Peek()) != "") {
 					respond("value:" + answer.Peek())
 				} else if strings.TrimSpace(answer.Peek()) != "" {
 					respond(answer.Peek())
@@ -259,9 +292,14 @@ func (a *App) timelineRequest(t design.Tokens, messageID string, first data.Time
 			}
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				if !first.Multiline {
-					ui.TextInput(answer).Placeholder(placeholder).OnSubmit(submit).Label("回答 Agent").Style(s.Grow(1), s.MinWidth(0), s.Height(31), s.Padding(0, 8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
+					ui.TextInput(answer).Password(first.Secret).Placeholder(placeholder).OnSubmit(submit).Label("回答 Agent").Style(s.Grow(1), s.MinWidth(0), s.Height(31), s.Padding(0, 8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
 				}
-				button(t, BtnSoft, BtnSM, submit, func() { ui.Text("提交回答") }).Label("提交回答").Disabled(func() bool { return a.host == nil && strings.TrimSpace(answer.Get()) == "" }).Style(s.NoShrink(true))
+				button(t, BtnSoft, BtnSM, submit, func() { ui.Text("提交回答") }).Label("提交回答").Disabled(func() bool {
+					if first.MultiSelect && len(selected.Get()) > 0 {
+						return false
+					}
+					return (a.host == nil || len(first.Choices) > 0 || first.FollowUp != "") && strings.TrimSpace(answer.Get()) == ""
+				}).Style(s.NoShrink(true))
 				if a.host != nil {
 					button(t, BtnGhost, BtnSM, func() { respond("cancel") }, func() { ui.Text("取消") }).Label("取消回答")
 				}
@@ -318,7 +356,7 @@ func turnStatus(turn *data.Turn) string {
 		}):
 			return "等待审批"
 		case slices.ContainsFunc(turn.Entries, func(e data.TimelineEntry) bool {
-			return e.Kind == data.EntryQuestion && e.Request == data.RequestPending
+			return e.Kind == data.EntryQuestion && !e.NonBlocking && e.Request == data.RequestPending
 		}):
 			return "等待回答"
 		case turn.Status != "":

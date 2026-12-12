@@ -114,6 +114,19 @@ func (h *Host) Respond(id, approval, option string) error {
 	}
 	return s.Respond(approval, option)
 }
+func (h *Host) PrepareSteer(id, text string) func() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var session agent.SteerableSession
+	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping {
+		session, _ = e.session.(agent.SteerableSession)
+	}
+	if session == nil {
+		return func() error { return errors.New("当前回合无法接收回答，请稍后重试") }
+	}
+	return session.PrepareSteer(text)
+}
+
 func (h *Host) Cancel(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

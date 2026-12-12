@@ -10,6 +10,7 @@ type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
   apiError?: string, retry?: string, limit?: string
   inputTokens?: number, outputTokens?: number, model?: string
+  plans?: Map<string, string>
 }
 
 // A bridge owns one Query. Keep its input open between prompts, including while
@@ -18,7 +19,8 @@ const input = new PassThrough({ objectMode: true })
 let session: Query
 let turn: Turn | undefined
 let nextApproval = 0
-const pending = new Map<string, (allowed: boolean) => void>()
+type Reply = boolean | { answers: Record<string, string> }
+const pending = new Map<string, (result: Reply) => void>()
 
 function write(message: object) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n")
@@ -64,25 +66,39 @@ function failure(t: Turn, m: SDKResultMessage) {
   return "Claude Code · " + (details.join(" · ") || "请求失败，服务未返回错误详情")
 }
 
-const canUseTool: CanUseTool = async (tool, args, { signal }) => {
+const canUseTool: CanUseTool = async (tool, args, { signal, toolUseID, title, description }) => {
   const deny = { behavior: "deny", message: "Permission denied by MYade" } as const
-  if (!turn || turn.cancelled || signal.aborted || tool === "AskUserQuestion" || tool === "ExitPlanMode") return deny
+  const active = turn
+  if (!active || active.cancelled || signal.aborted) return deny
   const id = "approval-" + ++nextApproval
-  const allowed = await new Promise<boolean>(resolve => {
+  const result = await new Promise<Reply>(resolve => {
     const abort = () => {
       write({ method: "withdraw", params: { id } })
       reply(false)
     }
-    const reply = (ok: boolean) => {
+    const reply = (ok: Reply) => {
       pending.delete(id)
       signal.removeEventListener("abort", abort)
       resolve(ok)
     }
     pending.set(id, reply)
     signal.addEventListener("abort", abort, { once: true })
-    write({ method: "approve", id, params: { tool, args } })
+    // Some CLI versions omit the plan from canUseTool. Keep the preview
+    // separate so we never change the input being authorized.
+    const plan = tool === "ExitPlanMode" ? active.plans?.get(toolUseID) : undefined
+    write({ method: "approve", id, params: { tool, args, plan, title, description } })
   })
-  return allowed ? { behavior: "allow", updatedInput: args } : deny
+  if (turn !== active || active.cancelled || signal.aborted || !result) return deny
+  if (tool === "AskUserQuestion") {
+    if (typeof result !== "object" || !result.answers) return deny
+    return { behavior: "allow", updatedInput: { ...args, answers: result.answers } }
+  }
+  if (result !== true) return deny
+  if (tool === "ExitPlanMode") {
+    const mode = await session.setPermissionMode("default")
+    if (active.cancelled || signal.aborted || (mode && mode.mode !== "default")) return deny
+  }
+  return { behavior: "allow", updatedInput: args }
 }
 
 async function open(id: number, params: Open) {
@@ -193,6 +209,10 @@ async function consume() {
           t.hasText = true
           write({ method: "text", params: { text: block.text } })
         } else if (block.type === "tool_use") {
+          if (block.name === "ExitPlanMode") {
+            const plan = (block.input as { plan?: unknown } | null)?.plan
+            if (typeof plan === "string") (t.plans ??= new Map()).set(block.id, plan)
+          }
           write({ method: "tool", params: { id: block.id, name: block.name, status: "running" } })
         }
       }
@@ -252,7 +272,7 @@ async function dispatch(line: string) {
       }
       break
     }
-    case undefined: pending.get(id)?.(result === true); break
+    case undefined: pending.get(id)?.(result ?? false); break
     default: fail(id, "未知 Claude SDK 请求")
   }
 }

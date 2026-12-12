@@ -98,7 +98,7 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	p, err := spawn(Config{Executable: node, Cwd: c.Cwd}, file.Name())
+	p, err := spawn(Config{Executable: node, Cwd: c.Cwd, env: c.env}, file.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +224,7 @@ func (s *claudeSession) handle(m wire) {
 	var p struct {
 		Usage
 		Text, ID, Name, Status, Tool string
+		Plan, Title, Description     string
 		Args                         json.RawMessage
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
@@ -260,7 +261,47 @@ func (s *claudeSession) handle(m wire) {
 			return
 		}
 		choices := []Option{{ID: "allow", Label: "允许一次", Allow: true}, {ID: "decline", Label: "拒绝"}}
-		if !s.ask(m.ID, p.Tool, string(p.Args), choices, map[string]any{"allow": true, "decline": false}) {
+		title, detail := p.Tool, string(p.Args)
+		if p.Title != "" {
+			title = p.Title
+		}
+		if p.Description != "" {
+			detail = p.Description + "\n" + detail
+		}
+		switch p.Tool {
+		case "AskUserQuestion":
+			var args struct{ Questions []inputQuestion }
+			if json.Unmarshal(p.Args, &args) == nil {
+				for i := range args.Questions {
+					q := &args.Questions[i]
+					q.ID, q.IsOther = q.Question, true
+				}
+				if s.askQuestions(m.ID, args.Questions, false, func(answers map[string]string) any {
+					if answers == nil {
+						return false
+					}
+					return map[string]any{"answers": answers}
+				}) {
+					return
+				}
+			}
+			s.emit(Event{Notice: "Claude Code 提问格式无效，已取消"})
+			_ = s.rpc.reply(m.ID, false)
+			return
+		case "ExitPlanMode":
+			detail = p.Plan
+			var args struct{ Plan string }
+			if json.Unmarshal(p.Args, &args) == nil && args.Plan != "" {
+				detail = args.Plan
+			}
+			if detail == "" {
+				detail = "Claude Code 未提供计划正文，请先确认会话中的计划。"
+			}
+			title = "Claude Code 请求退出规划并开始执行"
+			choices[0].Label = "同意，按默认权限执行"
+			choices[1].Label = "继续规划"
+		}
+		if !s.ask(m.ID, title, detail, choices, map[string]any{"allow": true, "decline": false}) {
 			_ = s.rpc.reply(m.ID, false)
 		}
 	case "withdraw":

@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +40,10 @@ func (h *liveTestHost) StartWithSettings(id, provider, cwd, text string, setting
 func (h *liveTestHost) Respond(id, request, option string) error {
 	h.responses <- [3]string{id, request, option}
 	return nil
+}
+
+func (h *liveTestHost) PrepareSteer(id, text string) func() error {
+	return func() error { return h.Respond(id, "steer", text) }
 }
 
 func (h *liveTestHost) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
@@ -109,6 +115,146 @@ func (v liveTestUI) visible(t *testing.T, text string, want bool) {
 	if v.HasText(text) != want {
 		t.Fatalf("visibility of %q: want %t, got texts %q", text, want, v.Texts())
 	}
+}
+
+func TestLiveFollowUp(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	run := v.send(t, "测试提问")
+	ask := func(id, title string) {
+		run.sink(agent.Event{Approval: &agent.Approval{ID: id, Title: title, Question: true, FollowUp: "group", Input: &agent.Input{}, Options: []agent.Option{{ID: "0", Label: "正常"}, {ID: "1", Label: "异常"}}}})
+	}
+	ask("first", "显示正常吗？")
+	v.Frame()
+	v.visible(t, "等待回答", false)
+	v.visible(t, "提交回答", true)
+	v.click(t, "正常")
+	select {
+	case got := <-v.host.responses:
+		if got[0] != run.id || got[1] != "steer" || !strings.Contains(got[2], "显示正常吗？\n正常") {
+			t.Fatalf("wrong steer %v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing steer")
+	}
+	run.finish(nil)
+	v.Frame()
+	run = v.send(t, "再问两个问题")
+	ask("second", "第二题")
+	ask("third", "第三题")
+	run.finish(nil)
+	v.Frame()
+	v.visible(t, "第二题", true)
+	v.visible(t, "第三题", true)
+	v.app.draft.Set("保留草稿")
+	v.app.attachments = []data.Attachment{{}}
+	m := lastMessage(v.app.activeConversation())
+	v.app.respondTurn(m.ID, "second", "1")
+	v.Frame()
+	if len(v.host.starts) != 2 {
+		t.Fatal("partial response sent")
+	}
+	if err := v.Focus("回答 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("自填回答")
+	v.Frame()
+	v.click(t, "提交回答")
+	if len(v.host.starts) != 3 {
+		t.Fatalf("missing follow-up: %v", v.Texts())
+	}
+	reply := v.host.starts[2]
+	if reply.id != run.id || !strings.Contains(reply.text, "第二题\n异常\n\n第三题\n自填回答") || v.app.draft.Peek() != "保留草稿" || len(v.app.attachments) != 1 {
+		t.Fatalf("wrong follow-up or lost draft: %+v", reply)
+	}
+	run = reply
+	ask("fourth", "第四题")
+	v.Frame()
+	v.click(t, "取消回答")
+	v.visible(t, "已回应：已取消", true)
+	run.finish(nil)
+	v.Frame()
+	if len(v.host.starts) != 3 || len(v.host.responses) != 0 {
+		t.Fatal("dismiss sent input")
+	}
+	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
+		t.Fatalf("reactivity %v %v", v.Untracked(), v.StaticEffects())
+	}
+}
+
+func TestLiveMultiSelectQuestion(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	v.app.changeDraftAgent(agent.Claude)
+	v.Frame()
+	run := v.send(t, "测试多选")
+	run.sink(agent.Event{Approval: &agent.Approval{ID: "colors", Title: "选哪些颜色？", Question: true, MultiSelect: true, Input: &agent.Input{}, Options: []agent.Option{{ID: "0", Label: "蓝色"}, {ID: "1", Label: "红色"}, {ID: "2", Label: "绿色"}}}})
+	v.Frame()
+	v.visible(t, "等待回答", true)
+	for _, label := range []string{"红色", "绿色", "红色", "蓝色"} {
+		v.click(t, label)
+	}
+	if len(v.host.responses) != 0 {
+		t.Fatal("sent before confirmation")
+	}
+	if err := v.Focus("回答 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("紫色")
+	v.Frame()
+	v.click(t, "提交回答")
+	select {
+	case got := <-v.host.responses:
+		if got != [3]string{run.id, "colors", "value:蓝色, 绿色, 紫色"} {
+			t.Fatalf("wrong multi-select response %v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing answer")
+	}
+	run.finish(nil)
+	v.Frame()
+	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
+		t.Fatalf("reactivity %v %v", v.Untracked(), v.StaticEffects())
+	}
+}
+
+func TestLiveQuestionHistory(t *testing.T) {
+	root := t.TempDir()
+	v := newLiveTestUI(t, root)
+	run := v.send(t, "回答测试")
+	run.sink(agent.Event{Approval: &agent.Approval{ID: "private", Title: "保密输入", Question: true, Input: &agent.Input{Secret: true}}})
+	v.Frame()
+	if err := v.Focus("回答 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("fixture-private-text")
+	v.Frame()
+	if field, ok := v.AccessNamed("回答 Agent"); !ok || !field.Password || field.Value != "" {
+		t.Fatal("unmasked field")
+	}
+	v.click(t, "提交回答")
+	select {
+	case got := <-v.host.responses:
+		if got[2] != "value:fixture-private-text" {
+			t.Fatal("wrong private response")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no response")
+	}
+	run.sink(agent.Event{Approval: &agent.Approval{ID: "late", Title: "稍后回答", Question: true, FollowUp: "later", Input: &agent.Input{}}})
+	run.finish(nil)
+	v.Frame()
+	v.visible(t, "提交回答", true)
+	if err := v.app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "sessions.json"))
+	if err != nil || strings.Contains(string(b), "fixture-private-text") {
+		t.Fatal("private text persisted or history unavailable")
+	}
+	restored := newLiveTestUI(t, root)
+	restored.click(t, "会话：回答测试")
+	restored.visible(t, "稍后回答", true)
+	restored.visible(t, "请求已失效", true)
+	restored.visible(t, "提交回答", false)
 }
 
 func TestPiLiveQuestion(t *testing.T) {

@@ -1,0 +1,339 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type ocError struct {
+	Type, Message string
+	Status        int
+	Response      struct{ Body string }
+}
+
+func (e ocError) detail() string {
+	message := e.Message
+	if message == "" {
+		message = e.Type
+	}
+	if e.Status > 0 {
+		message = fmt.Sprintf("HTTP %d · %s", e.Status, message)
+	}
+	if e.Response.Body != "" && !strings.Contains(message, e.Response.Body) {
+		message += " · " + e.Response.Body
+	}
+	return diagnostic(message)
+}
+
+type ocTokens struct {
+	Input, Output, Reasoning int64
+	Cache                    struct{ Read, Write int64 }
+}
+
+func (t ocTokens) total() int64 {
+	return t.Input + t.Output + t.Cache.Read + t.Cache.Write + t.Reasoning
+}
+
+type ocEvent struct {
+	Type string
+	Data struct {
+		SessionID, ID, RequestID, AssistantMessageID, Name string
+		Action, Message, Text, Reason, Finish              string
+		Delta                                              json.RawMessage
+		Resources                                          []string
+		Error                                              ocError
+		Attempt, Ordinal                                   int
+		At                                                 int64
+		Input, Metadata                                    json.RawMessage
+		Content                                            []struct{ Type, Text string }
+		Tokens                                             ocTokens
+		Form                                               ocForm
+	}
+}
+
+type ocFrame struct {
+	event ocEvent
+	err   error
+}
+
+func readOCStream(ctx context.Context, sessionID string, body io.ReadCloser, frames chan<- ocFrame) {
+	defer body.Close()
+	defer close(frames)
+	scan := bufio.NewScanner(body)
+	scan.Buffer(make([]byte, 64<<10), 32<<20)
+	var data strings.Builder
+	send := func(f ocFrame) bool {
+		select {
+		case frames <- f:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	for scan.Scan() {
+		line := scan.Text()
+		if v, ok := strings.CutPrefix(line, "data:"); ok {
+			data.WriteString(v)
+			data.WriteByte('\n')
+		}
+		if line != "" || data.Len() == 0 {
+			continue
+		}
+		payload := []byte(data.String())
+		data.Reset()
+		var header struct {
+			Type string
+			Data struct {
+				SessionID string
+				Form      struct{ SessionID string }
+			}
+		}
+		if err := json.Unmarshal(payload, &header); err != nil {
+			send(ocFrame{err: fmt.Errorf("OpenCode 事件无效：%w", err)})
+			return
+		}
+		if header.Type == "form.created" {
+			header.Data.SessionID = header.Data.Form.SessionID
+		}
+		if header.Data.SessionID != sessionID || header.Type == "session.step.streamed" {
+			continue
+		}
+		var event ocEvent
+		if err := json.Unmarshal(payload, &event); err != nil {
+			send(ocFrame{err: fmt.Errorf("OpenCode 事件解析失败：%w", err)})
+			return
+		}
+		if !send(ocFrame{event: event}) {
+			return
+		}
+	}
+	if err := scan.Err(); err != nil {
+		send(ocFrame{err: err})
+	}
+}
+
+func (s *ocSession) Prompt(ctx context.Context, text string, sink Sink) error {
+	return s.PromptWithSettings(ctx, text, Settings{}, sink)
+}
+
+func (s *ocSession) PromptWithSettings(ctx context.Context, text string, cfg Settings, sink Sink) error {
+	s.serial.Lock()
+	defer s.serial.Unlock()
+	if err := s.configure(ctx, cfg); err != nil {
+		return err
+	}
+	sink(Event{Catalog: s.catalog.snapshot()})
+	// Keep reading after caller cancellation until the server confirms termination.
+	stream, closeStream := context.WithCancel(context.Background())
+	defer closeStream()
+	r, err := s.request(stream, "GET", "/event", nil)
+	if err != nil {
+		return err
+	}
+	frames := make(chan ocFrame, 64)
+	go readOCStream(stream, s.id, r.Body, frames)
+	defer func() { s.mu.Lock(); clear(s.pending); s.mu.Unlock() }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.call(ctx, "POST", s.path+"/prompt", map[string]string{"text": text}, nil); err != nil {
+		if ctx.Err() != nil {
+			s.Close()
+			return ctx.Err()
+		}
+		var transport *url.Error
+		if errors.As(err, &transport) {
+			s.Close()
+		}
+		return err
+	}
+	turn := ocTurn{s: s, sink: sink, tools: map[string]string{}, blocks: map[ocBlock]*strings.Builder{}}
+	cancel := ctx.Done()
+	var deadline <-chan struct{}
+	for {
+		select {
+		case <-cancel:
+			cancel = nil
+			stopCtx, done := context.WithTimeout(context.Background(), stopTimeout)
+			defer done()
+			deadline = stopCtx.Done()
+			if err := s.call(stopCtx, "POST", s.path+"/interrupt", nil, nil); err != nil {
+				s.Close()
+				return ctx.Err()
+			}
+		case <-deadline:
+			s.Close()
+			return ctx.Err()
+		case frame, ok := <-frames:
+			if !ok || frame.err != nil {
+				s.Close()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if frame.err != nil {
+					return frame.err
+				}
+				return errors.New("OpenCode 事件流已断开，回合状态未知")
+			}
+			if finished, err := turn.handle(frame.event); finished {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return err
+			}
+		}
+	}
+}
+
+type ocBlock struct {
+	message string
+	ordinal int
+}
+type ocTurn struct {
+	s         *ocSession
+	sink      Sink
+	tools     map[string]string
+	blocks    map[ocBlock]*strings.Builder
+	lastError string
+	usage     Usage
+}
+
+func (t *ocTurn) handle(e ocEvent) (bool, error) {
+	d := e.Data
+	s, emit := t.s, t.sink
+	switch e.Type {
+	case "session.execution.started", "session.step.started":
+		emit(Event{Status: "等待模型响应…"})
+	case "session.reasoning.started":
+		emit(Event{Status: "思考中…"})
+	case "session.text.delta", "session.text.ended":
+		key := ocBlock{d.AssistantMessageID, d.Ordinal}
+		b := t.blocks[key]
+		if b == nil {
+			b = &strings.Builder{}
+			t.blocks[key] = b
+		}
+		var delta string
+		if e.Type == "session.text.ended" {
+			delete(t.blocks, key)
+			if rest, ok := strings.CutPrefix(d.Text, b.String()); ok {
+				delta = rest
+			}
+		} else {
+			if err := json.Unmarshal(d.Delta, &delta); err != nil {
+				return true, fmt.Errorf("OpenCode 文本增量无效：%w", err)
+			}
+			b.WriteString(delta)
+		}
+		if delta != "" {
+			emit(Event{Text: delta})
+		}
+	case "session.step.failed":
+		t.lastError = d.Error.detail()
+		emit(Event{Status: t.lastError})
+	case "session.retry.scheduled":
+		t.lastError = d.Error.detail()
+		wait := time.Until(time.UnixMilli(d.At)).Seconds()
+		emit(Event{Status: fmt.Sprintf("第 %d 次重试 · %.1f 秒后 · %s", d.Attempt, max(0, wait), t.lastError)})
+	case "session.step.ended":
+		if d.Finish == "length" {
+			emit(Event{Notice: "已达到模型输出长度上限"})
+		}
+		if d.Finish == "content-filter" {
+			emit(Event{Notice: "模型服务限制了本次输出"})
+		}
+		t.usage.ContextUsed = d.Tokens.total()
+		t.usage.ContextWindow = s.windows[s.catalog.Current.Model]
+		snapshot := t.usage
+		emit(Event{Usage: &snapshot})
+	case "session.usage.updated":
+		t.usage.Total = d.Tokens.total()
+		snapshot := t.usage
+		emit(Event{Usage: &snapshot})
+	case "session.compaction.started":
+		emit(Event{Status: "正在压缩上下文…"})
+	case "session.compaction.ended":
+		emit(Event{Notice: "上下文已压缩"})
+	case "session.compaction.failed":
+		emit(Event{Notice: "上下文压缩失败 · " + d.Error.detail()})
+	case "session.tool.input.started", "session.tool.called", "session.tool.progress", "session.tool.success", "session.tool.failed":
+		if d.Name != "" {
+			t.tools[d.ID] = d.Name
+		}
+		name := t.tools[d.ID]
+		a := &Activity{ID: d.ID, Kind: "command", Status: "running"}
+		switch name {
+		case "read", "list":
+			a.Kind = "read"
+		case "glob", "grep", "websearch", "webfetch":
+			a.Kind = "search"
+		case "edit", "write", "apply_patch":
+			a.Kind = "edit"
+		}
+		switch e.Type {
+		case "session.tool.input.started":
+			a.Title = name
+		case "session.tool.called":
+			var in struct{ Command, FilePath, Pattern, Description string }
+			_ = json.Unmarshal(d.Input, &in)
+			a.Title = name
+			for _, v := range []string{in.Command, in.FilePath, in.Pattern, in.Description} {
+				if v != "" {
+					a.Title += " · " + diagnostic(v)
+					break
+				}
+			}
+		case "session.tool.progress":
+			var progress struct{ Title, Output, Message string }
+			_ = json.Unmarshal(d.Metadata, &progress)
+			a.Title = diagnostic(progress.Title)
+			a.Detail = diagnostic(progress.Message + " " + progress.Output)
+		case "session.tool.success", "session.tool.failed":
+			a.Status = "completed"
+			var content []string
+			for _, v := range d.Content {
+				if v.Type == "text" {
+					content = append(content, v.Text)
+				}
+			}
+			if e.Type == "session.tool.failed" {
+				a.Status = "failed"
+				content = append(content, d.Error.detail())
+			}
+			a.Detail = diagnostic(strings.Join(content, "\n"))
+		}
+		emit(Event{Activity: a})
+	case "permission.asked":
+		s.permission(e, emit)
+	case "permission.replied":
+		s.withdraw("permission", d.RequestID, emit)
+	case "form.created":
+		s.form(d.Form, emit)
+	case "form.cancelled", "form.replied":
+		s.withdraw("form", d.ID, emit)
+	case "session.execution.succeeded":
+		return true, nil
+	case "session.execution.interrupted":
+		if d.Reason == "user" || d.Reason == "" {
+			return true, context.Canceled
+		}
+		return true, fmt.Errorf("OpenCode 回合中断 · %s", diagnostic(d.Reason))
+	case "session.execution.failed":
+		msg := d.Error.detail()
+		if msg == "" {
+			msg = t.lastError
+		}
+		if msg == "" {
+			msg = "OpenCode 执行失败"
+		}
+		return true, errors.New(msg)
+	}
+	return false, nil
+}

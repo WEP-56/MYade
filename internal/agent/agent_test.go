@@ -283,7 +283,7 @@ func TestInstallationRunsVersionWithoutOpeningSession(t *testing.T) {
 func TestLocalProviderHandshake(t *testing.T) {
 	id := os.Getenv("MYADE_SMOKE_PROVIDER")
 	if id == "" {
-		t.Skip("set MYADE_SMOKE_PROVIDER to codex, claude-code or pi")
+		t.Skip("set MYADE_SMOKE_PROVIDER to codex, claude-code, pi or opencode")
 	}
 	p, ok := Lookup(id)
 	if !ok {
@@ -300,6 +300,12 @@ func TestLocalProviderHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if oc, ok := s.(*ocSession); ok {
+		t.Logf("OpenCode returned %d enabled models", len(oc.catalog.Models))
+		if len(oc.catalog.Models) == 0 {
+			t.Fatal("OpenCode returned no enabled models")
+		}
+	}
 	if ps, ok := s.(*piSession); ok {
 		turn := piTurn{s: ps}
 		if err := turn.readCatalog(ctx); err != nil {

@@ -53,7 +53,13 @@ func (a *App) attachLocal(path string) error {
 			for j := range a.convs[i].Messages {
 				m := &a.convs[i].Messages[j]
 				if m.Turn != nil && m.Turn.State == data.TurnRunning {
-					m.Turn = settledTurn(m.Turn)
+					m.Turn = settledTurn(m.Turn, false)
+				} else if m.Turn != nil {
+					for k, e := range m.Turn.Entries {
+						if e.Request == data.RequestPending || e.Request == data.RequestSending {
+							m.Turn.Entries[k].Request = data.RequestExpired
+						}
+					}
 				}
 			}
 		}
@@ -102,7 +108,7 @@ func (a *App) Close() error {
 		a.host.Close()
 		for i := range a.convs {
 			if m := lastMessage(&a.convs[i]); m != nil && m.Turn != nil && m.Turn.State == data.TurnRunning {
-				m.Turn = settledTurn(m.Turn)
+				m.Turn = settledTurn(m.Turn, false)
 			}
 		}
 		a.saveLocal()
