@@ -14,6 +14,7 @@ func (a *App) overlays(t design.Tokens) {
 	a.commandPalette(t)
 	a.settingsDialog(t)
 	a.agentHubDialog(t)
+	a.fullAccessDialog(t)
 	a.projectDialog(t)
 	a.renameDialog(t)
 }
@@ -407,6 +408,25 @@ func (a *App) agentHubDialog(t design.Tokens) {
 				iconButton(t, BtnGhost, BtnIconSM, icons.X, 14, "关闭", "关闭", func() { a.hubOpen.Set(false) })
 			})
 			a.agentInstallations(t)
+		})
+	})
+}
+
+func (a *App) fullAccessDialog(t design.Tokens) {
+	ui.DialogBase(a.fullAccessOpen, func(back, panel ui.Element) {
+		back.Style(s.Background(t.Backdrop))
+		panel.Style(s.Width(450), s.MaxWidth(s.Fill), s.Padding(18), s.Gap(12), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowFloat))
+		ui.Text("为此会话启用完全访问？").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+		ui.Text("从下一轮开始，Codex 将不受工作区沙箱限制，且不再请求批准。只在信任此项目时使用。切回「请求批准」会恢复限制。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			button(t, BtnGhost, BtnSM, func() { a.confirmAccess = nil; a.fullAccessOpen.Set(false) }, func() { ui.Text("取消") }).Label("取消完全访问")
+			button(t, BtnDanger, BtnSM, func() {
+				if a.confirmAccess != nil {
+					a.confirmAccess()
+				}
+				a.confirmAccess = nil
+				a.fullAccessOpen.Set(false)
+			}, func() { ui.Text("启用完全访问") }).Label("确认完全访问")
 		})
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"myade/internal/agent"
@@ -150,6 +151,28 @@ func (h *Host) Close() {
 	for _, s := range closing {
 		s.Close()
 	}
+}
+
+// ReadCatalog is a short-lived metadata request, independent of chat sessions.
+func (h *Host) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
+	p, ok := agent.Lookup(id)
+	if !ok {
+		return agent.Catalog{}, errors.New("未注册的 Agent")
+	}
+	driver, ok := p.Driver.(agent.CatalogDriver)
+	if !ok {
+		return agent.Catalog{}, errors.New("该 Agent 不提供模型列表")
+	}
+	exe, err := agent.Resolve(id)
+	if err != nil {
+		return agent.Catalog{}, err
+	}
+	// Read from a neutral location, never execute metadata discovery in a selected project.
+	cwd, err := os.UserHomeDir()
+	if err != nil {
+		return agent.Catalog{}, err
+	}
+	return driver.ReadCatalog(ctx, agent.Config{Executable: exe, Cwd: cwd})
 }
 
 type ProviderInfo struct{ ID, Name, Protocol string }

@@ -191,7 +191,13 @@ func (a *App) workspacePicker(t design.Tokens) {
 			})
 			ui.ForStore(rows.Get, func(p data.Project) string { return p.ID }, func(p *ui.Store[data.Project]) {
 				id := p.Peek().ID
-				ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label(func() string { return "选择：" + p.Get().Name }).Tooltip(func() string { return p.Get().Path }).OnClick(func() { a.draftProject.Set(id); open.Set(false) }).Children(func() {
+				ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label(func() string { return "选择：" + p.Get().Name }).Tooltip(func() string { return p.Get().Path }).OnClick(func() {
+					if a.host != nil && a.draftProject.Peek() != id {
+						a.permission.Set(data.PermissionSupervised)
+					}
+					a.draftProject.Set(id)
+					open.Set(false)
+				}).Children(func() {
 					treeIcon(icons.Folder, 14)
 					ui.Text(func() string { return p.Get().Name }).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 					ui.Show(func() bool { return a.draftProject.Get() == id }, func() { treeIcon(icons.Check, 13) })

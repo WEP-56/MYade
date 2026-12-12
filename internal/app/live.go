@@ -11,7 +11,77 @@ import (
 	"myade/internal/data"
 )
 
+type modelProbeState struct {
+	loading bool
+	problem string
+}
+
+func (a *App) probeModels(refresh bool) {
+	if a.host == nil || a.currentComposerConfig().agent != agent.Codex || (!refresh && a.catalogs[agent.Codex] != nil) || a.modelProbe.Peek().loading || a.closed {
+		return
+	}
+	host := a.host
+	a.modelProbe.Set(modelProbeState{loading: true})
+	post := a.post
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		cat, err := host.ReadCatalog(ctx, agent.Codex)
+		post(func() {
+			if a.closed {
+				return
+			}
+			a.applyCodexCatalog(cat, err)
+		})
+	}()
+}
+
+func (a *App) applyCodexCatalog(cat agent.Catalog, err error) {
+	state := modelProbeState{}
+	switch {
+	case err != nil:
+		state.problem = err.Error()
+	case len(cat.Models) == 0:
+		state.problem = "Codex 未返回模型"
+	}
+	if state.problem == "" {
+		a.catalogs[agent.Codex] = &cat
+	} else {
+		delete(a.catalogs, agent.Codex)
+	}
+	if a.draftAgent.Peek() == agent.Codex {
+		selected := a.draftModel.Peek()
+		if selected != "default" && !slices.ContainsFunc(cat.Models, func(m agent.Model) bool { return m.ID == selected }) {
+			a.draftModel.Set("default")
+			a.draftEffort.Set("default")
+		}
+		if selected == "default" {
+			selected = cat.Current.Model
+		}
+		effort := a.draftEffort.Peek()
+		if effort != "default" && !slices.ContainsFunc(cat.Models, func(m agent.Model) bool {
+			return m.ID == selected && slices.ContainsFunc(m.Efforts, func(e agent.Effort) bool { return e.ID == effort })
+		}) {
+			a.draftEffort.Set("default")
+		}
+	}
+	a.bump(a.convRev)
+	a.modelProbe.Set(state)
+}
+
+func (a *App) liveCatalog() *agent.Catalog {
+	a.convRev.Get()
+	if c := a.catalogs[a.activeConv.Get()]; c != nil {
+		return c
+	}
+	if a.currentComposerConfig().agent == agent.Codex && !a.modelProbe.Get().loading {
+		return a.catalogs[agent.Codex]
+	}
+	return nil
+}
+
 type conversationHost interface {
+	ReadCatalog(context.Context, string) (agent.Catalog, error)
 	StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
 	Cancel(id string)
@@ -23,9 +93,8 @@ func (a *App) historyOnly(c *data.Conversation) bool {
 }
 
 func (a *App) liveModelChoices() []choice {
-	a.convRev.Get()
 	options := []choice{{"default", "Agent 默认"}}
-	if cat := a.catalogs[a.activeConv.Get()]; cat != nil {
+	if cat := a.liveCatalog(); cat != nil {
 		for _, m := range cat.Models {
 			options = append(options, choice{m.ID, m.Label})
 		}
@@ -34,9 +103,8 @@ func (a *App) liveModelChoices() []choice {
 }
 
 func (a *App) liveEffortChoices() []choice {
-	a.convRev.Get()
 	options := []choice{{"default", "默认"}}
-	if cat := a.catalogs[a.activeConv.Get()]; cat != nil {
+	if cat := a.liveCatalog(); cat != nil {
 		model := a.currentComposerConfig().model
 		if model == "default" {
 			model = cat.Current.Model
@@ -92,7 +160,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				for _, e := range batch {
 					switch {
 					case e.Catalog != nil:
-						a.catalogs[id] = e.Catalog
+						if len(e.Catalog.Models) > 0 {
+							a.catalogs[id] = e.Catalog
+						}
 					case e.Activity != nil:
 						work := e.Activity
 						id := "activity:" + work.ID
@@ -158,6 +228,16 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		})
 	}
 	cfg := agent.Settings{Model: c.Model, Effort: c.Effort}
+	if c.AgentID == agent.Codex {
+		switch c.PermissionMode {
+		case data.PermissionReview:
+			cfg.Permission = agent.PermissionReview
+		case data.PermissionAuto:
+			cfg.Permission = agent.PermissionFull
+		default:
+			cfg.Permission = agent.PermissionAsk
+		}
+	}
 	if cfg.Model == "default" {
 		cfg.Model = ""
 	}

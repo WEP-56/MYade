@@ -31,6 +31,7 @@ type localStore struct {
 func NewDesktop() (*App, error) {
 	a := New()
 	a.host = agenthost.NewHost()
+	a.starting.Set(true)
 	root, err := os.UserConfigDir()
 	if err != nil {
 		return a, err
@@ -94,6 +95,9 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	if a.startupCancel != nil {
+		a.startupCancel()
+	}
 	if a.host != nil {
 		a.host.Close()
 		for i := range a.convs {

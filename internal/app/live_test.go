@@ -18,24 +18,33 @@ type liveTestStart struct {
 	id, provider, cwd, text string
 	sink                    agent.Sink
 	finish                  func(error)
+	settings                agent.Settings
 }
 
 type liveTestHost struct {
 	*agenthost.Host
-	starts    []liveTestStart
-	responses chan [3]string
-	cancels   []string
-	startErr  error
+	starts      []liveTestStart
+	responses   chan [3]string
+	cancels     []string
+	startErr    error
+	catalogRead func(context.Context, string) (agent.Catalog, error)
 }
 
 func (h *liveTestHost) StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error {
-	h.starts = append(h.starts, liveTestStart{id, provider, cwd, text, sink, finish})
+	h.starts = append(h.starts, liveTestStart{id, provider, cwd, text, sink, finish, settings})
 	return h.startErr
 }
 
 func (h *liveTestHost) Respond(id, request, option string) error {
 	h.responses <- [3]string{id, request, option}
 	return nil
+}
+
+func (h *liveTestHost) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
+	if h.catalogRead != nil {
+		return h.catalogRead(ctx, id)
+	}
+	return agent.Catalog{Models: []agent.Model{{ID: "test-model", Label: "测试模型", Efforts: []agent.Effort{{ID: "high", Label: "高"}}}}}, nil
 }
 
 func (h *liveTestHost) Cancel(id string) { h.cancels = append(h.cancels, id) }
@@ -243,4 +252,89 @@ func TestLiveStartFailure(t *testing.T) {
 	v.visible(t, "测试启动失败", true)
 	v.visible(t, "未完成", true)
 	v.visible(t, "停止本轮", false)
+}
+
+func TestCodexDraftModelAndLivePermissions(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	v.click(t, "选择 Agent、模型与思考强度")
+	until := time.Now().Add(3 * time.Second)
+	for !v.HasText("测试模型") && time.Now().Before(until) {
+		runtime.Gosched()
+		v.Frame()
+	}
+	v.click(t, "测试模型")
+	v.click(t, "思考强度：高")
+	v.Key(0, ui.KeyEscape)
+	v.Frame()
+	v.click(t, "选择权限")
+	v.click(t, "帮我批准")
+	run := v.send(t, "首轮")
+	if got := run.settings; got.Model != "test-model" || got.Effort != "high" || got.Permission != agent.PermissionReview {
+		t.Fatalf("unexpected first-turn settings: %+v", got)
+	}
+	run.finish(nil)
+	v.Frame()
+	v.click(t, "选择权限")
+	v.click(t, "完全访问")
+	if v.app.activeConversation().PermissionMode == data.PermissionAuto {
+		t.Fatal("full access applied before confirmation")
+	}
+	v.click(t, "取消完全访问")
+	v.click(t, "选择权限")
+	v.click(t, "完全访问")
+	v.click(t, "确认完全访问")
+	run = v.send(t, "第二轮")
+	if run.settings.Permission != agent.PermissionFull {
+		t.Fatalf("full access not applied: %+v", run.settings)
+	}
+	run.finish(nil)
+	v.Frame()
+	v.click(t, "选择权限")
+	v.click(t, "请求批准")
+	run = v.send(t, "第三轮")
+	if run.settings.Permission != agent.PermissionAsk {
+		t.Fatalf("did not reset approval policy: %+v", run.settings)
+	}
+	run.finish(nil)
+	v.Frame()
+}
+
+func TestDesktopStartupSyncPublishesBeforeComposer(t *testing.T) {
+	a := New()
+	release := make(chan struct{})
+	a.host = &liveTestHost{Host: agenthost.NewHost(), catalogRead: func(ctx context.Context, id string) (agent.Catalog, error) {
+		select {
+		case <-ctx.Done():
+			return agent.Catalog{}, ctx.Err()
+		case <-release:
+			return agent.Catalog{Models: []agent.Model{{ID: "startup-model", Label: "启动同步模型"}}}, nil
+		}
+	}}
+	a.inspectLocalAgent = func(context.Context, string) agent.Installation {
+		return agent.Installation{Version: "fixture-version"}
+	}
+	a.starting.Set(true)
+	t.Cleanup(func() { _ = a.Close() })
+	tt := ui.NewTester(a.View, 1100, 720)
+	if !tt.HasText("正在同步本机 Agent 配置") || tt.HasText("聊天工具栏") {
+		t.Fatal("composer mounted before metadata sync")
+	}
+	close(release)
+	until := time.Now().Add(3 * time.Second)
+	for !tt.HasText("聊天工具栏") && time.Now().Before(until) {
+		runtime.Gosched()
+		tt.Frame()
+	}
+	if tt.HasText("正在同步本机 Agent 配置") || !tt.HasText("聊天工具栏") {
+		t.Fatal("did not dismiss startup after publishing metadata")
+	}
+	if err := tt.Click("选择 Agent、模型与思考强度"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("启动同步模型") {
+		t.Fatal("preloaded catalog not available in first composer")
+	}
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Fatalf("untracked reads: %v", got)
+	}
 }

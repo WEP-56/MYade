@@ -2,6 +2,7 @@
 /.mygo/
 mygo_windows_*.syso
 /example/paseo/
+/example/enowx/
 /.zcode/
 /.codex/
 /.idea/

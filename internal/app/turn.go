@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"myade/internal/agent"
 	"myade/internal/data"
 )
 
@@ -53,8 +54,14 @@ func (a *App) resetComposer() {
 }
 func (a *App) startNewSession(projectID string) {
 	a.resetComposer()
+	if a.host != nil {
+		a.permission.Set(data.PermissionSupervised)
+	}
 	a.activeConv.Set("")
 	a.draftProject.Set(a.projectByID(projectID).ID)
+	if a.host != nil {
+		a.probeModels(true)
+	}
 }
 func (a *App) changeDraftAgent(id string) {
 	if a.draftAgent.Peek() == id {
@@ -64,8 +71,14 @@ func (a *App) changeDraftAgent(id string) {
 	a.draftModel.Set("default")
 	a.draftEffort.Set("default")
 	a.permission.Set(data.PermissionSupervised)
+	if a.host != nil {
+		a.probeModels(false)
+	}
 }
 func (a *App) canCreateSession() bool {
+	if a.host != nil && a.draftAgent.Get() == agent.Codex && a.modelProbe.Get().loading {
+		return false
+	}
 	ag := a.agent(a.draftAgent.Get())
 	return a.projectByID(a.draftProject.Get()).ID != "" && ag != nil && ag.Enabled && (a.host == nil || strings.TrimSpace(a.draft.Get()) != "")
 }

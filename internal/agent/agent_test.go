@@ -54,6 +54,9 @@ func protocolFixture(flavor string) int {
 		case "model/list":
 			reply(msg.ID, map[string]any{"data": []map[string]any{{"id": "fixture-model", "displayName": "Fixture", "isDefault": true, "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "high"}}}}})
 		case "thread/start", "session/new":
+			if os.Getenv("MYADE_TEST_CATALOG_ONLY") == "yes" {
+				return 11
+			}
 			cwd, _ := os.Getwd()
 			if !strings.Contains(string(msg.Params), "空间") || !strings.Contains(cwd, "空间") || !strings.Contains(string(msg.Params), "example-readonly") {
 				return 4
@@ -64,6 +67,29 @@ func protocolFixture(flavor string) int {
 				reply(msg.ID, map[string]string{"sessionId": "session-1"})
 			}
 		case "turn/start", "session/prompt":
+			if flavor == Codex {
+				var cfg struct {
+					Model, Effort, ApprovalPolicy, ApprovalsReviewer string
+					SandboxPolicy                                    struct{ Type string }
+				}
+				if json.Unmarshal(msg.Params, &cfg) != nil {
+					return 12
+				}
+				switch {
+				case strings.Contains(string(msg.Params), "review-fixture"):
+					if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "auto_review" || cfg.SandboxPolicy.Type != "workspaceWrite" || cfg.Model != "fixture-model" || cfg.Effort != "high" {
+						return 13
+					}
+				case strings.Contains(string(msg.Params), "full-fixture"):
+					if cfg.ApprovalPolicy != "never" || cfg.SandboxPolicy.Type != "dangerFullAccess" {
+						return 14
+					}
+				default:
+					if cfg.ApprovalPolicy != "on-request" || cfg.ApprovalsReviewer != "user" || cfg.SandboxPolicy.Type != "workspaceWrite" {
+						return 15
+					}
+				}
+			}
 			promptID = msg.ID
 			if flavor == Codex {
 				reply(msg.ID, map[string]any{"turn": map[string]string{"id": "turn-1"}})
@@ -188,7 +214,22 @@ func TestProviderConversation(t *testing.T) {
 			if !s.Alive() {
 				t.Fatal("agent should remain connected after acknowledged cancel")
 			}
-			if err := s.Prompt(ctx, "third", func(e Event) {
+			prompt := s.Prompt
+			if id == Codex {
+				for _, tc := range []struct {
+					text string
+					mode Permission
+				}{{"review-fixture", PermissionReview}, {"full-fixture", PermissionFull}} {
+					if err := s.(ConfigurableSession).PromptWithSettings(ctx, tc.text, Settings{Model: "fixture-model", Effort: "high", Permission: tc.mode}, func(e Event) {
+						if e.Approval != nil {
+							_ = s.Respond(e.Approval.ID, "decline")
+						}
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := prompt(ctx, "third", func(e Event) {
 				if e.Approval != nil {
 					opt := "decline"
 					if id == Claude {
@@ -244,4 +285,30 @@ func TestLocalProviderHandshake(t *testing.T) {
 	}
 	s.Close()
 	t.Log(fmt.Sprintf("initialized %s; session opened and closed without a prompt", p.Name))
+}
+
+func TestCodexCatalogWithoutOpeningThread(t *testing.T) {
+	dir := t.TempDir()
+	var exe string
+	if os.Getenv("MYADE_SMOKE_PROVIDER") == Codex {
+		var err error
+		if exe, err = Resolve(Codex); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MYADE_TEST_PROVIDER", Codex)
+		t.Setenv("MYADE_TEST_CATALOG_ONLY", "yes")
+	}
+	cat, err := (codexDriver{}).ReadCatalog(t.Context(), Config{Executable: exe, Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Models) == 0 {
+		t.Fatal("did not receive any models")
+	}
+	t.Logf("discovered %d models without starting a thread or sending a prompt", len(cat.Models))
 }

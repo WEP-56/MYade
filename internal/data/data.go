@@ -33,6 +33,7 @@ type PermissionMode string
 const (
 	PermissionSupervised PermissionMode = "supervised"
 	PermissionAuto       PermissionMode = "auto"
+	PermissionReview     PermissionMode = "review"
 	PermissionPlan       PermissionMode = "plan"
 )
 

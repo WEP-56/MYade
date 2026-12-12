@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"myade/internal/agent"
 	"myade/internal/data"
 	"myade/internal/design"
 	"myade/internal/icons"
@@ -30,6 +31,31 @@ func (a *App) currentComposerConfig() composerConfig {
 		return composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
 	}
 	return composerConfig{a.draftAgent.Get(), a.draftModel.Get(), a.draftEffort.Get(), a.permission.Get()}
+}
+
+func (a *App) composerHasPermissions() bool {
+	return a.host == nil || a.currentComposerConfig().agent == agent.Codex
+}
+
+func (a *App) composerPermissions() []choice {
+	if a.host == nil {
+		return permissionChoices
+	}
+	return []choice{{string(data.PermissionSupervised), "请求批准"}, {string(data.PermissionReview), "帮我批准"}, {string(data.PermissionAuto), "完全访问"}}
+}
+
+func (a *App) chooseComposerPermission(mode data.PermissionMode) {
+	if a.host == nil || mode != data.PermissionAuto || a.currentComposerConfig().permission == mode {
+		a.setComposerPermission(mode)
+		return
+	}
+	id, project := a.activeConv.Peek(), a.activeProjectID()
+	a.confirmAccess = func() {
+		if id == a.activeConv.Peek() && project == a.activeProjectID() && a.currentComposerConfig().agent == agent.Codex {
+			a.setComposerPermission(mode)
+		}
+	}
+	a.fullAccessOpen.Set(true)
 }
 
 func (a *App) setComposerPermission(mode data.PermissionMode) {
@@ -101,11 +127,9 @@ func (a *App) composerToolbar(t design.Tokens) {
 			}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 		}
 		a.modelPicker(t, size)
-		if a.host == nil {
-			ui.Show(func() bool { return size.Get().Width >= composerPermissionWidth }, func() {
-				a.permissionPicker(t, func() bool { return size.Get().Width >= composerPermissionLabelWidth })
-			})
-		}
+		ui.Show(func() bool { return a.composerHasPermissions() && size.Get().Width >= composerPermissionWidth }, func() {
+			a.permissionPicker(t, func() bool { return size.Get().Width >= composerPermissionLabelWidth })
+		})
 		ui.Spacer().Style(s.MinWidth(0))
 		ui.Show(func() bool { return size.Get().Width >= composerRingWidth }, func() { a.contextMeter(t) })
 		a.composerSend(t)
@@ -115,25 +139,35 @@ func (a *App) composerToolbar(t design.Tokens) {
 func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
 	menu := ui.MenuBase(ui.NewSignal(false))
 	menu.Trigger.Style(pickerStyle(t), s.NoShrink(true)).Label("选择权限").Tooltip(func() string {
-		return "权限 · " + choiceName(permissionChoices, string(a.currentComposerConfig().permission))
+		return "权限 · " + choiceName(a.composerPermissions(), string(a.currentComposerConfig().permission))
 	}).Children(func() {
 		treeIcon(icons.ShieldCheck, 14)
 		ui.Show(showLabel, func() {
-			ui.Text(func() string { return choiceName(permissionChoices, string(a.currentComposerConfig().permission)) })
+			ui.Text(func() string {
+				return choiceName(a.composerPermissions(), string(a.currentComposerConfig().permission))
+			})
 			treeIcon(icons.ChevronDown, 10)
 		})
 	})
 	menu.Popup(func(panel ui.Element) {
 		panel.Style(menuStyle(t), s.Width(162))
-		for _, item := range permissionChoices {
+		for _, item := range a.composerPermissions() {
 			selected := func() bool { return a.currentComposerConfig().permission == data.PermissionMode(item.id) }
-			pickerItem(t, menu, item.name, item.name, selected, func() { a.setComposerPermission(data.PermissionMode(item.id)) }, false)
+			pickerItem(t, menu, item.name, item.name, selected, func() { a.chooseComposerPermission(data.PermissionMode(item.id)) }, false)
 		}
 	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 }
 
 func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
-	menu := ui.MenuBase(ui.NewSignal(false))
+	open := ui.NewSignal(false)
+	menu := ui.MenuBase(open)
+	if a.host != nil {
+		ui.Watch(func() bool { return open.Get() && a.currentComposerConfig().agent == agent.Codex }, func(show, _ bool) {
+			if show {
+				a.probeModels(false)
+			}
+		})
+	}
 	agentID := ui.NewMemo(func() string { return a.currentComposerConfig().agent })
 	menu.Trigger.Style(pickerStyle(t), s.MinWidth(0), s.Justify(s.Start), s.Background(t.Sunken), s.Radius(999)).Label("选择 Agent、模型与思考强度").Tooltip(func() string {
 		cfg := a.currentComposerConfig()
@@ -202,6 +236,22 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 			pickerDivider(t)
 			ui.Column().Style(s.Width(s.Percent(37)), s.MinWidth(0), s.Gap(3)).Children(func() {
 				pickerHeading(t, "模型")
+				if a.host != nil {
+					ui.Show(func() bool {
+						return agentID.Get() == agent.Codex && (a.modelProbe.Get().loading || a.liveCatalog() == nil)
+					}, func() {
+						ui.Text(func() string {
+							probe := a.modelProbe.Get()
+							if probe.loading {
+								return "正在读取模型…"
+							}
+							if probe.problem != "" {
+								return "未能读取模型，重新打开可重试"
+							}
+							return "正在准备读取模型…"
+						}).Tooltip(func() string { return a.modelProbe.Get().problem }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(0, 8), s.MinWidth(0))
+					})
+				}
 				choices := ui.NewMemoFunc(func() []choice {
 					needle := strings.ToLower(strings.TrimSpace(query.Get()))
 					var matches []choice
@@ -229,7 +279,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 				})
 			})
 		})
-		ui.Show(func() bool { return a.host == nil && size.Get().Width < composerPermissionWidth }, func() {
+		ui.Show(func() bool { return a.composerHasPermissions() && size.Get().Width < composerPermissionWidth }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(34), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text("权限").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Padding(0, 8))
 				a.permissionPicker(t, func() bool { return true })

@@ -7,7 +7,23 @@ import (
 )
 
 // Settings is a per-turn patch. An empty field leaves the provider in control.
-type Settings struct{ Model, Effort string }
+type Settings struct {
+	Model, Effort string
+	Permission    Permission
+}
+
+type Permission string
+
+const (
+	PermissionAsk    Permission = "ask"
+	PermissionReview Permission = "review"
+	PermissionFull   Permission = "full"
+)
+
+// CatalogDriver queries provider metadata without creating a chat session.
+type CatalogDriver interface {
+	ReadCatalog(context.Context, Config) (Catalog, error)
+}
 
 type Effort struct{ ID, Label string }
 type Model struct {

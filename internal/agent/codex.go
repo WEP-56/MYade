@@ -29,7 +29,7 @@ type codexTurn struct {
 	streamed map[string]bool
 }
 
-func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
+func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	child, err := spawn(c, "app-server", "--listen", "stdio://")
@@ -50,6 +50,34 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	if err = s.rpc.notify("initialized", nil); err != nil {
 		return nil, err
 	}
+	ok = true
+	return s, nil
+}
+
+func (codexDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	s, err := connectCodex(ctx, c)
+	if err != nil {
+		return Catalog{}, err
+	}
+	defer s.Close()
+	return s.readCatalog(ctx)
+}
+
+func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	s, err := connectCodex(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			s.Close()
+		}
+	}()
 	// Workspace writes are bounded by the provider's sandbox. Escalations
 	// requested by Codex still require an explicit user decision.
 	args := map[string]any{"cwd": c.Cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
@@ -74,13 +102,14 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	s.turnMu.Lock()
 	s.thread = opened.Thread.ID
 	s.turnMu.Unlock()
-	s.loadCatalog(ctx)
+	s.catalog, _ = s.readCatalog(ctx)
 	ok = true
 	return s, nil
 }
 
 // The model/list and turn/start mapping follows Paseo's Codex adapter.
-func (s *codexSession) loadCatalog(ctx context.Context) {
+func (s *codexSession) readCatalog(ctx context.Context) (Catalog, error) {
+	var catalog Catalog
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	seen := map[string]bool{}
@@ -98,7 +127,7 @@ func (s *codexSession) loadCatalog(ctx context.Context) {
 			args["cursor"] = cursor
 		}
 		if err := s.rpc.call(ctx, "model/list", args, &response); err != nil {
-			return
+			return Catalog{}, err
 		}
 		for _, native := range response.Data {
 			if native.ID == "" || native.Hidden {
@@ -115,16 +144,37 @@ func (s *codexSession) loadCatalog(ctx context.Context) {
 				}
 			}
 			if native.IsDefault {
-				s.catalog.Current = Settings{Model: model.ID, Effort: model.DefaultEffort}
+				catalog.Current = Settings{Model: model.ID, Effort: model.DefaultEffort}
 			}
-			s.catalog.Models = append(s.catalog.Models, model)
+			catalog.Models = append(catalog.Models, model)
 		}
 		cursor = response.NextCursor
-		if cursor == "" || seen[cursor] {
-			return
+		if cursor == "" {
+			return catalog, nil
+		}
+		if seen[cursor] {
+			return Catalog{}, errors.New("Codex 模型分页返回重复游标")
 		}
 		seen[cursor] = true
 	}
+}
+
+// Adapted from Paseo's Codex mode presets. Each turn sends an explicit
+// reset as well as upgrades; the app-server can carry settings forward.
+func codexPermissionArgs(args map[string]any, mode Permission) error {
+	policy, reviewer, sandbox := "on-request", "user", map[string]any{"type": "workspaceWrite", "networkAccess": false, "writableRoots": []string{}}
+	switch mode {
+	case "", PermissionAsk:
+	case PermissionReview:
+		reviewer = "auto_review"
+	case PermissionFull:
+		policy = "never"
+		sandbox = map[string]any{"type": "dangerFullAccess"}
+	default:
+		return errors.New("不支持的 Codex 权限选项")
+	}
+	args["approvalPolicy"], args["approvalsReviewer"], args["sandboxPolicy"] = policy, reviewer, sandbox
+	return nil
 }
 
 func (s *codexSession) Prompt(ctx context.Context, text string, f Sink) error {
@@ -160,6 +210,9 @@ func (s *codexSession) PromptWithSettings(ctx context.Context, text string, sett
 	defer initCancel()
 	var started struct{ Turn turnState }
 	args := map[string]any{"threadId": s.thread, "input": []map[string]string{{"type": "text", "text": text}}}
+	if err := codexPermissionArgs(args, settings.Permission); err != nil {
+		return err
+	}
 	if settings.Model != "" {
 		args["model"] = settings.Model
 	}

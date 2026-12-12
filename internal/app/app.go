@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -27,14 +28,20 @@ const (
 // App is the state of the window. Its signals are made outside the view,
 // so they belong to no element and every part of the view shares them.
 type App struct {
-	win           *mygo.Window
-	host          conversationHost
-	post          func(func())
-	liveIDs       map[string]bool
-	catalogs      map[string]*agent.Catalog
-	agentRev      *ui.Signal[int]
-	installations map[string]*inspectionState
-	closed        bool
+	win               *mygo.Window
+	host              conversationHost
+	post              func(func())
+	liveIDs           map[string]bool
+	catalogs          map[string]*agent.Catalog
+	modelProbe        *ui.Signal[modelProbeState]
+	starting          *ui.Signal[bool]
+	startupCancel     context.CancelFunc
+	inspectLocalAgent func(context.Context, string) agent.Installation
+	fullAccessOpen    *ui.Signal[bool]
+	confirmAccess     func()
+	agentRev          *ui.Signal[int]
+	installations     map[string]*inspectionState
+	closed            bool
 
 	appearance *ui.Signal[design.Appearance]
 	extensions *ui.Signal[data.Extensions]
@@ -115,6 +122,7 @@ func New() *App {
 		extensions: ui.NewSignal(data.DefaultExtensions),
 
 		liveIDs: make(map[string]bool), catalogs: make(map[string]*agent.Catalog),
+		modelProbe: ui.NewSignal(modelProbeState{}), starting: ui.NewSignal(false), inspectLocalAgent: agent.Inspect, fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
 		agents:  append([]data.Agent(nil), data.Agents...),
 		projRev: ui.NewSignal(0),
@@ -255,6 +263,7 @@ func (a *App) rpcLog() []data.RpcPacket {
 func (a *App) View() {
 	c := ui.Current()
 	a.post = c.Post
+	a.startAgentSync()
 	vibrant := c.Vibrancy()
 	ui.Effect(func() {
 		ap := a.appearance.Get()
@@ -293,7 +302,7 @@ func (a *App) View() {
 				micaFrameTint(t)
 				micaGlowLayer(t)
 			})
-			a.shell(t, ap)
+			ui.Show(a.starting.Get, func() { startupView(t) }, func() { a.shell(t, ap) })
 		})
 	})
 }
