@@ -20,23 +20,6 @@ import (
 	"myade/internal/workspace"
 )
 
-func (a *App) browserTab(t design.Tokens, p *panelProjectState) {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(12), s.Gap(10)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string {
-				if p.browserURL.Get() == "" {
-					return "点击会话中的网址可在这里查看地址"
-				}
-				return p.browserURL.Get()
-			}).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextSecondary), s.Padding(8), s.Background(t.Surface), s.Radius(7))
-			ui.Show(func() bool { return p.browserURL.Get() != "" }, func() {
-				iconButton(t, BtnGhost, BtnIconSM, icons.Copy, 13, "复制 URL", "复制预览地址", func() { ui.Current().WriteClipboard(p.browserURL.Peek()) })
-			})
-		})
-		panelEmpty(t, "浏览器预览", "暂时仅支持查看和复制会话中的网址。")
-	})
-}
-
 type panelProjectState struct {
 	root                        string
 	treeNote                    *ui.Signal[string]
@@ -56,7 +39,7 @@ type panelProjectState struct {
 	confirmDiscard              *ui.Signal[string]
 	treeRev                     *ui.Signal[int]
 	line                        *ui.Signal[int]
-	browserURL                  *ui.Signal[string]
+	browser                     *browserState
 	term                        *terminal.Terminal
 	treeReq, fileReq, gitReq    uint64
 }
@@ -85,7 +68,7 @@ func newPanelProjectState(root string) *panelProjectState {
 		confirmDiscard: ui.NewSignal(""),
 		treeRev:        ui.NewSignal(0),
 		line:           ui.NewSignal(0),
-		browserURL:     ui.NewSignal(""),
+		browser:        newBrowserState(),
 	}
 }
 
@@ -167,7 +150,16 @@ func (a *App) openProjectFile(p *panelProjectState, name string, line int) {
 func (a *App) activatePreview(dest string) {
 	if strings.HasPrefix(strings.ToLower(dest), "http://") || strings.HasPrefix(strings.ToLower(dest), "https://") {
 		p := a.panelProject()
-		p.browserURL.Set(dest)
+		address := webAddress(dest)
+		if address == "" {
+			a.pushToast("无法预览此网址，请检查地址或移除登录信息", "warn")
+			return
+		}
+		if p.browser.current.Peek() != address || p.browser.failure.Peek() != "" {
+			p.browser.navigate(a.win, address)
+		} else {
+			p.browser.input.Set(address)
+		}
 		a.openWorkspaceTab("browser")
 		return
 	}
@@ -630,7 +622,18 @@ func (a *App) terminalTab(t design.Tokens, p *panelProjectState) {
 		return
 	}
 	if p.term == nil {
-		term, err := terminal.New(terminal.Options{Dir: root, Scrollback: 2 << 20, ClipboardRead: terminal.ClipboardDeny})
+		term, err := terminal.New(terminal.Options{
+			Dir: root, Scrollback: 2 << 20, ClipboardRead: terminal.ClipboardDeny,
+			OpenLink: func(link string) bool {
+				if target := previewOf(link); target.kind != "" {
+					a.activatePreview(target.address)
+				} else {
+					a.pushToast("暂不支持此链接", "warn")
+				}
+				// Never pass an unknown shell-supplied protocol to the OS.
+				return true
+			},
+		})
 		if err != nil {
 			panelEmpty(t, "终端启动失败", err.Error())
 			return
@@ -648,12 +651,18 @@ func (a *App) terminalTab(t design.Tokens, p *panelProjectState) {
 
 func (a *App) closePanelResources() {
 	for _, p := range a.panelStates {
-		if p.treeCancel != nil {
-			p.treeCancel()
-		}
-		p.closeTerminal()
+		p.closeResources()
 	}
 }
+
+func (p *panelProjectState) closeResources() {
+	if p.treeCancel != nil {
+		p.treeCancel()
+	}
+	p.closeTerminal()
+	p.closeBrowser()
+}
+
 func (p *panelProjectState) closeTerminal() {
 	if p.term != nil {
 		_ = p.term.Close()

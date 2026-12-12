@@ -233,12 +233,11 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 				ui.Text(func() string { return "跳转：" + jumpTitle(entry().JumpTo) }).Style(s.SingleLine(true), s.MinWidth(0))
 			}).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).Label(func() string { return "跳转到 " + jumpTitle(entry().JumpTo) })
 		})
-		ui.Show(func() bool { return entry().PreviewTarget != "" }, func() {
-			preview := previewOf(entry().PreviewTarget)
-			activate := preview.activate
-			if preview.kind != "" {
-				activate = func() { a.activatePreview(preview.address) }
+		ui.DynamicOn(func() previewTarget { return previewOf(entry().PreviewTarget) }, func(preview previewTarget) {
+			if preview.kind == "" {
+				return
 			}
+			activate := func() { a.activatePreview(preview.address) }
 			ui.ButtonBase().Label(preview.hint()).Tooltip(preview.hint()).OnClick(activate).Style(s.AlignSelf(s.Start), s.Padding(4, 6), s.Gap(5), s.Radius(6), s.TextColor(t.Accent), s.Hover(s.Background(t.AccentSoft))).Children(func() {
 				treeIcon(icons.ArrowUpRight, 13)
 				ui.Text(preview.kind + "预览").Style(s.FontSize(11.5))

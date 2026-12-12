@@ -210,12 +210,11 @@ func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, chi
 					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text(func() string { return item.Get().Label }).Style(s.FontSize(11.5), s.TextColor(t.TextMuted), s.MinWidth(0))
 						ui.Text(func() string { return item.Get().Value }).Selectable().Style(s.Grow(1), s.FontSize(12), s.TextColor(t.TextPrimary), s.MinWidth(0))
-						ui.Show(func() bool { return item.Get().Target != "" }, func() {
-							target := previewOf(item.Get().Target)
-							activate := target.activate
-							if target.kind != "" {
-								activate = func() { a.activatePreview(target.address) }
+						ui.DynamicOn(func() previewTarget { return previewOf(item.Get().Target) }, func(target previewTarget) {
+							if target.kind == "" {
+								return
 							}
+							activate := func() { a.activatePreview(target.address) }
 							ui.ButtonBase().Label(target.hint()).Tooltip(target.hint()).OnClick(activate).Style(s.Padding(3, 5), s.Radius(5), s.TextColor(t.Accent)).Children(func() { ui.Text(target.kind + "预览").Style(s.FontSize(10.5)) })
 						})
 					})

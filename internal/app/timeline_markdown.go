@@ -13,8 +13,7 @@ import (
 	"myade/internal/icons"
 )
 
-// Only describe a destination. The future workspace preview owns navigation.
-// In particular, never fall back to the framework's system URL opener.
+// Only describe a destination here. The workspace panel owns navigation.
 type previewTarget struct{ kind, address string }
 
 var codePath = regexp.MustCompile("^(?:[A-Za-z]:)?(?:[./\\\\~]|[[:alnum:]_\\p{Han}-])+[.][[:alnum:]_+-]{1,16}(?::[0-9]+(?::[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)?$")
@@ -23,7 +22,9 @@ func previewOf(dest string) previewTarget {
 	lower := strings.ToLower(dest)
 	switch {
 	case strings.HasPrefix(lower, "https://"), strings.HasPrefix(lower, "http://"):
-		return previewTarget{"网页", dest}
+		if address := webAddress(dest); address != "" {
+			return previewTarget{"网页", address}
+		}
 	case strings.HasPrefix(lower, "file:"), codePath.MatchString(dest), strings.HasPrefix(dest, "/"), strings.HasPrefix(dest, "./"), strings.HasPrefix(dest, "../"), strings.Contains(dest, ":\\"):
 		return previewTarget{"文件", dest}
 	}
@@ -38,7 +39,6 @@ func (p previewTarget) hint() string {
 	}
 	return p.address + "\n点击后定位到右侧栏网页面板"
 }
-func (p previewTarget) activate() { /* Reserved for the workspace file / web tab. */ }
 
 func timelineMarkdown(t design.Tokens, text func() string, done func() bool, onPreview ...func(string)) *markdown.ViewElement {
 	th := &markdown.Theme{FontSize: 14, LineHeight: 1.55, CodeLineHeight: 1.45, BlockSpacing: .78, ItemSpacing: .26,
@@ -176,8 +176,43 @@ func sentText(t design.Tokens, text func() string, onPreview ...func(string)) {
 					})
 				})
 			default:
-				ui.Text(part.text).Selectable().Style(s.MinWidth(0), s.LineHeight(1.55), s.FontSize(14), s.TextColor(t.TextPrimary))
+				sentParagraph(t, part.text, onPreview...).Selectable().Style(s.MinWidth(0), s.LineHeight(1.55), s.FontSize(14), s.TextColor(t.TextPrimary))
 			}
+		}
+	})
+}
+
+// Sent prose is deliberately not Markdown. Only the actual URL becomes
+// clickable; punctuation and surrounding text keep their literal spelling.
+var sentURL = regexp.MustCompile("(?i)https?://[^\\s<>\"'`，。！？；：（）【】《》“”‘’]+")
+
+func sentParagraph(t design.Tokens, text string, onPreview ...func(string)) ui.Element {
+	if len(onPreview) == 0 || !sentURL.MatchString(text) {
+		return ui.Text(text)
+	}
+	return ui.RichText(func() {
+		start := 0
+		for _, match := range sentURL.FindAllStringIndex(text, -1) {
+			raw := strings.TrimRight(text[match[0]:match[1]], ".,!?;:")
+			for _, pair := range []string{"()", "[]", "{}"} {
+				extra := strings.Count(raw, pair[1:]) - strings.Count(raw, pair[:1])
+				for extra > 0 && strings.HasSuffix(raw, pair[1:]) {
+					raw = raw[:len(raw)-1]
+					extra--
+				}
+			}
+			dest := webAddress(raw)
+			if dest == "" {
+				continue
+			}
+			if match[0] > start {
+				ui.Text(text[start:match[0]])
+			}
+			ui.Text(raw).Style(s.TextColor(t.Accent), s.Hover(s.Underline(true))).Tooltip(previewOf(dest).hint()).OnClick(func() { onPreview[0](dest) })
+			start = match[0] + len(raw)
+		}
+		if start < len(text) {
+			ui.Text(text[start:])
 		}
 	})
 }

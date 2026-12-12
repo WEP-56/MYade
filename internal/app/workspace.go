@@ -25,7 +25,7 @@ var workspaceTabs = map[string]tabMeta{
 	"files":    {"文件", icons.FolderOpen, "浏览、搜索和引用项目文件"},
 	"git":      {"变更", icons.GitBranch, "查看差异、暂存和提交更改"},
 	"terminal": {"终端", icons.SquareTerminal, "在项目目录中运行命令"},
-	"browser":  {"浏览器", icons.Globe, "查看和复制会话中的网址"},
+	"browser":  {"浏览器", icons.Globe, "预览本地服务和对话中的网页"},
 	"design":   {"设计画布", icons.PenTool, "绘制草图、画框和便签"},
 }
 
@@ -65,6 +65,9 @@ func (a *App) closeWorkspaceTab(kind string) {
 	}
 	if kind == "terminal" {
 		p.closeTerminal()
+	}
+	if kind == "browser" {
+		p.closeBrowser()
 	}
 	if kind == "git" {
 		p.confirmDiscard.Set("")
