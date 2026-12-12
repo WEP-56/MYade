@@ -155,10 +155,19 @@ func (s *ocSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 		return err
 	}
 	turn := ocTurn{s: s, sink: sink, tools: map[string]string{}, blocks: map[ocBlock]*strings.Builder{}}
+	inbox := s.begin()
+	defer s.end()
+	sink(Event{SteerReady: true})
 	cancel := ctx.Done()
 	var deadline <-chan struct{}
 	for {
 		select {
+		case req := <-inbox.requests:
+			if ctx.Err() != nil {
+				req.result <- steerUnavailable()
+				continue
+			}
+			req.result <- s.call(ctx, "POST", s.path+"/prompt", map[string]string{"text": req.text, "delivery": "steer"}, nil)
 		case <-cancel:
 			cancel = nil
 			stopCtx, done := context.WithTimeout(context.Background(), stopTimeout)

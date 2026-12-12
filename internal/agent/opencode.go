@@ -224,6 +224,7 @@ func (openCodeDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error
 }
 
 type ocSession struct {
+	steerInbox
 	*ocServer
 	serial              sync.Mutex
 	catalog             Catalog

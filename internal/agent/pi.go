@@ -24,6 +24,7 @@ func init() {
 }
 
 type piSession struct {
+	steerInbox
 	session
 	incoming chan piEvent
 	catalog  Catalog
@@ -235,9 +236,7 @@ func (s *piSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 		switch reply.Disposition {
 		case "handled":
 		case "started", "queued":
-			for !t.settled && err == nil {
-				_, err = t.next(ctx)
-			}
+			err = t.run(ctx)
 		default:
 			s.Close()
 			return errors.New("Pi 未返回可识别的 prompt 状态，请更新 Pi")
@@ -264,6 +263,36 @@ func (s *piSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 	}
 	if t.failure != "" {
 		return errors.New(t.failure)
+	}
+	return nil
+}
+
+func (t *piTurn) run(ctx context.Context) error {
+	if t.settled {
+		return nil
+	}
+	s := t.s
+	turn := s.begin()
+	defer s.end()
+	s.emit(Event{SteerReady: true})
+	for !t.settled {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.rpc.done:
+			return s.rpc.err
+		case event := <-s.incoming:
+			t.handle(event)
+		case req := <-turn.requests:
+			if t.settled || ctx.Err() != nil {
+				req.result <- steerUnavailable()
+				continue
+			}
+			ack, cancel := context.WithTimeout(ctx, handshakeTimeout)
+			err := t.call(ack, "steer", map[string]any{"message": req.text}, nil)
+			cancel()
+			req.result <- err
+		}
 	}
 	return nil
 }

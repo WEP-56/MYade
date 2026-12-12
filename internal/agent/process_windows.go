@@ -16,6 +16,9 @@ import (
 
 func extraPaths() []string {
 	var paths []string
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		paths = append(paths, filepath.Join(local, "agy", "bin"))
+	}
 	if home := os.Getenv("USERPROFILE"); home != "" {
 		paths = append(paths, filepath.Join(home, ".pi", "agent", "bin"))
 	}
@@ -159,7 +162,7 @@ func spawn(config Config, args ...string) (_ *process, err error) {
 	}
 	var once sync.Once
 	kill := func() { once.Do(func() { _ = windows.CloseHandle(job) }) }
-	return &process{in: files[1], out: files[2], stderr: files[4], kill: kill, wait: func() error {
+	return &process{pid: int(child.ProcessId), in: files[1], out: files[2], stderr: files[4], kill: kill, wait: func() error {
 		_, e := windows.WaitForSingleObject(child.Process, windows.INFINITE)
 		defer windows.CloseHandle(child.Process)
 		kill()

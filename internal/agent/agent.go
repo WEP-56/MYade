@@ -53,7 +53,9 @@ type Usage struct {
 }
 
 type Event struct {
-	Usage *Usage
+	// SteerReady marks the point at which this turn accepts additional text.
+	SteerReady bool
+	Usage      *Usage
 	// Status replaces the transient turn label. Notices remain in history.
 	Status            string
 	Notice            string
@@ -195,12 +197,14 @@ type session struct {
 	serial     sync.Mutex
 	mu         sync.Mutex
 	sink       Sink
+	stopping   bool
 	requestNum uint64
 	approvals  map[string]pendingApproval
 }
 
 type pendingApproval struct {
 	id        json.RawMessage
+	tool      string
 	options   map[string]any
 	questions *questionSet
 }
@@ -218,6 +222,7 @@ func (s *session) setSink(f Sink) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sink = f
+	s.stopping = false
 	if f == nil {
 		clear(s.approvals)
 	}
@@ -237,7 +242,7 @@ func (s *session) ask(id json.RawMessage, title, detail string, options []Option
 func (s *session) present(p pendingApproval, a *Approval) bool {
 	s.mu.Lock()
 	f := s.sink
-	if f == nil {
+	if f == nil || s.stopping {
 		s.mu.Unlock()
 		return false
 	}
@@ -268,6 +273,10 @@ func (s *session) withdraw(id json.RawMessage) {
 }
 func (s *session) Respond(id, option string) error {
 	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		return errors.New("回合正在停止，无法继续回答")
+	}
 	pending, ok := s.approvals[id]
 	if pending.questions != nil {
 		set := pending.questions

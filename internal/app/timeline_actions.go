@@ -37,7 +37,10 @@ func (a *App) beginMessageEdit(id string) {
 }
 
 func (a *App) runningTurn() *data.Turn {
-	c := a.activeConversation()
+	return runningTurnFor(a.activeConversation())
+}
+
+func runningTurnFor(c *data.Conversation) *data.Turn {
 	if m := lastMessage(c); m != nil && !c.Archived && m.Turn != nil && m.Turn.State == data.TurnRunning {
 		return m.Turn
 	}
@@ -138,7 +141,7 @@ func (a *App) steerPreview(text string) {
 	}
 	if m := lastMessage(a.activeConversation()); m != nil && text != "" {
 		if a.changePreviewTurn(m.ID, func(turn *data.Turn) bool {
-			turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("steer"), Kind: data.EntrySteer, Title: "你调整了本轮方向", Text: text})
+			turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("steer"), Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Request: data.RequestAnswered})
 			return true
 		}) {
 			a.clearDraft()

@@ -14,6 +14,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("MYADE_TEST_PROVIDER") == Antigravity {
+		os.Exit(agyFixture())
+	}
+	if os.Getenv("MYADE_AGY_TEST_MCP") == "1" {
+		os.Exit(agyTestMCP())
+	}
 	if os.Getenv("MYADE_TEST_VERSION") == "yes" && len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Println("fixture 1.2.3")
 		os.Exit(0)
@@ -144,7 +150,7 @@ func TestCodexTurnProgress(t *testing.T) {
 }
 
 func TestProviderConversation(t *testing.T) {
-	for _, id := range []string{Codex, Claude} {
+	for _, id := range []string{Codex, Claude, Antigravity} {
 		t.Run(id, func(t *testing.T) {
 			t.Setenv("MYADE_TEST_PROVIDER", id)
 			p, _ := Lookup(id)
@@ -176,7 +182,9 @@ func TestProviderConversation(t *testing.T) {
 					if e.Approval != nil {
 						events <- *e.Approval
 					}
-					output.WriteString(e.Text)
+					if e.Text != "" {
+						output.WriteString(e.Text)
+					}
 				})
 			}()
 			select {
@@ -218,8 +226,11 @@ func TestProviderConversation(t *testing.T) {
 				t.Fatal("agent should remain connected after acknowledged cancel")
 			}
 			prompt := s.Prompt
-			if id == Claude {
+			if id == Claude || id == Antigravity {
 				cfg := Settings{Model: "fixture-model", Effort: "high", Permission: PermissionPlan}
+				if id == Antigravity {
+					cfg.Permission = PermissionPlanFirst
+				}
 				if err := s.(ConfigurableSession).PromptWithSettings(ctx, "plan-fixture", cfg, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -254,7 +265,8 @@ func TestProviderConversation(t *testing.T) {
 					t.Error("raw error exposed")
 				}
 			})
-			if !retry || err == nil || !strings.Contains(err.Error(), "429") || !strings.Contains(err.Error(), "quota exceeded") || strings.Contains(err.Error(), "example-private") || strings.Contains(err.Error(), "success") {
+			// agy retries internally without publishing intermediate ACP events.
+			if (!retry && id != Antigravity) || err == nil || !strings.Contains(err.Error(), "429") || !strings.Contains(err.Error(), "quota exceeded") || strings.Contains(err.Error(), "example-private") || strings.Contains(err.Error(), "success") {
 				t.Fatalf("retry=%t, error=%v", retry, err)
 			}
 		})
@@ -283,7 +295,7 @@ func TestInstallationRunsVersionWithoutOpeningSession(t *testing.T) {
 func TestLocalProviderHandshake(t *testing.T) {
 	id := os.Getenv("MYADE_SMOKE_PROVIDER")
 	if id == "" {
-		t.Skip("set MYADE_SMOKE_PROVIDER to codex, claude-code, pi or opencode")
+		t.Skip("set MYADE_SMOKE_PROVIDER to codex, claude-code, pi, opencode or antigravity")
 	}
 	p, ok := Lookup(id)
 	if !ok {
@@ -300,6 +312,13 @@ func TestLocalProviderHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if ag, ok := s.(*agySession); ok {
+		cat, err := p.Driver.(CatalogDriver).ReadCatalog(ctx, c)
+		if err != nil || len(cat.Models) == 0 || len(ag.current().Models) == 0 {
+			t.Fatalf("Antigravity catalog: %v", err)
+		}
+		t.Logf("Antigravity returned %d models and %d modes", len(cat.Models), len(cat.Permissions))
+	}
 	if oc, ok := s.(*ocSession); ok {
 		t.Logf("OpenCode returned %d enabled models", len(oc.catalog.Models))
 		if len(oc.catalog.Models) == 0 {

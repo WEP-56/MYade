@@ -21,6 +21,7 @@ type liveTestStart struct {
 	sink                    agent.Sink
 	finish                  func(error)
 	settings                agent.Settings
+	request                 agenthost.TurnRequest
 }
 
 type liveTestHost struct {
@@ -29,11 +30,12 @@ type liveTestHost struct {
 	responses   chan [3]string
 	cancels     []string
 	startErr    error
+	steerResult chan error
 	catalogRead func(context.Context, string) (agent.Catalog, error)
 }
 
-func (h *liveTestHost) StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error {
-	h.starts = append(h.starts, liveTestStart{id, provider, cwd, text, sink, finish, settings})
+func (h *liveTestHost) StartTurn(r agenthost.TurnRequest, sink agent.Sink, finish func(error)) error {
+	h.starts = append(h.starts, liveTestStart{r.ID, r.Provider, r.Cwd, r.Text, sink, finish, r.Settings, r})
 	return h.startErr
 }
 
@@ -43,7 +45,14 @@ func (h *liveTestHost) Respond(id, request, option string) error {
 }
 
 func (h *liveTestHost) PrepareSteer(id, text string) func() error {
-	return func() error { return h.Respond(id, "steer", text) }
+	reply := h.steerResult
+	return func() error {
+		h.responses <- [3]string{id, "steer", text}
+		if reply != nil {
+			return <-reply
+		}
+		return nil
+	}
 }
 
 func (h *liveTestHost) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
@@ -203,7 +212,7 @@ func TestLiveMultiSelectQuestion(t *testing.T) {
 	v.click(t, "提交回答")
 	select {
 	case got := <-v.host.responses:
-		if got != [3]string{run.id, "colors", "value:蓝色, 绿色, 紫色"} {
+		if got != [3]string{run.id, "colors", agent.MultiAnswer([]string{"0", "2"}, "紫色")} {
 			t.Fatalf("wrong multi-select response %v", got)
 		}
 	case <-time.After(2 * time.Second):
@@ -387,14 +396,13 @@ func TestLiveBackgroundTurnAndHistory(t *testing.T) {
 	restored.click(t, "会话：另一个会话")
 	restored.visible(t, "第二个部分结果", true)
 	restored.visible(t, "测试连接中断", true)
-	restored.visible(t, "此会话仅供查看", true)
+	restored.visible(t, "此会话仅供查看", false)
 	if len(restored.host.starts) != 0 {
 		t.Fatal("opening history launched an agent")
 	}
-	restored.click(t, "在当前工作区新建会话")
-	fresh := restored.send(t, "重新开始")
-	if fresh.id == first.id || fresh.id == second.id {
-		t.Fatalf("new conversation reused a historical session %q", fresh.id)
+	fresh := restored.send(t, "继续上次对话")
+	if fresh.id != second.id || fresh.request.History == nil || !strings.Contains(fresh.request.History(), "第二个部分结果") {
+		t.Fatal("missing history on resume")
 	}
 	fresh.finish(nil)
 	restored.Frame()
@@ -422,7 +430,7 @@ func TestLiveRestoreInterruptedApproval(t *testing.T) {
 	restored.visible(t, "已停止", true)
 	restored.visible(t, "请求已失效", true)
 	restored.visible(t, "确认执行", false)
-	restored.visible(t, "此会话仅供查看", true)
+	restored.visible(t, "此会话仅供查看", false)
 }
 
 func TestLiveStartFailure(t *testing.T) {

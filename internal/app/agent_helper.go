@@ -50,7 +50,7 @@ func (a *App) agentInstallations(t design.Tokens) {
 			continue
 		}
 		state := func() *inspectionState { a.agentRev.Get(); return a.installations[p.ID] }
-		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(10), s.Gap(7), s.Background(t.Sunken), s.Radius(design.RadiusControl)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.MinWidth(0), s.Padding(10), s.Gap(7), s.Background(t.Sunken), s.Radius(design.RadiusControl)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				agentIcon(ag.Icon, ag.Color, 22)
 				ui.Text(p.Name).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))

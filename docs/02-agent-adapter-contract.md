@@ -13,7 +13,7 @@ MyGo 前端
 internal/agenthost     发现入口、会话绑定、回合/审批路由、取消、关闭
   │ Driver / Session
   ▼
-internal/agent         codex.go / claude.go / pi.go / opencode.go 及各自事件处理
+internal/agent         codex.go / claude.go / pi.go / opencode.go / antigravity.go 及各自事件处理
   │ 各自的 RPC、审批 ID、协议适配、MCP 配置映射
   ▼
 共用 Windows launcher，按协议使用 stdio/JSONL 或本机 HTTP 与 SSE
@@ -45,7 +45,17 @@ Claude Code 支持选择模型、SDK 返回的思考强度，以及请求批准�
 
 Codex 的 `item/tool/requestUserInput` 按题展示，收齐答案后一次应答，撤回时使当前卡片失效。`isBlocking` 决定是否显示等待状态。保密输入使用遮罩，MYade 不将输入值写入回答卡片。异步消息中的 `questions` 通过 `Approval.FollowUp` 分组，用户可点选、自填或取消整组。运行中由宿主 `PrepareSteer` 锁定当前回合，再从后台发送回答。正常结束后仍可在原会话续答，保留输入框草稿。
 
-重启后历史只读，不恢复厂商会话，未答问题失效。输入框主动插话、附件和 MYade 自带 MCP 服务还未接通。
+重启时未完成的回合标为已停止，未答问题失效。打开历史不启动 Agent。发送后宿主建立新连接，用近期对话恢复上下文，不复用厂商原生会话 ID。交接使用相同的历史投影，具体见 [输入框与交接](03-composer-and-provider-switch.md)。附件和 MYade 自带 MCP 服务还未接通。
+
+### 回合内插话
+
+适配器在当前回合可以接收文字时发送 `SteerReady`。宿主通过 `PrepareSteer` 捕获当前回合，后台执行发送。Codex 使用 `turn/steer` 和原回合 ID，Claude Code 向当前 SDK 输入流写入 `priority: "next"`，Pi 使用 `steer`，OpenCode v2 使用 `delivery: "steer"`。Antigravity 在同一 ACP 会话追加提示，旧请求返回后继续监听新请求，直到最终回复或取消。客户端接受补充后，模型通常在下一次推理时看到内容。
+
+本机验证使用已安装的五个 CLI 和回环模型服务，覆盖输入框发送、同一回合内收到补充后的回复和插话后停止。
+
+```powershell
+$env:MYADE_STEER_TEST = 'all'
+try { go test ./internal/app -run '^TestDesktopSteerLocal
 
 ### Pi
 
@@ -60,6 +70,24 @@ Pi 的 `prompt` 可在扩展预处理时提出问题。`handled` 表示扩展已
 使用本机 OpenCode v2，已在 Windows 的 2.5.1 上验证。可用 `MYADE_OPENCODE_PATH` 指定入口。每个对话独享一个 `opencode serve --hostname 127.0.0.1 --port 0` 进程，使用随机口令。模型探测启动短期服务，等工作目录的插件就绪后读取已启用的聊天模型，包含 CLI 提供的内置免费模型。无需在 MYade 另行登录，目录随本机配置变化。
 
 请求批准和仅规划分别使用 OpenCode 的 build 和 plan，实际工具权限由 OpenCode 决定。模型变体对应推理强度。MCP 通过当前服务的工作目录接口添加。每轮先订阅 SSE，再提交消息。按会话 ID 过滤事件，单步失败保留重试信息，以 execution 结束事件确定整轮结果。工具请求支持允许本次和拒绝，表单按字段收集后统一回复，多选按行输入。取消会等待服务确认，无法确认时关闭连接。
+
+### Antigravity（反重力）
+
+入口为本机 `agy acp --stdio`，通过 ACP v1 的 JSON-RPC 连接。可用 `MYADE_AGY_PATH` 指定可执行文件的绝对路径。Windows 也会查找 `%LOCALAPPDATA%\agy\bin`。Agent Hub 提供官方安装指引和版本检测，登录用 `agy login`，更新用 `agy update`。握手成功只说明本机 CLI 可以建会话。
+
+模型、思考强度与权限读取 `session/new` 的 `configOptions`。目录探测在临时会话关闭默认定制项，逐个选择模型读取它提供的强度。正式对话只在发送前应用所选配置，按模型、强度、模式的顺序等待确认。输入框“默认”沿用会话当前值，工具栏显示实际返回的值。输入 `/` 可筛选会话公布的命令，点击后可补充参数，按发送才执行。
+
+| 控件 | ACP 模式 | 实际语义 |
+| --- | --- | --- |
+| 请求批准 | `default` | 由 agy 本机策略决定何时询问。工作区内新建文件可能直接执行。 |
+| 自动接受编辑 | `accept-edits` | 允许工作区内编辑，命令等操作仍可能触发审批。 |
+| 先规划 | `plan` | 先制定计划，仍可能执行工具。 |
+
+命名的 stdio MCP 服务经 `session/new.mcpServers` 注入，仅用于当前会话。工具卡按调用 ID 合并进度、结果和文件变更行数。执行计划单独归类，思考只显示状态。审批按服务端给出的选项回传原始选项 ID。原生提问通过 `elicitation/create` 逐题呈现，支持单选、多选、布尔、整数、数值和文本。多选用选项 ID 区分重名与带逗号的选项，自填内容按原生表单字段单独传回。取消任一题会取消整组，不支持的表单会提示并取消。
+
+停止发送 `session/cancel`，撤回未决审批和问题，确认后可在原连接继续。超时关闭连接，不重放输入。工具结束后相应卡片失效。上下文占用取自 `usage_update`，会话累计量按回合结果累加。
+
+Windows 上的 agy 1.5.29 自行处理 HTTP 429 和 503 重试，ACP 没有逐次通知。适配器通过启动时间和子进程 PID 匹配 agy 默认日志，仅在回合中读取新增的模型重试记录。临时状态显示状态码、原因分类、次数和本次等待时长，不复制日志原文，也不重新发送请求。日志缺失或格式不匹配时仅使用 ACP 事件。若请求或执行器错误以警告文本和 `end_turn` 一起返回，适配器会合并分片并将回合标为失败。
 
 ### 状态与错误
 
@@ -111,6 +139,112 @@ go test ./internal/agent -run '^(TestLocalProviderHandshake|TestPiLocalFixture)$
 # OpenCode 本机握手及本地模拟模型测试
 $env:MYADE_SMOKE_PROVIDER = 'opencode'
 go test ./internal/agent -run '^(TestLocalProviderHandshake|TestOpenCodeLocalFixture)$' -v -count=1
+
+# Antigravity 本机握手及真实 CLI + 临时用户目录 + 本地模拟 Gemini 服务
+$env:MYADE_SMOKE_PROVIDER = 'antigravity'
+go test ./internal/agent ./internal/app -run '^(TestLocalProviderHandshake|TestAntigravityLocalFixture|TestAntigravityDesktopLocal|TestAntigravityControls|TestAntigravityHub)$' -v -count=1
+
+# 可选在线验收会向当前配置的服务发送一条测试消息，可能消耗额度
+$env:MYADE_AGY_ONLINE = '1'
+try { go test ./internal/agent -run '^TestAntigravityOnline$' -count=1 -v } finally { Remove-Item Env:MYADE_AGY_ONLINE }
+```
+
+可选变量：`MYADE_CODEX_PATH` 指向实际 `codex.exe` 或受支持的 `.cmd`；`MYADE_CLAUDE_CLI_PATH` 覆盖 Claude CLI 路径。Claude 显式使用本机 CLI；该变量未设置时也会尝试 `CLAUDE_CODE_EXECUTABLE`、PATH 和常见 Windows 安装位置。Windows 上传给 Claude SDK 的必须是原生 `.exe`。`MYADE_MCP_SERVERS` 值为 JSON 数组，如 `[ { "name": "myade-preview", "command": "<可信 MCP 可执行文件的绝对路径>", "args": [], "env": {} } ]`。不用时不设置。源码不会打印原始协议或 stderr。
+
+宿主向聊天界面提供的展示快照与动作边界见 [聊天时间线与交互](04-chat-timeline.md)。
+ -count=1 -v } finally { Remove-Item Env:MYADE_STEER_TEST }
+```
+
+### Pi
+
+Pi 使用本机 `pi --mode rpc --no-session`，可用 `MYADE_PI_PATH` 指定入口。已在 Windows 的 Pi 1.9.1 验证。每个对话复用一个进程，工具沿用 Pi 本机权限，界面隐藏权限菜单。模型标识为 `provider/id`，当前模型的推理强度以 Pi 返回值为准。模型探测禁用项目文件与 MCP，保留用户扩展提供的模型。
+
+Pi 的 `prompt` 可在扩展预处理时提出问题。`handled` 表示扩展已消费输入，普通回合等待 `agent_settled`，中途的 `agent_end` 仍可能触发重试或压缩。取消时清空待执行队列、停止重试并中止执行。扩展确认、选择、输入和编辑走提问卡片，文本回答用 `value:` 前缀区分取消操作，历史只保存提交状态。状态和文字组件映射为活动，扩展建议只自动写入空白的当前草稿。仅在 Pi 终端内渲染的自定义组件不在 RPC 中提供。
+
+设置 `MYADE_MCP_SERVERS` 后，适配器给当前 Pi 进程加载一个临时扩展，通过 `pi.registerMcpServer` 注册服务。脚本不含服务器配置，Pi 自有的同名配置优先。启用 MCP 时，Windows 批处理入口要求临时脚本路径符合宿主的安全参数限制。
+
+### OpenCode
+
+使用本机 OpenCode v2，已在 Windows 的 2.5.1 上验证。可用 `MYADE_OPENCODE_PATH` 指定入口。每个对话独享一个 `opencode serve --hostname 127.0.0.1 --port 0` 进程，使用随机口令。模型探测启动短期服务，等工作目录的插件就绪后读取已启用的聊天模型，包含 CLI 提供的内置免费模型。无需在 MYade 另行登录，目录随本机配置变化。
+
+请求批准和仅规划分别使用 OpenCode 的 build 和 plan，实际工具权限由 OpenCode 决定。模型变体对应推理强度。MCP 通过当前服务的工作目录接口添加。每轮先订阅 SSE，再提交消息。按会话 ID 过滤事件，单步失败保留重试信息，以 execution 结束事件确定整轮结果。工具请求支持允许本次和拒绝，表单按字段收集后统一回复，多选按行输入。取消会等待服务确认，无法确认时关闭连接。
+
+### Antigravity（反重力）
+
+入口为本机 `agy acp --stdio`，通过 ACP v1 的 JSON-RPC 连接。可用 `MYADE_AGY_PATH` 指定可执行文件的绝对路径。Windows 也会查找 `%LOCALAPPDATA%\agy\bin`。Agent Hub 提供官方安装指引和版本检测，登录用 `agy login`，更新用 `agy update`。握手成功只说明本机 CLI 可以建会话。
+
+模型、思考强度与权限读取 `session/new` 的 `configOptions`。目录探测在临时会话关闭默认定制项，逐个选择模型读取它提供的强度。正式对话只在发送前应用所选配置，按模型、强度、模式的顺序等待确认。输入框“默认”沿用会话当前值，工具栏显示实际返回的值。输入 `/` 可筛选会话公布的命令，点击后可补充参数，按发送才执行。
+
+| 控件 | ACP 模式 | 实际语义 |
+| --- | --- | --- |
+| 请求批准 | `default` | 由 agy 本机策略决定何时询问。工作区内新建文件可能直接执行。 |
+| 自动接受编辑 | `accept-edits` | 允许工作区内编辑，命令等操作仍可能触发审批。 |
+| 先规划 | `plan` | 先制定计划，仍可能执行工具。 |
+
+命名的 stdio MCP 服务经 `session/new.mcpServers` 注入，仅用于当前会话。工具卡按调用 ID 合并进度、结果和文件变更行数。执行计划单独归类，思考只显示状态。审批按服务端给出的选项回传原始选项 ID。原生提问通过 `elicitation/create` 逐题呈现，支持单选、多选、布尔、整数、数值和文本。多选用选项 ID 区分重名与带逗号的选项，自填内容按原生表单字段单独传回。取消任一题会取消整组，不支持的表单会提示并取消。
+
+停止发送 `session/cancel`，撤回未决审批和问题，确认后可在原连接继续。超时关闭连接，不重放输入。工具结束后相应卡片失效。上下文占用取自 `usage_update`，会话累计量按回合结果累加。
+
+Windows 上的 agy 1.5.29 自行处理 HTTP 429 和 503 重试，ACP 没有逐次通知。适配器通过启动时间和子进程 PID 匹配 agy 默认日志，仅在回合中读取新增的模型重试记录。临时状态显示状态码、原因分类、次数和本次等待时长，不复制日志原文，也不重新发送请求。日志缺失或格式不匹配时仅使用 ACP 事件。若请求或执行器错误以警告文本和 `end_turn` 一起返回，适配器会合并分片并将回合标为失败。
+
+### 状态与错误
+
+Adapter 将等待、重试、思考和压缩进度映射到 `Event.Status`。最新状态替换前一条，恢复输出或结束时清空。需要保留的警告和压缩结果走 `Event.Notice`。计划和工具活动按 ID 更新，审批撤回通过 `WithdrawnApproval` 关联原卡片。用量快照 `Usage` 在会话内更新，上下文占用和累计用量分开显示。
+
+Claude 按 `is_error` 和结果类型共同判断失败，保留 HTTP 状态、助手错误及结果详情。Codex 的 `error.willRetry` 只标记重试，最终状态取自 `turn/completed`。重试由 Agent 控制，宿主不重新发送用户输入。接入新 Agent 时应验证限流重试、恢复、最终失败、停止以及敏感字段过滤。
+
+## 3. 新增一种 Agent：正常情况下只新增一个 Go 文件
+
+1. 读厂商**公开的程序化控制文档**，确认握手、创建会话、流式响应、审批、取消和关闭。优先复用稳定协议；不要解析终端 UI 文本。若必须新增 transport，在 adapter 内接好，并保持宿主接口不变。
+2. 在 `internal/agent/` 新增 `<provider>.go`，实现 `Driver.Open` 与 `Session`，用同文件的 `init` 调用 `register(Provider{...})`。`Provider.ID` 不用展示名或进程名；新增 ID 不应改宿主 switch、前端 switch 。需要模型切换时实现 `CatalogDriver` 和 `ConfigurableSession`，并在 `Provider.Permissions` 声明支持的权限。未单独配置图标的 Agent 使用通用图标。
+3. 将厂商字段、请求与锁定的版本约定留在 adapter 内。`Open` 应有超时，半途失败必须清理；`Prompt` 只报告本轮所属的流和审批，不持有锁调用业务回调；`Respond` 只答仍待处理且实际可选的原生请求；`Close` 可重复调用。Windows 启动走共享 `spawn`，用户输入经协议，不拼进 shell。
+4. 加 fixture：至少有握手、流式增量、陌生会话事件隔离、审批拒绝、已确认取消、取消后继续发送。然后用真实 Windows 安装验一次；对 `.cmd`、带空格/中文目录、进程树及策略拦截，单独记录验证结果。fixture 通过不等于真实 Agent、真实模型或 MCP 调用已验证。
+
+## 4. 构建与验证
+
+Claude 桥参考 Kettu 的 `src/agent-host/agents/claude-code.ts` 和 Paseo 的 `packages/server/src/server/agent/providers/claude/agent.ts`。每个会话保持一个 SDK Query，Go 端负责进程及回合生命周期。Node.js 20+ 和 Claude Code 使用本机安装。`npm ci` 默认跳过 SDK 可选的 CLI 二进制包。首次构建或依赖变化后执行安装，修改桥后重新生成，再编译 Go。
+
+```powershell
+npm --prefix internal/agent/claude-bridge ci --ignore-scripts
+go generate ./internal/agent
+go build .
+```
+
+生成的 `dist/bridge.mjs` 由 Go 内嵌，不提交。没有生成桥时仍能构建和使用其他 Agent，Claude 在管理页报告缺失，依赖桥的测试会跳过。运行时临时脚本在握手结束后删除，应用无需携带 `node_modules`。
+
+```powershell
+$env:CGO_ENABLED = '0'
+go test ./...
+
+# 真实进程，默认只握手/建会话，不发送 prompt。使用当前机器上的安装。
+$env:MYADE_SMOKE_PROVIDER = 'codex'
+go test ./internal/agent -run '^TestLocalProviderHandshake$' -v -count=1
+
+# 本机 Codex CLI 连接本地模拟 Responses API，验证异步提问与回答。
+go test ./internal/agent -run '^TestCodexLocalQuestions$' -v -count=1
+
+$env:MYADE_SMOKE_PROVIDER = 'claude-code'
+$env:MYADE_CLAUDE_CLI_PATH = 'C:\path\to\claude.exe'
+go test ./internal/agent -run '^TestLocalProviderHandshake$' -v -count=1
+
+# 本机 Claude CLI 连接本地模拟 Messages API，在临时目录验证提问、写入审批、退出规划和中断。
+go test ./internal/agent -run '^TestClaudeLocalQuestions$' -v -count=1
+
+# 本机 Pi 握手及隔离的本地 HTTP 模型测试，不请求真实模型。
+$env:MYADE_SMOKE_PROVIDER = 'pi'
+go test ./internal/agent -run '^(TestLocalProviderHandshake|TestPiLocalFixture)$' -v -count=1
+
+# OpenCode 本机握手及本地模拟模型测试
+$env:MYADE_SMOKE_PROVIDER = 'opencode'
+go test ./internal/agent -run '^(TestLocalProviderHandshake|TestOpenCodeLocalFixture)$' -v -count=1
+
+# Antigravity 本机握手及真实 CLI + 临时用户目录 + 本地模拟 Gemini 服务
+$env:MYADE_SMOKE_PROVIDER = 'antigravity'
+go test ./internal/agent ./internal/app -run '^(TestLocalProviderHandshake|TestAntigravityLocalFixture|TestAntigravityDesktopLocal|TestAntigravityControls|TestAntigravityHub)$' -v -count=1
+
+# 可选在线验收会向当前配置的服务发送一条测试消息，可能消耗额度
+$env:MYADE_AGY_ONLINE = '1'
+try { go test ./internal/agent -run '^TestAntigravityOnline$' -count=1 -v } finally { Remove-Item Env:MYADE_AGY_ONLINE }
 ```
 
 可选变量：`MYADE_CODEX_PATH` 指向实际 `codex.exe` 或受支持的 `.cmd`；`MYADE_CLAUDE_CLI_PATH` 覆盖 Claude CLI 路径。Claude 显式使用本机 CLI；该变量未设置时也会尝试 `CLAUDE_CODE_EXECUTABLE`、PATH 和常见 Windows 安装位置。Windows 上传给 Claude SDK 的必须是原生 `.exe`。`MYADE_MCP_SERVERS` 值为 JSON 数组，如 `[ { "name": "myade-preview", "command": "<可信 MCP 可执行文件的绝对路径>", "args": [], "env": {} } ]`。不用时不设置。源码不会打印原始协议或 stderr。

@@ -29,5 +29,5 @@ func spawn(config Config, args ...string) (*process, error) {
 	for _, i := range []int{0, 3, 5} {
 		_ = files[i].Close()
 	}
-	return &process{in: files[1], out: files[2], stderr: files[4], kill: func() { _ = cmd.Process.Kill() }, wait: cmd.Wait}, nil
+	return &process{pid: cmd.Process.Pid, in: files[1], out: files[2], stderr: files[4], kill: func() { _ = cmd.Process.Kill() }, wait: cmd.Wait}, nil
 }

@@ -11,6 +11,7 @@ type Turn = {
   apiError?: string, retry?: string, limit?: string
   inputTokens?: number, outputTokens?: number, model?: string
   plans?: Map<string, string>
+  steers?: Set<string>
 }
 
 // A bridge owns one Query. Keep its input open between prompts, including while
@@ -148,6 +149,17 @@ async function consume() {
       }
       if (!failed && !t.hasText && message.subtype === "success" && message.result && !t.cancelled)
         write({ method: "text", params: { text: message.result } })
+      // A next-priority input may fold into this result or be consumed
+      // immediately afterwards. Keep the same MYade turn open for both.
+      if (t.steers?.size && !t.cancelled) {
+        for (const uuid of message.user_message_uuids ?? []) t.steers.delete(uuid)
+        if (message.user_message_uuid) t.steers.delete(message.user_message_uuid)
+        if (t.steers.size && !failed && message.user_message_uuid) {
+          t.hasText = t.streamed = false
+          continue
+        }
+        if (t.steers.size) session.close()
+      }
       finish(t, failed ? failure(t, message) : undefined)
       continue
     }
@@ -242,6 +254,7 @@ async function prompt(id: number, params: Prompt) {
       type: "user", uuid: t.uuid, session_id: "", parent_tool_use_id: null,
       message: { role: "user", content: params.text },
     } satisfies SDKUserMessage)
+    write({ method: "steerReady", params: { id: t.uuid } })
   } catch (error) {
     // A partial settings change would make the next turn's defaults ambiguous.
     const detail = error instanceof Error ? error.message.split("\n")[0] : ""
@@ -262,13 +275,26 @@ async function dispatch(line: string) {
       }
       break
     case "prompt": await prompt(id, params); break
+    case "steer": {
+      const t = turn
+      if (!t?.sent || t.cancelled || t.uuid !== params.turn) return fail(id, "当前回合已结束，补充消息未发送")
+      const uuid = randomUUID()
+      input.write({
+        type: "user", uuid, priority: "next", session_id: "", parent_tool_use_id: null,
+        message: { role: "user", content: params.text },
+      } satisfies SDKUserMessage)
+      t.steers ??= new Set()
+      t.steers.add(uuid)
+      write({ id, result: {} })
+      break
+    }
     case "interrupt": {
       const t = turn
       if (!t) break
       t.cancelled = true
       if (t.sent) {
         const receipt = await session.interrupt()
-        if (receipt?.still_queued.includes(t.uuid)) process.exit(1)
+        if (receipt?.still_queued.some(uuid => uuid === t.uuid || t.steers?.has(uuid))) process.exit(1)
       }
       break
     }

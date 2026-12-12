@@ -3,6 +3,9 @@ package data
 // Turn is the presentation snapshot for a single agent run. Its entries are
 // ordered by the host; the frontend never branches on provider method names.
 type Turn struct {
+	SteerReady     bool   `json:"-"`
+	SendingSteer   string `json:"-"`
+	Stopping       bool   `json:"-"`
 	Status         string `json:"-"`
 	State          TurnState
 	ElapsedSeconds int
@@ -39,6 +42,7 @@ const (
 	ActivityEdit    ActivityKind = "edit"
 	ActivityImage   ActivityKind = "image"
 	ActivityThought ActivityKind = "thought"
+	ActivityPlan    ActivityKind = "plan"
 )
 
 type TimelineChoice struct{ ID, Label string }
@@ -58,6 +62,7 @@ type TimelineEntry struct {
 	ID             string
 	Kind           EntryKind
 	Title, Text    string
+	Timestamp      string `json:",omitempty"`
 	Activity       ActivityKind
 	ActivityStatus string
 	Request        RequestState

@@ -1,0 +1,418 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+const Antigravity = "antigravity"
+
+type agyDriver struct{}
+
+func init() {
+	register(Provider{ID: Antigravity, Name: "Antigravity", Protocol: "ACP", Command: "agy", PathEnv: "MYADE_AGY_PATH", Driver: agyDriver{},
+		Permissions: []Permission{PermissionAsk, PermissionAcceptEdits, PermissionPlanFirst},
+		DocsURL:     "https://antigravity.google/docs/install?tab=cli",
+		Setup:       "按官方指南安装 Antigravity CLI，运行 agy login 登录，agy update 更新。先规划仍可执行工具，实际审批遵循本机设置。"})
+}
+
+type agySession struct {
+	steerInbox
+	session
+	retryLog string
+	// The reader may deliver configuration updates between any two calls.
+	id      string
+	config  []agyOption
+	catalog Catalog
+	usage   Usage
+	active  bool
+	failure error
+	warning string
+	early   map[string][]agyUpdate
+}
+type agyOption struct {
+	ID, Category, CurrentValue string
+	Options                    []struct{ Value, Name string }
+}
+type agyConfig struct {
+	SessionID     string
+	ConfigOptions []agyOption
+}
+
+var agyModes = map[Permission]string{PermissionAsk: "default", PermissionPlanFirst: "plan", PermissionAcceptEdits: "accept-edits"}
+
+func (agyDriver) Open(ctx context.Context, c Config) (Session, error) { return openAgy(ctx, c, false) }
+
+func (agyDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
+	s, err := openAgy(ctx, c, true)
+	if err != nil {
+		return Catalog{}, err
+	}
+	defer s.Close()
+	first := s.current()
+	// agy only advertises levels for the selected model. Inspect the others in
+	// the disposable discovery session, never by modifying the conversation.
+	for i, m := range first.Models {
+		if m.ID == first.Current.Model {
+			continue
+		}
+		if err := s.configure(ctx, "model", m.ID); err != nil {
+			if ctx.Err() != nil || !s.Alive() {
+				break
+			}
+			continue
+		}
+		if model, ok := s.current().model(m.ID); ok {
+			first.Models[i] = model
+		}
+	}
+	first.Commands = s.current().Commands
+	return *first, nil
+}
+
+func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	args := []string{"acp", "--stdio"}
+	if probe {
+		args = append(args, "--include-default-customizations=false")
+		c.MCP = nil
+	}
+	started := time.Now()
+	child, err := spawn(c, args...)
+	if err != nil {
+		return nil, err
+	}
+	s := &agySession{}
+	s.rpc = newPeer(child, "2.0")
+	s.rpc.start(s.handle)
+	var init struct{ ProtocolVersion int }
+	err = s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientInfo": map[string]string{"name": "myade", "version": "1"}, "clientCapabilities": map[string]any{"elicitation": map[string]any{"form": struct{}{}}}}, &init)
+	if err != nil || init.ProtocolVersion != 1 {
+		s.Close()
+		if err == nil {
+			err = errors.New("不支持的 ACP 版本")
+		}
+		return nil, fmt.Errorf("Antigravity 握手失败，请检查 agy update：%w", err)
+	}
+	servers := make([]any, 0, len(c.MCP))
+	for _, server := range c.MCP {
+		env := make([]map[string]string, 0, len(server.Env))
+		for k, v := range server.Env {
+			env = append(env, map[string]string{"name": k, "value": v})
+		}
+		servers = append(servers, map[string]any{"name": server.Name, "command": server.Command, "args": append([]string{}, server.Args...), "env": env})
+	}
+	var opened agyConfig
+	if err := s.rpc.call(ctx, "session/new", map[string]any{"cwd": c.Cwd, "mcpServers": servers}, &opened); err != nil {
+		s.Close()
+		var rpc *rpcError
+		if errors.As(err, &rpc) && rpc.Code == -32000 {
+			return nil, fmt.Errorf("请先运行 agy login 登录：%w", err)
+		}
+		return nil, err
+	}
+	if opened.SessionID == "" {
+		s.Close()
+		return nil, errors.New("Antigravity 未返回会话 ID")
+	}
+	if !probe {
+		s.retryLog = agyProcessLog(c, child.pid, started)
+	}
+	s.mu.Lock()
+	s.id = opened.SessionID
+	s.applyConfig(opened.ConfigOptions)
+	for _, update := range s.early[s.id] {
+		s.applyMetadata(update)
+	}
+	s.early = nil
+	s.mu.Unlock()
+	return s, nil
+}
+
+// Caller holds mu. Keep known levels of other models when the active model changes.
+func (s *agySession) applyConfig(options []agyOption) {
+	cat := Catalog{
+		Permissions: []Permission{}, Commands: s.catalog.Commands,
+		PermissionHint: "审批遵循本机策略，工作区内写入可能免审批。先规划仍可执行工具。",
+	}
+	levels := []Effort{}
+	for _, o := range options {
+		switch o.Category {
+		case "model":
+			cat.Current.Model = o.CurrentValue
+			for _, v := range o.Options {
+				if v.Value == "" {
+					continue
+				}
+				m, _ := s.catalog.model(v.Value)
+				m.ID, m.Label = v.Value, v.Name
+				if m.Label == "" {
+					m.Label = m.ID
+				}
+				cat.Models = append(cat.Models, m)
+			}
+		case "thought_level":
+			cat.Current.Effort = o.CurrentValue
+			for _, v := range o.Options {
+				if v.Value != "" {
+					label := v.Name
+					if label == "" {
+						label = v.Value
+					}
+					levels = append(levels, Effort{ID: v.Value, Label: label})
+				}
+			}
+		case "mode":
+			for _, v := range o.Options {
+				for permission, id := range agyModes {
+					if v.Value == id {
+						cat.Permissions = append(cat.Permissions, permission)
+						if o.CurrentValue == id {
+							cat.Current.Permission = permission
+						}
+					}
+				}
+			}
+		}
+	}
+	for i, m := range cat.Models {
+		if m.ID == cat.Current.Model {
+			cat.Models[i].Efforts = levels
+			cat.Models[i].DefaultEffort = cat.Current.Effort
+		}
+	}
+	s.config, s.catalog = options, cat
+}
+
+func (s *agySession) current() *Catalog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.catalog.snapshot()
+}
+func (s *agySession) configure(ctx context.Context, category, value string) error {
+	s.mu.Lock()
+	options := slices.Clone(s.config)
+	s.mu.Unlock()
+	for _, o := range options {
+		if o.Category != category {
+			continue
+		}
+		if !slices.ContainsFunc(o.Options, func(v struct{ Value, Name string }) bool { return v.Value == value }) {
+			break
+		}
+		if o.CurrentValue == value {
+			return nil
+		}
+		var changed agyConfig
+		err := s.rpc.call(ctx, "session/set_config_option", map[string]string{"sessionId": s.id, "configId": o.ID, "value": value}, &changed)
+		if err != nil {
+			if ctx.Err() != nil {
+				s.Close()
+			}
+			return err
+		}
+		if changed.ConfigOptions != nil {
+			s.mu.Lock()
+			s.applyConfig(slices.Clone(changed.ConfigOptions))
+			s.mu.Unlock()
+		}
+		for _, updated := range changed.ConfigOptions {
+			if updated.ID == o.ID && updated.CurrentValue == value {
+				return nil
+			}
+		}
+		return errors.New("Antigravity 未确认配置切换")
+	}
+	switch category {
+	case "model":
+		return errModel
+	case "thought_level":
+		return errEffort
+	}
+	return errors.New("Antigravity 未提供所选权限模式")
+}
+
+func (s *agySession) Prompt(ctx context.Context, text string, f Sink) error {
+	return s.PromptWithSettings(ctx, text, Settings{}, f)
+}
+func (s *agySession) PromptWithSettings(ctx context.Context, text string, cfg Settings, f Sink) error {
+	s.serial.Lock()
+	defer s.serial.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	init, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	if cfg.Permission == "" {
+		cfg.Permission = PermissionAsk
+	}
+	mode, ok := agyModes[cfg.Permission]
+	if !ok {
+		return errors.New("不支持的 Antigravity 权限模式")
+	}
+	s.setSink(f)
+	defer s.setSink(nil)
+	for _, setting := range []struct{ category, value string }{{"model", cfg.Model}, {"thought_level", cfg.Effort}, {"mode", mode}} {
+		if setting.value != "" {
+			if err := s.configure(init, setting.category, setting.value); err != nil {
+				s.emit(Event{Catalog: s.current()})
+				return err
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.active, s.failure, s.warning = true, nil, ""
+	usage := s.usage
+	s.mu.Unlock()
+	defer s.stopRequests()
+	s.emit(Event{Catalog: s.current()})
+	if usage.ContextWindow > 0 {
+		s.emit(Event{Usage: &usage})
+	}
+	s.emit(Event{Status: "等待模型响应…"})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	retries := watchAgyRetries(s.retryLog)
+	defer retries.close()
+	prompt := func(text string) (chan wire, func(), error) {
+		return s.rpc.request("session/prompt", map[string]any{"sessionId": s.id, "prompt": []map[string]string{{"type": "text", "text": text}}})
+	}
+	ch, cleanup, err := prompt(text)
+	if err != nil {
+		return err
+	}
+	defer func() { cleanup() }()
+	inbox := s.begin()
+	defer s.end()
+	s.emit(Event{SteerReady: true})
+	for {
+		select {
+		case req := <-inbox.requests:
+			if ctx.Err() != nil {
+				req.result <- steerUnavailable()
+				continue
+			}
+			// agy acknowledges a mid-run prompt by completing the previous
+			// request. Its replacement now owns the rest of the same stream.
+			select {
+			case m := <-ch:
+				req.result <- steerUnavailable()
+				return s.finish(m)
+			default:
+			}
+			next, release, err := prompt(req.text)
+			if err != nil {
+				req.result <- err
+				return err
+			}
+			select {
+			case <-ch:
+				cleanup()
+				ch, cleanup = next, release
+				req.result <- nil
+			case m := <-next:
+				release()
+				if m.Error != nil {
+					req.result <- m.Error
+					continue
+				}
+				req.result <- nil
+				// Very short replies can reach the reader before this select runs.
+				select {
+				case <-ch:
+					return s.finish(m)
+				default:
+				}
+			case <-s.rpc.done:
+				release()
+				req.result <- s.rpc.err
+				return s.rpc.err
+			case <-ctx.Done():
+				cleanup()
+				ch, cleanup = next, release
+				req.result <- ctx.Err()
+			case <-time.After(handshakeTimeout):
+				release()
+				req.result <- errors.New("Antigravity 未确认补充消息")
+			}
+		case <-retries.tick:
+			if status := retries.next(); status != "" && ctx.Err() == nil {
+				s.emit(Event{Status: status})
+			}
+		case <-ctx.Done():
+			s.mu.Lock()
+			s.stopping = true
+			s.mu.Unlock()
+			if s.rpc.notify("session/cancel", map[string]string{"sessionId": s.id}) != nil {
+				s.Close()
+				return ctx.Err()
+			}
+			s.stopRequests()
+			select {
+			case m := <-ch:
+				if err := s.finish(m); err != nil && !errors.Is(err, context.Canceled) {
+					s.Close()
+				}
+			case <-s.rpc.done:
+			case <-time.After(stopTimeout):
+				s.Close()
+			}
+			return ctx.Err()
+		case <-s.rpc.done:
+			return s.rpc.err
+		case m := <-ch:
+			err := s.finish(m)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+	}
+}
+
+func (s *agySession) finish(m wire) error {
+	s.message("", true)
+	var r struct {
+		StopReason string
+		Usage      struct{ TotalTokens int64 }
+	}
+	if err := decode(m, &r); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	failure := s.failure
+	s.usage.Total += r.Usage.TotalTokens
+	usage := s.usage
+	s.mu.Unlock()
+	if r.Usage.TotalTokens > 0 {
+		s.emit(Event{Usage: &usage})
+	}
+	if failure != nil {
+		return failure
+	}
+	switch r.StopReason {
+	case "end_turn":
+		return nil
+	case "cancelled":
+		return context.Canceled
+	case "max_tokens":
+		return errors.New("Antigravity 已达到输出长度上限")
+	case "max_turn_requests":
+		return errors.New("Antigravity 已达到回合请求上限")
+	case "refusal":
+		return errors.New("Antigravity 拒绝了本次请求")
+	default:
+		return fmt.Errorf("Antigravity 异常结束：%s", diagnostic(r.StopReason))
+	}
+}

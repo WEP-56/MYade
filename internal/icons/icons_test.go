@@ -11,6 +11,7 @@ func TestAllParse(t *testing.T) {
 		"emblem": Emblem, "claude": Agent(AgentClaude), "codex": Agent(AgentCodex),
 		"pi": Agent(AgentPi), "opencode": Agent(AgentOpenCode), "kiro": Agent(AgentKiro),
 		"gemini": Agent(AgentGemini), "custom": Agent(AgentCustom),
+		"antigravity": Agent(AgentAntigravity),
 	} {
 		if u := svg.Unsupported(); len(u) > 0 {
 			t.Errorf("%s unsupported: %v", name, u)

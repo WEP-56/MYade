@@ -52,6 +52,9 @@ func (a *App) attachLocal(path string) error {
 		for i := range a.convs {
 			for j := range a.convs[i].Messages {
 				m := &a.convs[i].Messages[j]
+				if m.AgentID == "" {
+					m.AgentID = a.convs[i].AgentID
+				}
 				if m.Turn != nil && m.Turn.State == data.TurnRunning {
 					m.Turn = settledTurn(m.Turn, false)
 				} else if m.Turn != nil {

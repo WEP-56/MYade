@@ -15,15 +15,16 @@ type Host struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	closed  bool
+	open    func(context.Context, agent.Provider, string) (agent.Session, error)
 }
 type entry struct {
-	providerID, cwd string
-	session         agent.Session
-	cancel          context.CancelFunc
-	stopping        bool
+	providerID, cwd   string
+	session           agent.Session
+	cancel            context.CancelFunc
+	stopping, opening bool
 }
 
-func NewHost() *Host { return &Host{entries: map[string]*entry{}} }
+func NewHost() *Host { return &Host{entries: map[string]*entry{}, open: openSession} }
 
 // Start runs one turn at a time per conversation. It owns the connection;
 // the UI does not see native IDs or RPC, and callbacks run off the UI thread.
@@ -31,13 +32,33 @@ func (h *Host) Start(id, providerID, cwd, text string, sink agent.Sink, finish f
 	return h.StartWithSettings(id, providerID, cwd, text, agent.Settings{}, sink, finish)
 }
 
-// StartWithSettings applies the selection in the existing session before sending text.
 func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error {
-	p, ok := agent.Lookup(providerID)
-	if !ok {
-		return fmt.Errorf("未注册的 agent：%s", providerID)
+	return h.StartTurn(TurnRequest{ID: id, Provider: providerID, Cwd: cwd, Text: text, Settings: settings}, sink, finish)
+}
+
+// From explicitly authorizes a handoff from the expected source. History is
+// evaluated only for a fresh connection, from an immutable display snapshot.
+type TurnRequest struct {
+	ID, Provider, From, Cwd, Text string
+	Settings                      agent.Settings
+	History                       func() string
+	Opened                        func()
+}
+
+func openSession(ctx context.Context, p agent.Provider, cwd string) (agent.Session, error) {
+	cfg, err := agent.ConfigFromEnv(p.ID, cwd)
+	if err != nil {
+		return nil, err
 	}
-	if settings.Permission != "" && !slices.Contains(p.Permissions, settings.Permission) {
+	return p.Driver.Open(ctx, cfg)
+}
+
+func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) error {
+	p, ok := agent.Lookup(r.Provider)
+	if !ok {
+		return fmt.Errorf("未注册的 agent：%s", r.Provider)
+	}
+	if r.Settings.Permission != "" && !slices.Contains(p.Permissions, r.Settings.Permission) {
 		return errors.New("该 Agent 不支持所选权限模式")
 	}
 	h.mu.Lock()
@@ -45,26 +66,26 @@ func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agen
 	if h.closed {
 		return errors.New("Agent 宿主已关闭")
 	}
-	e := h.entries[id]
-	if e == nil {
-		e = &entry{providerID: providerID, cwd: cwd}
-		h.entries[id] = e
+	source := r.From
+	if source == "" {
+		source = r.Provider
 	}
-	if e.providerID != providerID || e.cwd != cwd {
-		return errors.New("此对话的 Agent 或工作目录已改变，请新建对话")
+	e := h.entries[r.ID]
+	if e == nil {
+		e = &entry{providerID: source, cwd: r.Cwd}
+		h.entries[r.ID] = e
 	}
 	if e.cancel != nil {
 		return errors.New("此对话已有正在运行的回合")
 	}
-	if e.session != nil && !e.session.Alive() {
-		return errors.New("Agent 连接已断开，请新建对话")
+	if e.providerID != source || e.cwd != r.Cwd {
+		return errors.New("此对话的 Agent 或工作目录已改变，请重新选择")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e.cancel = cancel
-	e.stopping = false
-	existing := e.session
+	e.cancel, e.stopping = cancel, false
+	e.opening = source != r.Provider || e.session == nil || !e.session.Alive()
 	go func() {
-		err := h.run(ctx, id, e, p.Driver, existing, text, settings, sink)
+		err := h.run(ctx, r, e, p, sink)
 		h.mu.Lock()
 		e.cancel = nil
 		h.mu.Unlock()
@@ -75,24 +96,39 @@ func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agen
 	}()
 	return nil
 }
-func (h *Host) run(ctx context.Context, id string, e *entry, driver agent.Driver, s agent.Session, text string, settings agent.Settings, sink agent.Sink) error {
-	if s == nil {
-		cfg, err := agent.ConfigFromEnv(e.providerID, e.cwd)
+
+func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provider, sink agent.Sink) error {
+	s, text, settings := e.session, r.Text, r.Settings
+	if e.opening {
+		candidate, err := h.open(ctx, p, r.Cwd)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
-		s, err = driver.Open(ctx, cfg)
-		if err != nil {
-			return err
+		if r.History != nil {
+			text = r.History() + text
 		}
 		h.mu.Lock()
-		if h.entries[id] != e || h.closed {
+		if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
 			h.mu.Unlock()
-			s.Close()
+			candidate.Close()
 			return context.Canceled
 		}
-		e.session = s
+		// Commit only after Open succeeds. A prompt error belongs to the new session.
+		e.session, e.providerID, e.opening = candidate, p.ID, false
 		h.mu.Unlock()
+		if r.Opened != nil {
+			r.Opened()
+		}
+		if s != nil {
+			s.Close()
+		}
+		s = candidate
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if configurable, ok := s.(agent.ConfigurableSession); ok {
 		return configurable.PromptWithSettings(ctx, text, settings, sink)
@@ -105,7 +141,7 @@ func (h *Host) run(ctx context.Context, id string, e *entry, driver agent.Driver
 func (h *Host) Respond(id, approval, option string) error {
 	h.mu.Lock()
 	var s agent.Session
-	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping {
+	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping && !e.opening {
 		s = e.session
 	}
 	h.mu.Unlock()
@@ -118,11 +154,11 @@ func (h *Host) PrepareSteer(id, text string) func() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var session agent.SteerableSession
-	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping {
+	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping && !e.opening {
 		session, _ = e.session.(agent.SteerableSession)
 	}
 	if session == nil {
-		return func() error { return errors.New("当前回合无法接收回答，请稍后重试") }
+		return func() error { return errors.New("当前回合无法接收补充消息，请稍后重试") }
 	}
 	return session.PrepareSteer(text)
 }

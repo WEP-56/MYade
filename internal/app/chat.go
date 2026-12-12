@@ -31,6 +31,9 @@ func choiceName(choices []choice, id string) string {
 			return x.name
 		}
 	}
+	if len(choices) == 0 {
+		return ""
+	}
 	return choices[0].name
 }
 
@@ -78,25 +81,35 @@ func (a *App) composer(t design.Tokens) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 13, 10), s.Gap(8), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowCardHover)).Children(func() {
 			ui.Show(func() bool { c := a.activeConversation(); return c != nil && c.Archived }, func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text(func() string {
-						if a.host != nil && a.historyOnly(a.activeConversation()) {
-							return "此历史会话已归档。恢复后可查看记录。"
-						}
-						return "此会话已归档。恢复后可继续记录内容。"
-					}).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0))
+					ui.Text("此会话已归档。恢复后可继续记录内容。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0))
 					button(t, BtnSoft, BtnSM, func() { a.archiveConversation(a.activeConv.Peek(), false) }, func() { ui.Text("恢复会话") }).Label("恢复当前会话")
 				})
 			}, func() {
 				if a.host != nil {
-					ui.Show(func() bool { return a.historyOnly(a.activeConversation()) }, func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Text("此会话仅供查看。请新建会话继续与 Agent 对话。").Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(t.TextSecondary))
-							button(t, BtnSoft, BtnSM, func() {
-								if c := a.activeConversation(); c != nil {
-									a.startNewSession(c.ProjectID)
-									a.changeDraftAgent(c.AgentID)
+					ui.Show(a.handoffPending, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Background(t.AccentSoft), s.Radius(7)).Children(func() {
+							ui.Text(func() string {
+								c := a.activeConversation()
+								if c == nil {
+									return ""
 								}
-							}, func() { ui.Text("新建会话") }).Label("在当前工作区新建会话")
+								target := a.agentName(a.currentComposerConfig().agent)
+								if a.runningTurn() != nil {
+									if a.runningTurn().Stopping {
+										return "正在停止交接…"
+									}
+									return "正在连接 " + target + "…"
+								}
+								if a.modelProbe().loading {
+									return "正在读取 " + target + " 的模型…"
+								}
+								return "发送时交给 " + target + "，并附上近期对话和工具摘要"
+							}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.TextColor(t.Accent))
+							button(t, BtnGhost, BtnSM, func() {
+								if c := a.activeConversation(); c != nil {
+									a.chooseAgent(c.AgentID)
+								}
+							}, func() { ui.Text("取消交接") }).Label("取消交接").Disabled(a.settingsLocked)
 						})
 					})
 				} else {
@@ -108,34 +121,32 @@ func (a *App) composer(t design.Tokens) {
 						})
 					})
 				}
-				input := ui.TextArea(a.draft).Placeholder(func() string {
+				var editor *ui.TextAreaElement
+				if a.host != nil {
+					a.commandSuggestions(t, func(text string) {
+						editor.ReplaceText(0, len([]rune(a.draft.Peek())), text)
+						editor.Focus()
+					})
+				}
+				editor = ui.TextArea(a.draft)
+				editor.Placeholder(func() string {
 					if a.runningTurn() != nil {
-						if a.host != nil {
-							return "写下下一条消息，本轮结束后可发送…"
+						if a.host != nil && !a.runningTurn().SteerReady {
+							return "当前暂不能插话，可先写下草稿…"
 						}
 						return "补充要求，调整本轮方向…"
 					}
-					if c := a.activeConversation(); c != nil {
-						if ag := a.agent(c.AgentID); ag != nil {
-							return "给 " + ag.Name + " 留个话…"
-						}
-					}
-					if ag := a.agent(a.draftAgent.Get()); ag != nil {
+					if ag := a.agent(a.currentComposerConfig().agent); ag != nil {
 						return "给 " + ag.Name + " 留个话…"
 					}
 					return "说说你想做什么…"
 				}).OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter && k.Mods&ui.Shift == 0 {
-						if a.host == nil || (a.runningTurn() == nil && !a.historyOnly(a.activeConversation())) {
-							a.submit()
-						}
+						a.submit()
 						return true
 					}
 					return false
 				}).Label("会话内容").Ref(&a.composerInput).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(56), s.MinHeight(0), s.Padding(3, 4), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(13.5), s.TextColor(t.TextPrimary), s.PlaceholderColor(t.TextMuted))
-				if a.host != nil {
-					input.Disabled(func() bool { return a.historyOnly(a.activeConversation()) })
-				}
 				a.composerToolbar(t)
 			})
 		})

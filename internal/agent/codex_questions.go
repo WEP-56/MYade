@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -50,7 +49,7 @@ func (s *codexSession) PrepareSteer(text string) func() error {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turn == nil || s.turn.id == "" {
-		return func() error { return errors.New("当前回合无法接收回答，请重新提交") }
+		return steerUnavailable
 	}
 	turnID := s.turn.id
 	return func() error {

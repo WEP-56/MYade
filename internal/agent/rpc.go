@@ -13,6 +13,7 @@ import (
 )
 
 type process struct {
+	pid         int
 	in          io.WriteCloser
 	out, stderr io.ReadCloser
 	kill        func()

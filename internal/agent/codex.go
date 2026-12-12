@@ -265,6 +265,7 @@ func (s *codexSession) PromptWithSettings(ctx context.Context, text string, sett
 	s.turnMu.Lock()
 	t.id = started.Turn.ID
 	s.turnMu.Unlock()
+	s.emit(Event{SteerReady: true})
 	for {
 		select {
 		case <-s.rpc.done:

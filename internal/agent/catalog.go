@@ -15,10 +15,12 @@ type Settings struct {
 type Permission string
 
 const (
-	PermissionAsk    Permission = "ask"
-	PermissionPlan   Permission = "plan"
-	PermissionReview Permission = "review"
-	PermissionFull   Permission = "full"
+	PermissionAsk         Permission = "ask"
+	PermissionPlan        Permission = "plan"
+	PermissionReview      Permission = "review"
+	PermissionFull        Permission = "full"
+	PermissionAcceptEdits Permission = "accept-edits"
+	PermissionPlanFirst   Permission = "plan-first"
 )
 
 // CatalogDriver queries provider metadata without creating a chat session.
@@ -27,13 +29,18 @@ type CatalogDriver interface {
 }
 
 type Effort struct{ ID, Label string }
+type Command struct{ Name, Description, Hint string }
 type Model struct {
 	ID, Label, DefaultEffort string
 	Efforts                  []Effort
 }
 type Catalog struct {
-	Current Settings
-	Models  []Model
+	Current  Settings
+	Models   []Model
+	Commands []Command
+	// Non-nil when the session narrows the provider's supported modes.
+	Permissions    []Permission
+	PermissionHint string
 }
 
 // ConfigurableSession extends Session without changing existing drivers or callers.
@@ -43,6 +50,8 @@ type ConfigurableSession interface {
 }
 
 func (c Catalog) snapshot() *Catalog {
+	c.Commands = slices.Clone(c.Commands)
+	c.Permissions = slices.Clone(c.Permissions)
 	c.Models = slices.Clone(c.Models)
 	for i := range c.Models {
 		c.Models[i].Efforts = slices.Clone(c.Models[i].Efforts)

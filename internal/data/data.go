@@ -31,10 +31,12 @@ const (
 type PermissionMode string
 
 const (
-	PermissionSupervised PermissionMode = "supervised"
-	PermissionAuto       PermissionMode = "auto"
-	PermissionReview     PermissionMode = "review"
-	PermissionPlan       PermissionMode = "plan"
+	PermissionSupervised  PermissionMode = "supervised"
+	PermissionAuto        PermissionMode = "auto"
+	PermissionReview      PermissionMode = "review"
+	PermissionPlan        PermissionMode = "plan"
+	PermissionAcceptEdits PermissionMode = "accept-edits"
+	PermissionPlanFirst   PermissionMode = "plan-first"
 )
 
 type Agent struct {
@@ -90,6 +92,8 @@ type Message struct {
 	ID          string
 	Role        string // user | agent | system
 	AgentID     string
+	HandoffFrom string `json:",omitempty"`
+	Unsent      bool   `json:",omitempty"`
 	Content     string
 	Timestamp   string
 	ToolSteps   []ToolStep
@@ -209,6 +213,7 @@ var Agents = []Agent{
 	{ID: "claude-code", Name: "Claude Code", ShortName: "Claude", Icon: icons.AgentClaude, Color: "#d97757", Protocol: "Claude Agent SDK", Transport: TransportStdio, Enabled: true},
 	{ID: "pi", Name: "Pi", ShortName: "Pi", Icon: icons.AgentPi, Color: "#64748b", Protocol: "Pi RPC", Transport: TransportStdio, Enabled: true},
 	{ID: "opencode", Name: "OpenCode", ShortName: "OpenCode", Icon: icons.AgentOpenCode, Color: "#64748b", Protocol: "OpenCode v2", Transport: "HTTP + SSE", Enabled: true},
+	{ID: "antigravity", Name: "Antigravity", ShortName: "Antigravity", Icon: icons.AgentAntigravity, Color: "#4285f4", Protocol: "ACP", Transport: TransportStdio, Enabled: true},
 }
 
 var DefaultExtensions = Extensions{

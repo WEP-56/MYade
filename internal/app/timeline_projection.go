@@ -70,6 +70,8 @@ func activityName(kind data.ActivityKind) string {
 		return "查看图片"
 	case data.ActivityThought:
 		return "思考"
+	case data.ActivityPlan:
+		return "执行计划"
 	default:
 		return ""
 	}

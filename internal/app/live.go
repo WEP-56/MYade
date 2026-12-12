@@ -81,6 +81,9 @@ func (a *App) applyCatalog(id string, cat agent.Catalog, err error) {
 	}
 	a.probes[id] = state
 	if a.draftAgent.Peek() == id {
+		if cat.Permissions != nil && !slices.Contains(cat.Permissions, permissionValue(a.permission.Peek())) {
+			a.permission.Set(data.PermissionSupervised)
+		}
 		selected := a.draftModel.Peek()
 		if selected != "default" && !slices.ContainsFunc(cat.Models, func(m agent.Model) bool { return m.ID == selected }) {
 			a.draftModel.Set("default")
@@ -99,9 +102,36 @@ func (a *App) applyCatalog(id string, cat agent.Catalog, err error) {
 	a.bump(a.convRev)
 }
 
+// A conversation can lose a model or a level while the picker is open.
+// A nil Efforts list on an inactive model is still unknown until selected.
+func reconcileCatalog(c *data.Conversation, cat *agent.Catalog) {
+	if cat.Permissions != nil && !slices.Contains(cat.Permissions, permissionValue(c.PermissionMode)) {
+		c.PermissionMode = data.PermissionSupervised
+	}
+	if cat.Models == nil {
+		return
+	}
+	model := c.Model
+	if model == "default" {
+		model = cat.Current.Model
+	}
+	for _, m := range cat.Models {
+		if m.ID != model {
+			continue
+		}
+		if (m.Efforts != nil || model == cat.Current.Model) && !slices.ContainsFunc(m.Efforts, func(e agent.Effort) bool { return e.ID == c.Effort }) {
+			c.Effort = "default"
+		}
+		return
+	}
+	if model != "" {
+		c.Model, c.Effort = "default", "default"
+	}
+}
+
 func (a *App) liveCatalog() *agent.Catalog {
 	a.convRev.Get()
-	if c := a.catalogs[a.activeConv.Get()]; c != nil {
+	if c := a.catalogs[a.activeConv.Get()]; c != nil && !a.handoffPending() {
 		return c
 	}
 	return a.modelProbe().catalog
@@ -111,15 +141,11 @@ type conversationHost interface {
 	Providers() []agenthost.ProviderInfo
 	Inspect(context.Context, string) agent.Installation
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
-	StartWithSettings(id, provider, cwd, text string, settings agent.Settings, sink agent.Sink, finish func(error)) error
+	StartTurn(request agenthost.TurnRequest, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
 	PrepareSteer(id, text string) func() error
 	Cancel(id string)
 	Close()
-}
-
-func (a *App) historyOnly(c *data.Conversation) bool {
-	return a.host != nil && c != nil && len(c.Messages) > 0 && !a.liveIDs[c.ID]
 }
 
 func (a *App) liveModelChoices() []choice {
@@ -143,12 +169,26 @@ func (a *App) liveEffortChoices() []choice {
 			model = cat.Current.Model
 		}
 		for _, m := range cat.Models {
-			if m.ID == model {
-				for _, e := range m.Efforts {
-					options = append(options, choice{e.ID, e.Label})
-				}
-				break
+			if m.ID != model {
+				continue
 			}
+			// Some agents only publish levels for the selected model. Never
+			// override an active model's explicit lack of levels with probe data.
+			levels := m.Efforts
+			if levels == nil && model != cat.Current.Model {
+				if probe := a.modelProbe().catalog; probe != nil {
+					for _, known := range probe.Models {
+						if known.ID == model {
+							levels = known.Efforts
+							break
+						}
+					}
+				}
+			}
+			for _, e := range levels {
+				options = append(options, choice{e.ID, e.Label})
+			}
+			break
 		}
 	}
 	return options
@@ -160,10 +200,15 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
-	if a.historyOnly(c) || len(m.Attachments) > 0 || m.Content == "" {
+	if c.Archived || runningTurnFor(c) != nil || len(m.Attachments) > 0 || m.Content == "" {
 		return false
 	}
 	id, messageID, started := c.ID, m.ID, time.Now()
+	next, switching := a.handoffs[id]
+	if !switching {
+		next = composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
+	}
+	m.AgentID, m.Unsent = next.agent, switching
 	post := a.post
 	var mu sync.Mutex
 	var events []agent.Event
@@ -184,7 +229,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				batch := events
 				events = nil
 				mu.Unlock()
-				_, row := a.liveMessage(id, messageID)
+				conv, row := a.liveMessage(id, messageID)
 				if row == nil || row.Turn.State != data.TurnRunning {
 					return
 				}
@@ -195,6 +240,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						turn.Status = e.Status
 					}
 					switch {
+					case e.SteerReady:
+						turn.SteerReady = !turn.Stopping
 					case e.EditorText != nil:
 						if a.activeConv.Peek() == id && a.draft.Peek() == "" {
 							a.draft.Set(*e.EditorText)
@@ -206,8 +253,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 					case e.Notice != "":
 						turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("notice"), Kind: data.EntryNotice, Title: e.Notice})
 					case e.Catalog != nil:
-						if len(e.Catalog.Models) > 0 {
+						if len(e.Catalog.Models) > 0 || e.Catalog.Permissions != nil || e.Catalog.Commands != nil {
 							a.catalogs[id] = e.Catalog
+							reconcileCatalog(conv, e.Catalog)
 						}
 					case e.Activity != nil:
 						work := e.Activity
@@ -224,7 +272,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 						if work.Title != "" {
 							entry.Title = work.Title
 						}
-						if work.Detail != "" || work.Status == "completed" {
+						if work.Detail != "" {
 							entry.Text = work.Detail
 						}
 						if work.Status != "" {
@@ -237,6 +285,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 							}
 						}
 					case e.Approval != nil:
+						if turn.Stopping {
+							continue
+						}
 						req := e.Approval
 						entry := data.TimelineEntry{ID: req.ID, Kind: data.EntryApproval, Title: req.Title, Text: req.Detail, Request: data.RequestPending, FollowUp: req.FollowUp, FreeText: req.Input != nil}
 						if req.Question {
@@ -277,10 +328,16 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			if row == nil || row.Turn.State != data.TurnRunning {
 				return
 			}
-			t := settledTurn(row.Turn, err == nil)
+			if row.Unsent {
+				delete(a.handoffs, id)
+			}
+			t := settledTurn(row.Turn, err == nil && !row.Turn.Stopping)
+			if row.Unsent {
+				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("handoff"), Kind: data.EntryNotice, Title: "交接未完成，消息未发送，已保留原 Agent"})
+			}
 			t.ElapsedSeconds = int(time.Since(started).Seconds())
 			t.State = data.TurnDone
-			if errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) || (row.Turn.Stopping && err == nil) {
 				t.State = data.TurnStopped
 			} else if err != nil {
 				t.State = data.TurnFailed
@@ -291,9 +348,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			a.saveLocal()
 		})
 	}
-	cfg := agent.Settings{Model: c.Model, Effort: c.Effort}
-	if len(a.providers[c.AgentID].Permissions) > 0 {
-		cfg.Permission = permissionValue(c.PermissionMode)
+	cfg := agent.Settings{Model: next.model, Effort: next.effort}
+	if len(a.providers[next.agent].Permissions) > 0 {
+		cfg.Permission = permissionValue(next.permission)
 	}
 	if cfg.Model == "default" {
 		cfg.Model = ""
@@ -302,8 +359,38 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		cfg.Effort = ""
 	}
 	m.Turn = &data.Turn{State: data.TurnRunning}
-	a.liveIDs[id] = true
-	if err := a.host.StartWithSettings(id, c.AgentID, cwd, m.Content, cfg, sink, finish); err != nil {
+	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Settings: cfg}
+	if len(c.Messages) > 0 {
+		snapshot := *c
+		snapshot.Messages = slices.Clone(c.Messages)
+		req.History = func() string { return historyPrefix(snapshot, next.agent, cwd) }
+	}
+	if switching {
+		req.From = c.AgentID
+		m.Turn.Status = "正在连接 " + a.agentName(next.agent) + "…"
+	}
+	req.Opened = func() {
+		post(func() {
+			conv, row := a.liveMessage(id, messageID)
+			if row == nil || row.Turn.State != data.TurnRunning {
+				return
+			}
+			delete(a.catalogs, id)
+			delete(a.usage, id)
+			if switching {
+				row.HandoffFrom, row.Unsent = conv.AgentID, false
+				conv.AgentID, conv.Model, conv.Effort, conv.PermissionMode = next.agent, next.model, next.effort, next.permission
+				delete(a.handoffs, id)
+				expireFollowUps(conv)
+				t := *row.Turn
+				t.Status = ""
+				row.Turn = &t
+				a.saveLocal()
+			}
+			a.bump(a.convRev)
+		})
+	}
+	if err := a.host.StartTurn(req, sink, finish); err != nil {
 		finish(err)
 	}
 	return true
@@ -312,6 +399,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 func settledTurn(old *data.Turn, keepFollowUps bool) *data.Turn {
 	t := *old
 	t.Status = ""
+	t.Stopping = false
+	t.SteerReady, t.SendingSteer = false, ""
 	t.Entries = slices.Clone(old.Entries)
 	t.State = data.TurnStopped
 	for i := range t.Entries {
@@ -327,6 +416,9 @@ func settledTurn(old *data.Turn, keepFollowUps bool) *data.Turn {
 		}
 		if entry.Request == data.RequestPending || entry.Request == data.RequestSending {
 			entry.Request = data.RequestExpired
+			if entry.Kind == data.EntrySteer {
+				entry.Title = "补充消息未确认"
+			}
 		}
 	}
 	return &t
@@ -349,7 +441,11 @@ func (a *App) stopTurn() {
 		a.stopPreview()
 		return
 	}
-	if a.runningTurn() != nil {
+	if turn := a.runningTurn(); turn != nil && !turn.Stopping {
+		next := settledTurn(turn, false)
+		next.State, next.Stopping = data.TurnRunning, true
+		lastMessage(a.activeConversation()).Turn = next
+		a.bump(a.convRev)
 		a.host.Cancel(a.activeConv.Peek())
 	}
 }
@@ -405,7 +501,7 @@ func (a *App) respondTurn(message, request, option string) {
 	}
 	id := a.activeConv.Peek()
 	c := a.convByID(id)
-	if c == nil || c.Archived || a.historyOnly(c) {
+	if c == nil || c.Archived || (a.runningTurn() != nil && a.runningTurn().Stopping) {
 		return
 	}
 	mi := slices.IndexFunc(c.Messages, func(m data.Message) bool { return m.ID == message })
@@ -425,7 +521,7 @@ func (a *App) respondTurn(message, request, option string) {
 	var label string
 	if oi >= 0 {
 		label = entry.Choices[oi].Label
-	} else if entry.Kind == data.EntryQuestion && entry.FreeText {
+	} else if entry.Kind == data.EntryQuestion && (entry.FreeText || entry.MultiSelect) {
 		label = "已提交"
 		if option == "cancel" {
 			label = "已取消"
@@ -436,6 +532,10 @@ func (a *App) respondTurn(message, request, option string) {
 	h := a.host
 	send := func() error { return h.Respond(id, request, option) }
 	if entry.FollowUp != "" {
+		if a.handoffPending() {
+			a.pushToast("请先取消交接，再回答原 Agent", "warn")
+			return
+		}
 		if value, ok := strings.CutPrefix(option, "value:"); ok {
 			if strings.TrimSpace(value) == "" {
 				return
@@ -479,6 +579,9 @@ func (a *App) respondTurn(message, request, option string) {
 			if row.Turn == nil || index >= len(row.Turn.Entries) || row.Turn.Entries[index].ID != request {
 				return
 			}
+			if entry.FollowUp != "" && row.Turn.Entries[index].Request != data.RequestSending {
+				return
+			}
 			if err != nil {
 				if row.Turn.Entries[index].Request == data.RequestSending && (row.Turn.State == data.TurnRunning || entry.FollowUp != "") {
 					set(row, data.RequestPending, "")
@@ -487,6 +590,66 @@ func (a *App) respondTurn(message, request, option string) {
 				return
 			}
 			set(row, data.RequestAnswered, label)
+			a.saveLocal()
+		})
+	}()
+}
+
+// Keep the entry at the insertion point even when more output arrives before
+// the acknowledgement. Never take a draft from a different conversation.
+func (a *App) steerLive(c *data.Conversation, text string) {
+	m := lastMessage(c)
+	id, message, entry := c.ID, m.ID, a.uid("steer")
+	send := a.host.PrepareSteer(id, text)
+	t := *m.Turn
+	t.SendingSteer = entry
+	index := len(t.Entries)
+	t.Entries = append(slices.Clone(t.Entries), data.TimelineEntry{ID: entry, Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Title: "正在发送补充消息…", Request: data.RequestSending})
+	m.Turn = &t
+	draft := a.draft.Peek()
+	a.clearDraft()
+	a.bump(a.convRev)
+	post := a.post
+	go func() {
+		err := send()
+		post(func() {
+			if a.closed {
+				return
+			}
+			conv := a.convByID(id)
+			if conv == nil {
+				return
+			}
+			i := slices.IndexFunc(conv.Messages, func(row data.Message) bool { return row.ID == message })
+			if i < 0 {
+				return
+			}
+			row := &conv.Messages[i]
+			if row.Turn == nil || index >= len(row.Turn.Entries) || row.Turn.Entries[index].ID != entry {
+				return
+			}
+			next := *row.Turn
+			if next.SendingSteer == entry {
+				next.SendingSteer = ""
+			}
+			next.Entries = slices.Clone(next.Entries)
+			e := &next.Entries[index]
+			if err == nil {
+				e.Request, e.Title = data.RequestAnswered, ""
+			} else {
+				e.Request, e.Title = data.RequestExpired, "补充消息发送失败 · "+err.Error()
+				if _, switching := a.handoffs[id]; lastMessage(conv) == row && !switching {
+					if a.activeConv.Peek() == id {
+						if a.draft.Peek() == "" {
+							a.draft.Set(draft)
+						}
+					} else if a.drafts[id] == "" {
+						a.drafts[id] = draft
+					}
+				}
+			}
+			row.Turn = &next
+			a.bump(a.convRev)
 			a.saveLocal()
 		})
 	}()

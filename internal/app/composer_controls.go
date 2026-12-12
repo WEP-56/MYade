@@ -26,16 +26,92 @@ type composerConfig struct {
 	permission           data.PermissionMode
 }
 
+// Suggest only commands advertised by the active agent. Inserting a command
+// leaves it in the editor for review and arguments until the user sends it.
+func (a *App) commandSuggestions(t design.Tokens, insert func(string)) {
+	matches := ui.NewMemoFunc(func() []agent.Command {
+		query, ok := strings.CutPrefix(a.draft.Get(), "/")
+		if !ok || strings.ContainsAny(query, " \t\r\n") {
+			return nil
+		}
+		var out []agent.Command
+		if cat := a.liveCatalog(); cat != nil {
+			for _, command := range cat.Commands {
+				if strings.HasPrefix(strings.ToLower(command.Name), strings.ToLower(query)) {
+					out = append(out, command)
+				}
+			}
+		}
+		return out
+	}, slices.Equal)
+	ui.Show(func() bool { return len(matches.Get()) > 0 }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxHeight(150), s.Overflow(s.Scroll), s.Gap(2)).Children(func() {
+			ui.ForStore(matches.Get, func(cmd agent.Command) string { return cmd.Name }, func(cmd *ui.Store[agent.Command]) {
+				ui.ButtonBase().Label(func() string { return "插入命令 /" + cmd.Get().Name }).Style(treeRowStyle(t, 30, 8), s.NoShrink(true)).Tooltip(func() string {
+					return strings.TrimSpace(cmd.Get().Description + " " + cmd.Get().Hint)
+				}).OnClick(func() {
+					insert("/" + cmd.Peek().Name + " ")
+				}).Children(func() {
+					ui.Text(func() string { return "/" + cmd.Get().Name }).Style(s.TextColor(t.Accent), s.NoShrink(true))
+					ui.Text(func() string { return cmd.Get().Description }).Style(s.TextColor(t.TextMuted), s.MinWidth(0), s.SingleLine(true))
+				})
+			})
+		})
+	})
+}
+
 // currentComposerConfig reads either the new-session draft or the saved session.
 func (a *App) currentComposerConfig() composerConfig {
 	if c := a.activeConversation(); c != nil {
+		if next, ok := a.handoffs[c.ID]; ok {
+			return next
+		}
 		return composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
 	}
 	return composerConfig{a.draftAgent.Get(), a.draftModel.Get(), a.draftEffort.Get(), a.permission.Get()}
 }
 
+func (a *App) settingsLocked() bool {
+	c := a.activeConversation()
+	return c != nil && (c.Archived || (a.host != nil && runningTurnFor(c) != nil))
+}
+
+// Close already-open pickers on send or navigation. Handlers also guard
+// against queued input and late confirmation callbacks.
+func (a *App) settingsMenu(open *ui.Signal[bool]) *ui.MenuParts {
+	menu := ui.MenuBase(open)
+	menu.Trigger.Disabled(a.settingsLocked).Style(s.Disabled(s.Opacity(.45)))
+	ui.Watch(a.settingsLocked, func(locked, _ bool) {
+		if locked {
+			open.Set(false)
+		}
+	})
+	ui.Watch(a.activeConv.Get, func(_, _ string) { open.Set(false) })
+	return menu
+}
+
+func (a *App) chooseAgent(id string) {
+	if a.settingsLocked() || a.currentComposerConfig().agent == id {
+		return
+	}
+	if c := a.activeConversation(); c != nil {
+		if a.host == nil {
+			return
+		}
+		if id == c.AgentID {
+			delete(a.handoffs, c.ID)
+		} else {
+			a.handoffs[c.ID] = composerConfig{id, "default", "default", data.PermissionSupervised}
+		}
+		a.bump(a.convRev)
+		a.probeModels(false)
+		return
+	}
+	a.changeDraftAgent(id)
+}
+
 func (a *App) composerHasPermissions() bool {
-	return a.host == nil || len(a.providers[a.currentComposerConfig().agent].Permissions) > 0
+	return len(a.composerPermissions()) > 0
 }
 
 func (a *App) composerPermissions() []choice {
@@ -43,7 +119,11 @@ func (a *App) composerPermissions() []choice {
 		return permissionChoices
 	}
 	var out []choice
-	for _, p := range a.providers[a.currentComposerConfig().agent].Permissions {
+	modes := a.providers[a.currentComposerConfig().agent].Permissions
+	if cat := a.liveCatalog(); cat != nil && cat.Permissions != nil {
+		modes = cat.Permissions
+	}
+	for _, p := range modes {
 		opt := permissionOptions[p]
 		out = append(out, opt)
 	}
@@ -51,10 +131,12 @@ func (a *App) composerPermissions() []choice {
 }
 
 var permissionOptions = map[agent.Permission]choice{
-	agent.PermissionAsk:    {string(data.PermissionSupervised), "请求批准"},
-	agent.PermissionReview: {string(data.PermissionReview), "帮我批准"},
-	agent.PermissionFull:   {string(data.PermissionAuto), "完全访问"},
-	agent.PermissionPlan:   {string(data.PermissionPlan), "仅规划"},
+	agent.PermissionAsk:         {string(data.PermissionSupervised), "请求批准"},
+	agent.PermissionReview:      {string(data.PermissionReview), "帮我批准"},
+	agent.PermissionFull:        {string(data.PermissionAuto), "完全访问"},
+	agent.PermissionPlan:        {string(data.PermissionPlan), "仅规划"},
+	agent.PermissionAcceptEdits: {string(data.PermissionAcceptEdits), "自动接受编辑"},
+	agent.PermissionPlanFirst:   {string(data.PermissionPlanFirst), "先规划"},
 }
 
 func permissionValue(mode data.PermissionMode) agent.Permission {
@@ -67,6 +149,9 @@ func permissionValue(mode data.PermissionMode) agent.Permission {
 }
 
 func (a *App) chooseComposerPermission(mode data.PermissionMode) {
+	if a.settingsLocked() {
+		return
+	}
 	if a.host == nil || mode != data.PermissionAuto || a.currentComposerConfig().permission == mode {
 		a.setComposerPermission(mode)
 		return
@@ -81,8 +166,15 @@ func (a *App) chooseComposerPermission(mode data.PermissionMode) {
 }
 
 func (a *App) setComposerPermission(mode data.PermissionMode) {
+	if a.settingsLocked() {
+		return
+	}
 	if c := a.activeConversation(); c != nil {
-		if !c.Archived && c.PermissionMode != mode {
+		if next, ok := a.handoffs[c.ID]; ok {
+			next.permission = mode
+			a.handoffs[c.ID] = next
+			a.bump(a.convRev)
+		} else if c.PermissionMode != mode {
 			a.mutateConv(c.ID, func(c *data.Conversation) { c.PermissionMode = mode })
 		}
 		return
@@ -104,12 +196,41 @@ func (a *App) composerEffortChoices() []choice {
 	return effortChoices
 }
 
+// "Default" leaves the live session in control. Display its reported value
+// without turning that value into an explicit override on the next send.
+func (a *App) composerLabels() (string, string) {
+	cfg := a.currentComposerConfig()
+	model, effort := cfg.model, cfg.effort
+	if a.host != nil {
+		if cat := a.liveCatalog(); cat != nil {
+			if model == "default" && cat.Current.Model != "" {
+				model = cat.Current.Model
+			}
+			if effort == "default" && model == cat.Current.Model && cat.Current.Effort != "" {
+				effort = cat.Current.Effort
+			}
+		}
+	}
+	return choiceName(a.composerModelChoices(), model), choiceName(a.composerEffortChoices(), effort)
+}
+
 func (a *App) setComposerModel(value string) {
+	if a.settingsLocked() {
+		return
+	}
 	validEffort := func(id string) bool {
 		return slices.ContainsFunc(a.composerEffortChoices(), func(item choice) bool { return item.id == id })
 	}
 	if c := a.activeConversation(); c != nil {
-		if !c.Archived && c.Model != value {
+		if next, ok := a.handoffs[c.ID]; ok {
+			next.model = value
+			a.handoffs[c.ID] = next
+			if !validEffort(next.effort) {
+				next.effort = "default"
+				a.handoffs[c.ID] = next
+			}
+			a.bump(a.convRev)
+		} else if c.Model != value {
 			a.mutateConv(c.ID, func(c *data.Conversation) {
 				c.Model = value
 				if a.host != nil && !validEffort(c.Effort) {
@@ -126,8 +247,15 @@ func (a *App) setComposerModel(value string) {
 }
 
 func (a *App) setComposerEffort(value string) {
+	if a.settingsLocked() {
+		return
+	}
 	if c := a.activeConversation(); c != nil {
-		if !c.Archived && c.Effort != value {
+		if next, ok := a.handoffs[c.ID]; ok {
+			next.effort = value
+			a.handoffs[c.ID] = next
+			a.bump(a.convRev)
+		} else if c.Effort != value {
 			a.mutateConv(c.ID, func(c *data.Conversation) { c.Effort = value })
 		}
 		return
@@ -159,7 +287,7 @@ func (a *App) composerToolbar(t design.Tokens) {
 }
 
 func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
-	menu := ui.MenuBase(ui.NewSignal(false))
+	menu := a.settingsMenu(ui.NewSignal(false))
 	menu.Trigger.Style(pickerStyle(t), s.NoShrink(true)).Label("选择权限").Tooltip(func() string {
 		return "权限 · " + choiceName(a.composerPermissions(), string(a.currentComposerConfig().permission))
 	}).Children(func() {
@@ -172,17 +300,26 @@ func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
 		})
 	})
 	menu.Popup(func(panel ui.Element) {
-		panel.Style(menuStyle(t), s.Width(162))
+		hint := func() string {
+			if cat := a.liveCatalog(); cat != nil {
+				return cat.PermissionHint
+			}
+			return ""
+		}
+		panel.Style(menuStyle(t), s.Width(162), s.When(func() bool { return hint() != "" }, s.Width(220)))
 		ui.For(a.composerPermissions, func(item choice) string { return item.id }, func(item choice) {
 			selected := func() bool { return a.currentComposerConfig().permission == data.PermissionMode(item.id) }
 			pickerItem(t, menu, item.name, item.name, selected, func() { a.chooseComposerPermission(data.PermissionMode(item.id)) }, false)
+		})
+		ui.Show(func() bool { return hint() != "" }, func() {
+			ui.Text(hint).Style(s.Width(s.Fill), s.Padding(5, 8), s.FontSize(11), s.TextColor(t.TextMuted))
 		})
 	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 }
 
 func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 	open := ui.NewSignal(false)
-	menu := ui.MenuBase(open)
+	menu := a.settingsMenu(open)
 	if a.host != nil {
 		ui.Watch(func() bool { return open.Get() }, func(show, _ bool) {
 			if show {
@@ -197,7 +334,12 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 		if ag == nil {
 			return "选择 Agent、模型与思考强度"
 		}
-		return ag.Name + " · " + choiceName(a.composerModelChoices(), cfg.model) + " · 思考 " + choiceName(a.composerEffortChoices(), cfg.effort)
+		model, effort := a.composerLabels()
+		label := ag.Name + " · " + model
+		if len(a.composerEffortChoices()) > 1 {
+			label += " · 思考 " + effort
+		}
+		return label
 	}).Children(func() {
 		ui.Dynamic(func() {
 			if ag := a.agent(agentID.Get()); ag != nil {
@@ -206,12 +348,12 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 		})
 		ui.Text(func() string {
 			cfg := a.currentComposerConfig()
-			name := choiceName(a.composerModelChoices(), cfg.model)
+			name, _ := a.composerLabels()
 			ag := a.agent(cfg.agent)
 			if ag == nil {
 				return name
 			}
-			if cfg.model == "default" {
+			if cfg.model == "default" && name == "Agent 默认" {
 				return ag.ShortName + " 默认"
 			}
 			if size.Get().Width >= composerFullLabelWidth {
@@ -219,9 +361,10 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 			}
 			return name
 		}).Style(s.MinWidth(0), s.SingleLine(true))
-		ui.Show(func() bool { return size.Get().Width >= composerFullLabelWidth }, func() {
+		ui.Show(func() bool { return size.Get().Width >= composerFullLabelWidth && len(a.composerEffortChoices()) > 1 }, func() {
 			ui.Text(func() string {
-				return "· 思考 " + choiceName(a.composerEffortChoices(), a.currentComposerConfig().effort)
+				_, effort := a.composerLabels()
+				return "· 思考 " + effort
 			}).Style(s.TextColor(t.TextMuted), s.NoShrink(true))
 		})
 		ui.Icon(icons.ChevronDown).Style(s.Width(10), s.Height(10), s.NoShrink(true))
@@ -231,20 +374,24 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 		panel.Style(menuStyle(t), s.Padding(8), s.Gap(8), s.Width(func() float32 { return min(556, max(424, size.Get().Width), window.Get().Width-32) }))
 		query := ui.NewSignal("")
 		ui.TextInput(query).Placeholder("搜索模型…").AutoFocus().Label("搜索模型").Style(s.Width(s.Fill), s.Height(32), s.Padding(0, 9), s.Radius(7), s.Background(t.Sunken), s.TextColor(t.TextPrimary), s.FontSize(12))
-		ui.Row().Style(s.Width(s.Fill), s.Height(173), s.Align(s.Stretch), s.Gap(6)).Children(func() {
-			ui.Column().Style(s.Width(s.Percent(29)), s.MinWidth(0), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(230), s.Align(s.Stretch), s.Gap(6)).Children(func() {
+			ui.Column().Style(s.Width(s.Percent(29)), s.MinWidth(0), s.Overflow(s.Scroll), s.Gap(3)).Children(func() {
 				pickerHeading(t, "Agent 类型")
 				ui.For(a.enabledAgents, func(ag data.Agent) string { return ag.ID }, func(ag data.Agent) {
 					selected := func() bool { return agentID.Get() == ag.ID }
-					menu.Item().KeepOpen().Checked(selected).Disabled(func() bool { c := a.activeConversation(); return c != nil && c.AgentID != ag.ID }).Style(pickerRowStyle(t), s.When(selected, s.Background(t.AccentSoft), s.TextColor(t.Accent)), s.Disabled(s.Opacity(.4))).Label("选择 Agent：" + ag.Name).Tooltip(func() string {
+					menu.Item().KeepOpen().Checked(selected).Disabled(func() bool {
+						c := a.activeConversation()
+						return a.settingsLocked() || (a.host == nil && c != nil && c.AgentID != ag.ID)
+					}).Style(pickerRowStyle(t), s.When(selected, s.Background(t.AccentSoft), s.TextColor(t.Accent)), s.Disabled(s.Opacity(.4))).Label("选择 Agent：" + ag.Name).Tooltip(func() string {
 						if c := a.activeConversation(); c != nil && c.AgentID != ag.ID {
+							if a.host != nil {
+								return "下一条消息交给 " + ag.Name + "，并附上近期会话记录"
+							}
 							return "已有会话的 Agent 已锁定"
 						}
 						return ag.Name
 					}).OnClick(func() {
-						if a.activeConv.Peek() == "" {
-							a.changeDraftAgent(ag.ID)
-						}
+						a.chooseAgent(ag.ID)
 					}).Children(func() {
 						agentIcon(ag.Icon, ag.Color, 18)
 						ui.Text(ag.ShortName).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
@@ -252,11 +399,16 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 					})
 				})
 				ui.Show(func() bool { return a.activeConv.Get() != "" }, func() {
-					ui.Text("当前会话已锁定").Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(4, 8))
+					ui.Text(func() string {
+						if a.host != nil {
+							return "选择其他 Agent，发送时交接"
+						}
+						return "当前会话已锁定"
+					}).Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(4, 8))
 				})
 			})
 			pickerDivider(t)
-			ui.Column().Style(s.Width(s.Percent(37)), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Column().Style(s.Width(s.Percent(37)), s.When(func() bool { return len(a.composerEffortChoices()) <= 1 }, s.Grow(1)), s.MinWidth(0), s.Gap(3)).Children(func() {
 				pickerHeading(t, "模型")
 				if a.host != nil {
 					ui.Show(func() bool {
@@ -291,12 +443,14 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 					ui.Show(func() bool { return len(choices.Get()) == 0 }, func() { ui.Text("没有匹配的模型").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Padding(8)) })
 				})
 			})
-			pickerDivider(t)
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				pickerHeading(t, "思考强度")
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll), s.Gap(3)).Children(func() {
-					ui.For(a.composerEffortChoices, func(item choice) string { return item.id }, func(item choice) {
-						pickerItem(t, menu, "思考强度："+item.name, item.name, func() bool { return a.currentComposerConfig().effort == item.id }, func() { a.setComposerEffort(item.id) }, true)
+			ui.Show(func() bool { return len(a.composerEffortChoices()) > 1 }, func() {
+				pickerDivider(t)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					pickerHeading(t, "思考强度")
+					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll), s.Gap(3)).Children(func() {
+						ui.For(a.composerEffortChoices, func(item choice) string { return item.id }, func(item choice) {
+							pickerItem(t, menu, "思考强度："+item.name, item.name, func() bool { return a.currentComposerConfig().effort == item.id }, func() { a.setComposerEffort(item.id) }, true)
+						})
 					})
 				})
 			})
@@ -335,7 +489,14 @@ func pickerRowStyle(t design.Tokens) s.Attr {
 
 func (a *App) contextMeter(t design.Tokens) {
 	open := ui.NewSignal(false)
-	usage := func() agent.Usage { a.convRev.Get(); return a.usage[a.activeConv.Get()] }
+	usage := func() agent.Usage {
+		a.convRev.Get()
+		id := a.activeConv.Get()
+		if _, ok := a.handoffs[id]; ok {
+			return agent.Usage{}
+		}
+		return a.usage[id]
+	}
 	summary := func() string {
 		u := usage()
 		if u.ContextWindow > 0 {
@@ -363,10 +524,8 @@ func (a *App) contextMeter(t design.Tokens) {
 }
 
 func (a *App) composerCanSteer() bool {
-	if a.host != nil {
-		return false
-	}
-	return strings.TrimSpace(a.draft.Get()) != "" && len(a.attachmentList()) == 0
+	t := a.runningTurn()
+	return t != nil && !t.Stopping && (a.host == nil || (t.SteerReady && t.SendingSteer == "" && !a.handoffPending())) && strings.TrimSpace(a.draft.Get()) != "" && len(a.attachmentList()) == 0
 }
 
 func (a *App) composerIntent(t design.Tokens) {
@@ -379,39 +538,39 @@ func (a *App) composerIntent(t design.Tokens) {
 	ui.Show(func() bool { return a.runningTurn() != nil }, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Height(32), s.Background(t.Sunken), s.Radius(7)).Children(func() {
 			ui.Text(func() string {
-				if a.host != nil {
-					return "Agent 正在工作 · 可停止本轮"
-				}
 				if len(a.attachmentList()) > 0 {
 					return "调整方向只支持文字；附件保留在草稿中"
 				}
 				return "调整方向 · 补充内容会发给当前回合"
 			}).Style(s.FontSize(11), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-			ui.Show(a.composerCanSteer, func() {
-				iconButton(t, BtnGhost, BtnIconSM, icons.Square, 13, "停止本轮", "停止本轮", a.stopTurn)
-			})
 		})
 	})
 }
 
 func (a *App) composerSend(t design.Tokens) {
-	stopping := func() bool { return a.runningTurn() != nil && !a.composerCanSteer() }
-	button(t, BtnPrimary, BtnIcon, func() {
-		if stopping() {
-			a.stopTurn()
-			return
-		}
-		a.submit()
-	}, func() {
-		ui.Show(stopping, func() { treeIcon(icons.Square, 13) }, func() { treeIcon(icons.ArrowUp, 16) })
-	}).Label(func() string {
+	stop := func() bool {
+		turn := a.runningTurn()
+		return turn != nil && (turn.Stopping || strings.TrimSpace(a.draft.Get()) == "")
+	}
+	label := func() string {
 		switch {
 		case a.activeConv.Get() == "":
 			return "创建会话"
-		case stopping():
+		case stop():
+			if a.runningTurn().Stopping {
+				return "正在停止"
+			}
 			return "停止本轮"
 		case a.runningTurn() != nil:
+			if a.runningTurn().SendingSteer != "" {
+				return "正在发送补充消息"
+			}
+			if !a.composerCanSteer() {
+				return "暂时无法调整本轮方向"
+			}
 			return "调整本轮方向"
+		case a.handoffPending():
+			return "交接并发送"
 		case a.editMessage.Get() != "":
 			return "重发消息"
 		case a.timelinePreview:
@@ -421,14 +580,29 @@ func (a *App) composerSend(t design.Tokens) {
 		default:
 			return "保存消息"
 		}
-	}).Tooltip(func() string {
+	}
+	button(t, BtnPrimary, BtnIcon, func() {
+		if stop() {
+			a.stopTurn()
+			return
+		}
+		a.submit()
+	}, func() {
+		ui.Show(stop, func() { treeIcon(icons.Square, 13) }, func() { treeIcon(icons.ArrowUp, 16) })
+	}).Label(label).Tooltip(func() string {
 		switch {
 		case a.activeConv.Get() == "":
+			if a.host != nil {
+				return "创建会话并发送 · Enter 确认"
+			}
 			return "创建本地会话 · Enter 确认"
-		case stopping():
-			return "停止本轮"
 		case a.runningTurn() != nil:
-			return "Enter 调整本轮方向 · Shift+Enter 换行"
+			if a.composerCanSteer() {
+				return "Enter 调整本轮方向 · 清空输入框可停止"
+			}
+			return label()
+		case a.handoffPending():
+			return "交接并发送 · Enter 确认"
 		default:
 			return "Enter 提交 · Shift+Enter 换行"
 		}
@@ -436,9 +610,9 @@ func (a *App) composerSend(t design.Tokens) {
 		if a.activeConv.Get() == "" {
 			return !a.canCreateSession()
 		}
-		if a.runningTurn() != nil {
-			return false
+		if turn := a.runningTurn(); turn != nil {
+			return turn.Stopping || (!stop() && !a.composerCanSteer())
 		}
-		return a.historyOnly(a.activeConversation()) || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0)
+		return (a.handoffPending() && a.modelProbe().loading) || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0)
 	}).Style(s.NoShrink(true), s.Radius(999), s.Disabled(s.Opacity(.5)))
 }

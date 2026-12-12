@@ -401,13 +401,15 @@ func (a *App) settingsShortcuts(t design.Tokens) {
 func (a *App) agentHubDialog(t design.Tokens) {
 	ui.DialogBase(a.hubOpen, func(back, panel ui.Element) {
 		back.Style(s.Background(t.Backdrop))
-		panel.Style(s.Width(620), s.MaxWidth(s.Fill), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowFloat), s.Padding(16))
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		panel.Style(s.Width(620), s.MaxWidth(s.Percent(96)), s.MaxHeight(s.Percent(94)), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowFloat), s.Padding(16))
+		ui.Column().Style(s.MinHeight(0), s.Gap(10)).Children(func() {
 			ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text("Agent Hub").Style(s.FontSize(18), s.FontWeight(s.Semibold))
 				iconButton(t, BtnGhost, BtnIconSM, icons.X, 14, "关闭", "关闭", func() { a.hubOpen.Set(false) })
 			})
-			a.agentInstallations(t)
+			ui.Column().Style(s.MinHeight(0), s.Overflow(s.Scroll), s.Gap(10)).Children(func() {
+				a.agentInstallations(t)
+			})
 		})
 	})
 }

@@ -32,7 +32,8 @@ type App struct {
 	win               *mygo.Window
 	host              conversationHost
 	post              func(func())
-	liveIDs           map[string]bool
+	handoffs          map[string]composerConfig
+	drafts            map[string]string
 	catalogs          map[string]*agent.Catalog
 	usage             map[string]agent.Usage
 	providers         map[string]agenthost.ProviderInfo
@@ -124,7 +125,7 @@ func New() *App {
 		appearance: ui.NewSignal(design.DefaultAppearance),
 		extensions: ui.NewSignal(data.DefaultExtensions),
 
-		liveIDs: make(map[string]bool), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
+		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
 		probes: make(map[string]modelProbeState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),
 		agentRev: ui.NewSignal(0), installations: make(map[string]*inspectionState),
 		agents:  append([]data.Agent(nil), data.Agents...),

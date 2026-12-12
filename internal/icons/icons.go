@@ -120,16 +120,21 @@ var Emblem = ui.MustParseSVG([]byte(
 type AgentKey string
 
 const (
-	AgentClaude   AgentKey = "claude"
-	AgentCodex    AgentKey = "codex"
-	AgentPi       AgentKey = "pi"
-	AgentOpenCode AgentKey = "opencode"
-	AgentKiro     AgentKey = "kiro"
-	AgentGemini   AgentKey = "gemini"
-	AgentCustom   AgentKey = "custom"
+	AgentClaude      AgentKey = "claude"
+	AgentCodex       AgentKey = "codex"
+	AgentPi          AgentKey = "pi"
+	AgentOpenCode    AgentKey = "opencode"
+	AgentAntigravity AgentKey = "antigravity"
+	AgentKiro        AgentKey = "kiro"
+	AgentGemini      AgentKey = "gemini"
+	AgentCustom      AgentKey = "custom"
 )
 
 var agentGlyphs = map[AgentKey]*ui.SVG{
+	AgentAntigravity: ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">` +
+			`<path d="M3 17C8 17 8.5 5 12 5S16 17 21 17M9 18Q12 14 15 18"/>` +
+			`</svg>`)),
 	AgentClaude: ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">` +
 			`<path d="M12 3.2V20.8M3.2 12H20.8M5.8 5.8L18.2 18.2M18.2 5.8L5.8 18.2" stroke-width="2.5"/>` +

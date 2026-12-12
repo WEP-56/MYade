@@ -24,6 +24,7 @@ const bridgePath = "claude-bridge/dist/bridge.mjs"
 type claudeDriver struct{}
 type claudeSession struct {
 	session
+	steerID string
 	catalog Catalog
 }
 
@@ -132,6 +133,20 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	return s, nil
 }
 
+func (s *claudeSession) PrepareSteer(text string) func() error {
+	s.mu.Lock()
+	id := s.steerID
+	s.mu.Unlock()
+	if id == "" {
+		return steerUnavailable
+	}
+	return func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+		defer cancel()
+		return s.rpc.call(ctx, "steer", map[string]string{"turn": id, "text": text}, nil)
+	}
+}
+
 func (s *claudeSession) Prompt(ctx context.Context, text string, f Sink) error {
 	return s.PromptWithSettings(ctx, text, Settings{}, f)
 }
@@ -144,6 +159,7 @@ func (s *claudeSession) PromptWithSettings(ctx context.Context, text string, cfg
 	}
 	s.setSink(f)
 	defer s.setSink(nil)
+	defer func() { s.mu.Lock(); s.steerID = ""; s.mu.Unlock() }()
 	s.emit(Event{Catalog: s.catalog.snapshot()})
 	mode := "default"
 	switch cfg.Permission {
@@ -232,6 +248,11 @@ func (s *claudeSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "steerReady":
+		s.mu.Lock()
+		s.steerID = p.ID
+		s.mu.Unlock()
+		s.emit(Event{SteerReady: true})
 	case "usage":
 		s.emit(Event{Usage: &p.Usage, Method: m.Method})
 	case "status":

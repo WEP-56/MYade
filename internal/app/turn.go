@@ -51,8 +51,18 @@ func (a *App) resetComposer() {
 	a.bump(a.canvasRev)
 	a.bump(a.canvasHistRev)
 }
-func (a *App) startNewSession(projectID string) {
+func (a *App) leaveComposer() {
+	if id := a.activeConv.Peek(); a.host != nil && id != "" {
+		if text := a.draft.Peek(); text != "" {
+			a.drafts[id] = text
+		} else {
+			delete(a.drafts, id)
+		}
+	}
 	a.resetComposer()
+}
+func (a *App) startNewSession(projectID string) {
+	a.leaveComposer()
 	if a.host != nil {
 		a.permission.Set(data.PermissionSupervised)
 	}
@@ -63,7 +73,7 @@ func (a *App) startNewSession(projectID string) {
 	}
 }
 func (a *App) changeDraftAgent(id string) {
-	if a.draftAgent.Peek() == id {
+	if a.activeConv.Peek() != "" || a.draftAgent.Peek() == id {
 		return
 	}
 	a.draftAgent.Set(id)
@@ -116,12 +126,18 @@ func (a *App) submit() {
 	}
 	c := a.activeConversation()
 	text := strings.TrimSpace(a.draft.Peek())
-	if c == nil || c.Archived || a.historyOnly(c) {
+	if c == nil || c.Archived || (a.handoffPending() && a.modelProbe().loading) {
 		return
 	}
 	if a.runningTurn() != nil {
 		if a.host == nil {
 			a.steerPreview(text)
+		} else if text != "" && !a.runningTurn().Stopping {
+			if a.composerCanSteer() {
+				a.steerLive(c, text)
+			} else if a.runningTurn().SendingSteer == "" {
+				a.pushToast("当前回合暂时无法接收补充消息，已保留草稿", "neutral")
+			}
 		}
 		return
 	}

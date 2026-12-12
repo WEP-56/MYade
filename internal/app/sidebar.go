@@ -89,6 +89,7 @@ func (a *App) projectRow(t design.Tokens, p *ui.Store[data.Project]) {
 
 func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 	id := c.Peek().ID
+	busy := func() bool { return a.host != nil && runningTurnFor(a.convByID(id)) != nil }
 	ui.Row().Style(s.Height(31), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Align(s.Center), s.Gap(1), s.PaddingRight(3), s.Background(func() s.Color {
 		if a.activeConv.Get() == id {
 			return t.AccentSoft
@@ -125,13 +126,13 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 					title = "取消置顶"
 				}
 				menuAction(t, menu, icons.ArrowUp, title, func() { a.mutateConv(id, func(c *data.Conversation) { c.Pinned = !c.Pinned }) })
-				menuAction(t, menu, icons.Archive, "归档会话", func() { a.archiveConversation(id, true) })
+				menuAction(t, menu, icons.Archive, "归档会话", func() { a.archiveConversation(id, true) }).Disabled(busy)
 			})
 		})
 		ui.Show(func() bool { return c.Get().Archived }, func() {
 			smallTreeAction(t, icons.RotateCcw, "恢复会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, false) })
 		}, func() {
-			smallTreeAction(t, icons.Archive, "归档会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, true) })
+			smallTreeAction(t, icons.Archive, "归档会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, true) }).Disabled(busy)
 		})
 	})
 }
@@ -145,11 +146,11 @@ func treeRowStyle(t design.Tokens, height, pad float32) s.Attr {
 func menuStyle(t design.Tokens) s.Attr {
 	return s.Of(s.Padding(5), s.Gap(2), s.Radius(design.RadiusCard), s.Background(t.Surface), s.BorderWidth(1), s.BorderColor(t.SurfaceHover), s.Shadow(t.ShadowFloat))
 }
-func menuAction(t design.Tokens, m *ui.MenuParts, glyph *ui.SVG, label string, run func()) {
-	m.Item().Style(treeRowStyle(t, 31, 9), s.Focused(s.Background(t.SurfaceHover))).Label(label).OnClick(run).Children(func() { treeIcon(glyph, 14); ui.Text(label) })
+func menuAction(t design.Tokens, m *ui.MenuParts, glyph *ui.SVG, label string, run func()) ui.Element {
+	return m.Item().Style(s.Disabled(s.Opacity(.4)), treeRowStyle(t, 31, 9), s.Focused(s.Background(t.SurfaceHover))).Label(label).OnClick(run).Children(func() { treeIcon(glyph, 14); ui.Text(label) })
 }
-func smallTreeAction(t design.Tokens, glyph *ui.SVG, prefix string, title func() string, run func()) {
-	ui.ButtonBase().Style(s.Width(26), s.Height(26), s.NoShrink(true), s.Radius(6), s.TextColor(t.TextMuted), s.Hover(s.Background(t.SurfaceAlt), s.TextColor(t.TextPrimary)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(t.Accent)), s.Cursor(s.CursorPointer)).Label(func() string { return prefix + title() }).Tooltip(func() string { return prefix + title() }).OnClick(run).Children(func() { treeIcon(glyph, 13) })
+func smallTreeAction(t design.Tokens, glyph *ui.SVG, prefix string, title func() string, run func()) ui.Element {
+	return ui.ButtonBase().Style(s.Disabled(s.Opacity(.4)), s.Width(26), s.Height(26), s.NoShrink(true), s.Radius(6), s.TextColor(t.TextMuted), s.Hover(s.Background(t.SurfaceAlt), s.TextColor(t.TextPrimary)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(t.Accent)), s.Cursor(s.CursorPointer)).Label(func() string { return prefix + title() }).Tooltip(func() string { return prefix + title() }).OnClick(run).Children(func() { treeIcon(glyph, 13) })
 }
 
 func (a *App) convsOf(project string, archived bool) []data.Conversation {
@@ -209,8 +210,12 @@ func (a *App) selectConversation(id string) {
 	if c == nil {
 		return
 	}
-	a.resetComposer()
+	a.leaveComposer()
 	a.activeConv.Set(id)
+	if a.host != nil {
+		a.draft.Set(a.drafts[id])
+		delete(a.drafts, id)
+	}
 }
 func (a *App) archiveConversation(id string, archived bool) {
 	c := a.convByID(id)
@@ -218,10 +223,13 @@ func (a *App) archiveConversation(id string, archived bool) {
 		return
 	}
 	if archived && a.host != nil {
-		if m := lastMessage(c); m != nil && m.Turn != nil && m.Turn.State == data.TurnRunning {
+		if runningTurnFor(c) != nil {
 			a.pushToast("请先停止当前回合，再归档会话", "warn")
 			return
 		}
+	}
+	if archived {
+		delete(a.handoffs, id)
 	}
 	project := c.ProjectID
 	a.mutateConv(id, func(c *data.Conversation) { c.Archived = archived })
