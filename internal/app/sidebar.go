@@ -13,12 +13,18 @@ import (
 func (a *App) sidebar(t design.Tokens) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(minSideWidth), s.Background(t.PaneSide), s.Radius(design.RadiusPane), s.Shadow(t.ShadowPane), s.Overflow(s.Clip)).Unselectable().Children(func() {
 		ui.Column().Style(s.Padding(12, 12, 7), s.Gap(12), s.NoShrink(true)).Children(func() {
-			ui.ButtonBase().Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(8), s.Align(s.Center), s.Background(t.AccentSoft), s.TextColor(t.Accent), s.Radius(design.RadiusControl), s.Hover(s.Background(t.SurfaceHover)), s.FocusVisible(s.BorderWidth(1), s.BorderColor(t.Accent)), s.Cursor(s.CursorPointer)).Label("新建会话").OnClick(func() { a.startNewSession(a.activeProjectID()) }).Children(func() {
-				ui.Icon(icons.Pencil).Style(s.Width(15), s.Height(15))
-				ui.Text("新建会话").Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))
-				keycap(t, "Ctrl N")
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				newDraft := func() bool { return !a.usageOpen.Get() && a.activeConv.Get() == "" }
+				ui.ButtonBase().Label("新建会话").Style(
+					treeRowStyle(t, 36, 10), s.Justify(s.Start), s.Gap(8),
+					s.When(newDraft, s.Background(t.AccentSoft), s.TextColor(t.Accent)),
+				).OnClick(func() { a.startNewSession(a.activeProjectID()) }).Children(func() {
+					ui.Icon(icons.Pencil).Style(s.Width(15), s.Height(15))
+					ui.Text("新建会话").Style(s.Grow(1), s.FontWeight(s.Semibold))
+					keycap(t, "Ctrl N")
+				})
+				a.usageButton(t)
 			})
-			a.usageButton(t)
 			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.PaddingLeft(5)).Children(func() {
 				ui.Text("项目").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(t.TextSecondary))
 				iconButton(t, BtnGhost, BtnIconSM, icons.FolderPlus, 15, "添加项目", "添加本地工作区", a.openProjectDialog)
