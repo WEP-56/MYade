@@ -264,26 +264,39 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 			}).Style(s.Padding(8), s.FontSize(11), s.TextColor(t.TextMuted))
 		})
 		ui.List(func() []workspace.Node { return p.tree.Get() }, func(n workspace.Node) string { return n.Path }, func(n workspace.Node, r ui.ListRow) {
-			chosen := func() bool { return p.selected.Get() == n.Path }
-			ui.Row().Style(s.Width(s.Fill), s.Height(27), s.MinWidth(0), s.Gap(4), s.PaddingLeft(float32(n.Depth*12+4)), s.PaddingRight(4), s.Align(s.Center), s.Radius(5), s.Background(func() s.Color {
+			open := ui.NewSignal(false)
+			chosen := func() bool { return open.Get() || p.selected.Get() == n.Path }
+			activate := func() {
+				if !n.Dir {
+					// The literal tree path may include percent escapes or #L.
+					a.openProjectFile(p, n.Path, 0)
+					return
+				}
+				next := maps.Clone(p.expanded.Peek())
+				next[n.Path] = !next[n.Path]
+				p.expanded.Set(next)
+				p.treeRev.Update(func(n int) int { return n + 1 })
+			}
+			row := ui.Row().Label("项目条目："+n.Path).Style(s.Width(s.Fill), s.Height(27), s.MinWidth(0), s.Gap(4), s.PaddingLeft(float32(n.Depth*12+4)), s.PaddingRight(4), s.Align(s.Center), s.Radius(5), s.Background(func() s.Color {
 				if chosen() {
 					return t.ActiveRow
 				}
 				return s.Transparent
-			}), s.Hover(s.Background(t.SurfaceHover))).OnClick(func() {
-				if n.Dir {
-					expand := p.expanded.Peek()
-					next := make(map[string]bool, len(expand)+1)
-					for k, v := range expand {
-						next[k] = v
+			}), s.Hover(s.Background(t.SurfaceHover))).OnClick(activate)
+			if !n.Dir {
+				menu := ui.ContextMenuBase(row, open)
+				menu.Popup(func(panel ui.Element) {
+					panel.Style(menuStyle(t), s.Width(198))
+					menuAction(t, menu, icons.Eye, "在 MYade 中预览", activate)
+					if canOpenDocument(n.Path) {
+						menuAction(t, menu, icons.ExternalLink, "用系统默认应用打开", func() { a.openDocument(p.root, n.Path) })
 					}
-					next[n.Path] = !next[n.Path]
-					p.expanded.Set(next)
-					p.treeRev.Update(func(n int) int { return n + 1 })
-				} else {
-					a.openProjectFile(p, n.Path, 0)
-				}
-			}).Children(func() {
+					if desktopFileManager {
+						menuAction(t, menu, icons.FolderOpen, "在文件管理器中定位", func() { a.revealDocument(p.root, n.Path) })
+					}
+				})
+			}
+			row.Children(func() {
 				if n.Dir {
 					if n.Expanded {
 						treeIcon(icons.ChevronDown, 12)
