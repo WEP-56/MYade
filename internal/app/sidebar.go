@@ -109,6 +109,11 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 					title = "取消置顶"
 				}
 				menuAction(t, menu, icons.ArrowUp, title, func() { a.mutateConv(id, func(c *data.Conversation) { c.Pinned = !c.Pinned }) })
+				menuAction(t, menu, icons.GitBranch, "从最近完成的回复分支", func() {
+					if source, i := a.latestForkPoint(id); source != nil {
+						a.createFork(source, i)
+					}
+				}).Disabled(func() bool { _, i := a.latestForkPoint(id); return i < 0 })
 				menuAction(t, menu, icons.Archive, "归档会话", func() { a.archiveConversation(id, true) }).Disabled(busy)
 				menuAction(t, menu, icons.Trash2, "删除会话", func() { a.requestConversationDeletion(id) }).Disabled(busy).Style(s.TextColor(t.StatusDanger))
 			})

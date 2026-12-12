@@ -34,8 +34,15 @@ func (a *App) forkTitle(projectID, label string) string {
 }
 
 func (a *App) forkSource(id string) *data.Conversation {
-	c := a.activeConversation()
-	if c == nil || c.ID != id || c.Archived || runningTurnFor(c) != nil || a.projectByID(c.ProjectID).ID == "" {
+	if a.activeConv.Get() != id {
+		return nil
+	}
+	return a.forkableConversation(id)
+}
+
+func (a *App) forkableConversation(id string) *data.Conversation {
+	c := a.convByID(id)
+	if c == nil || c.Archived || runningTurnFor(c) != nil || a.projectByID(c.ProjectID).ID == "" {
 		return nil
 	}
 	return c
@@ -52,6 +59,23 @@ func (a *App) forkConversation(sourceID, messageID string) {
 	if i < 0 || !forkPoint(source.Messages[i]) {
 		return
 	}
+	a.createFork(source, i)
+}
+
+// Sidebar actions target the row under the pointer, not the selected chat.
+// Do not switch to the source first: that would disturb its parked draft.
+func (a *App) latestForkPoint(id string) (*data.Conversation, int) {
+	if c := a.forkableConversation(id); c != nil {
+		for i := len(c.Messages) - 1; i >= 0; i-- {
+			if forkPoint(c.Messages[i]) {
+				return c, i
+			}
+		}
+	}
+	return nil, -1
+}
+
+func (a *App) createFork(source *data.Conversation, i int) {
 	fork := forkSnapshot(source, i)
 	fork.Title = a.forkTitle(fork.ProjectID, forkLabel(source.Messages[i]))
 	fork.ID, fork.UpdatedAt = a.uid("session"), nowTime()
