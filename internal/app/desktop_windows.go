@@ -64,7 +64,14 @@ func (a *App) BindDesktop(icon []byte) {
 		}
 	}
 	a.desktop = d
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { d.quitting = true })
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		d.quitting = true
+		if e.SessionEnding {
+			if err := a.FlushPreferences(); err != nil {
+				log.Print("MYade 保存偏好：", err)
+			}
+		}
+	})
 	mygo.App.OnQuitCanceled(func() { d.quitting = false })
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { d.destroyTray() })
 	w.OnClose(func(e *mygo.CloseEvent) {
