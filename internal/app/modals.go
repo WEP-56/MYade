@@ -97,7 +97,10 @@ func (a *App) settingsDialog(t design.Tokens) {
 						ui.Text("把 MYade 捏成你最顺手的样子").Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
 					})
 					ui.DynamicOn(a.settingsTab.Get, func(selected string) {
-						for _, id := range []string{"appearance", "agents", "archive", "extensions", "shortcuts"} {
+						for _, id := range []string{"appearance", "desktop", "agents", "archive", "extensions", "shortcuts"} {
+							if id == "desktop" && a.desktop == nil {
+								continue
+							}
 							tab := id
 							active := selected == tab
 							ui.ButtonBase().Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(9), s.Align(s.Center), s.Justify(s.Start), s.Radius(design.RadiusControl), s.Background(func() s.Color {
@@ -137,6 +140,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 				ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 18, 18, 18), s.Overflow(s.Scroll)).Children(func() {
 					ui.DynamicOn(a.settingsTab.Get, func(tab string) {
 						switch tab {
+						case "desktop":
+							a.settingsDesktop(t)
 						case "agents":
 							a.settingsAgents(t)
 						case "archive":
@@ -157,6 +162,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 
 func settingsTabIcon(id string) *ui.SVG {
 	switch id {
+	case "desktop":
+		return icons.Monitor
 	case "agents":
 		return icons.Radar
 	case "archive":
@@ -172,6 +179,8 @@ func settingsTabIcon(id string) *ui.SVG {
 
 func settingsTabLabel(id string) string {
 	switch id {
+	case "desktop":
+		return "启动与托盘"
 	case "agents":
 		return "Agent 管理"
 	case "archive":

@@ -29,6 +29,7 @@ const (
 // so they belong to no element and every part of the view shares them.
 type App struct {
 	win               *mygo.Window
+	desktop           *desktopState
 	host              conversationHost
 	post              func(func())
 	handoffs          map[string]composerConfig
