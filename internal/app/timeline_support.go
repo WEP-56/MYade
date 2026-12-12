@@ -176,6 +176,14 @@ func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message]) {
 			ui.Text(fmt.Sprintf("· %d:%02d", duration/60, duration%60)).Style(s.FontSize(10), s.TextColor(t.TextMuted))
 		}
 		timelineTokens(m)
+		if forkPoint(m.Peek()) {
+			sourceID, messageID := a.activeConv.Peek(), m.Peek().ID
+			button(t, BtnGhost, BtnXS, func() { a.forkConversation(sourceID, messageID) }, func() {
+				treeIcon(icons.GitBranch, 12)
+				ui.Text("从此分支")
+			}).Label("从此分支：" + forkLabel(m.Peek())).Tooltip("复制到本轮结束的对话和当前画布，另开会话，不改动项目文件").
+				Disabled(func() bool { return a.forkSource(sourceID) == nil }).Style(s.NoShrink(true))
+		}
 		ui.Show(func() bool { return turn.State == data.TurnFailed && a.canRetry(m.Get().ID) }, func() {
 			button(t, BtnSoft, BtnXS, func() { a.retryFailed(m.Peek().ID) }, func() { treeIcon(icons.RefreshCw, 12); ui.Text("重试") }).Label("重试本轮")
 		})
