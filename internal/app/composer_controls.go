@@ -104,7 +104,7 @@ func (a *App) chooseAgent(id string) {
 			a.handoffs[c.ID] = composerConfig{id, "default", "default", data.PermissionSupervised}
 		}
 		a.bump(a.convRev)
-		a.probeModels(false)
+		a.probeModels()
 		return
 	}
 	a.changeDraftAgent(id)
@@ -323,7 +323,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 	if a.host != nil {
 		ui.Watch(func() bool { return open.Get() }, func(show, _ bool) {
 			if show {
-				a.probeModels(false)
+				a.probeModels()
 			}
 		})
 	}
@@ -412,7 +412,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 				pickerHeading(t, "模型")
 				if a.host != nil {
 					ui.Show(func() bool {
-						return a.providers[agentID.Get()].Catalog && (a.modelProbe().loading || a.liveCatalog() == nil)
+						return a.providers[agentID.Get()].Catalog && (a.modelProbe().problem != "" || a.liveCatalog() == nil)
 					}, func() {
 						ui.Text(func() string {
 							probe := a.modelProbe()
@@ -420,6 +420,9 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 								return "正在读取模型…"
 							}
 							if probe.problem != "" {
+								if a.liveCatalog() != nil {
+									return "刷新失败，沿用上次列表，重开可重试"
+								}
 								return "未能读取模型，重新打开可重试"
 							}
 							return "正在准备读取模型…"
@@ -613,6 +616,6 @@ func (a *App) composerSend(t design.Tokens) {
 		if turn := a.runningTurn(); turn != nil {
 			return turn.Stopping || (!stop() && !a.composerCanSteer())
 		}
-		return (a.handoffPending() && a.modelProbe().loading) || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0)
+		return (a.handoffPending() && a.waitingForModels()) || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0)
 	}).Style(s.NoShrink(true), s.Radius(999), s.Disabled(s.Opacity(.5)))
 }

@@ -26,6 +26,7 @@ func (a *App) startAgentSync() {
 	}
 	id := a.draftAgent.Peek()
 	preload := a.providers[id].Catalog
+	project := ui.Untrack(a.activeProject)
 	inspect := a.inspectLocalAgent
 	post := a.post
 	host := a.host
@@ -33,13 +34,12 @@ func (a *App) startAgentSync() {
 		defer cancel()
 		var wg sync.WaitGroup
 		results := make([]agent.Installation, len(ids))
-		var catalog agent.Catalog
-		var catalogErr error
+		var result catalogResult
 		for i, id := range ids {
 			wg.Go(func() { results[i] = inspect(ctx, id) })
 		}
 		if preload {
-			wg.Go(func() { catalog, catalogErr = host.ReadCatalog(ctx, id) })
+			wg.Go(func() { result = checkCatalog(ctx, host, id, project.Path, agent.ConfigRevision{}) })
 		}
 		wg.Wait()
 		post(func() {
@@ -51,7 +51,7 @@ func (a *App) startAgentSync() {
 			}
 			a.bump(a.agentRev)
 			if preload {
-				a.applyCatalog(id, catalog, catalogErr)
+				a.applyCatalog(id, project.ID, result)
 			}
 			a.starting.Set(false)
 		})

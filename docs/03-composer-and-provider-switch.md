@@ -29,6 +29,22 @@ Paseo 的 composer 不只是 textarea。后续能力应围绕一份编辑器状�
 
 Agent、模型、思考强度、权限是会话配置，不应只在创建向导中出现。空闲会话可以编辑，配置变更应保存到该 MYade 会话，下一次回合使用。UI 只显示对应 adapter/会话实际支持的能力；桌面版由宿主提供可选权限和模型目录，配置从下一轮生效。离线演练只更新本地记录。
 
+### 外部配置何时生效
+
+**空闲时不轮询。** 保留启动时的默认模型预读。打开模型列表、切换 Agent 或新建会话时，只检查对应 Agent 的已知配置路径。列表有缓存且配置未变时不启动 CLI；同一 Agent 同时只做一次探测。刷新失败保留上次列表和选择，重开列表可重试。模型探测仍在用户主目录进行，不从工作区启动工具；项目专属模型和命令以正式连接返回的结果为准。
+
+发送新一轮消息前也会核对配置，不必先打开菜单。变动不会中断本轮、审批或插话。下一轮需要重连时先建立新连接，成功后再替换原连接，沿用 MYade 会话和下述近期历史，不迁移厂商原生会话 ID。使用中的模型若已被移除，可在列表里重选或改回 Agent 默认。
+
+检查只比较文件名、大小、修改时间和文件模式，不读取配置内容，不把指纹写进历史。用户目录和工作区根目录分开记录：
+
+- **Codex**：用户 `~/.codex`（或 `CODEX_HOME`）的 `config.toml` 和技能，工作区 `.codex/config.toml`，以及用户和项目的 `.agents/skills`。
+- **Claude Code**：用户 `~/.claude`（或 `CLAUDE_CONFIG_DIR`）与项目 `.claude` 的 `settings.json`、`settings.local.json` 和技能，以及项目 `.mcp.json`。不检查混有日常运行状态的 `~/.claude.json`，避免每轮误重连。
+- **Pi**：用户 `~/.pi/agent`（或 `PI_CODING_AGENT_DIR`）的 `models.json`；用户与项目 `.pi` 下的 [设置、MCP 和技能](https://docs.pi.dev/latest/configuration)，以及两级 `.agents/skills`。
+- **OpenCode**：用户 `~/.config/opencode`（支持 `XDG_CONFIG_HOME`）、`OPENCODE_CONFIG_DIR` 和 `OPENCODE_CONFIG`，项目根目录和 `.opencode` 下的 `opencode.json`、`opencode.jsonc`，以及常用[技能目录](https://opencode.ai/docs/skills/)。
+- **Antigravity**：`~/.gemini/antigravity-cli/settings.json`，[MCP 配置](https://antigravity.google/docs/cli/mcp/) 和[常用技能目录](https://antigravity.google/docs/customization-discovery/)，包括 `~/.gemini/config` 与项目 `.agents`。
+
+每个技能目录最多检查前 256 个直属条目里的 `SKILL.md`。不递归遍历项目，不跟随技能目录的符号链接，不检查 UNC 路径、相对路径覆盖、登录状态和缓存。保持大小、时间和模式不变的覆写可能无法识别。对未覆盖的配置，可重启 MYade；修改环境变量（如 `MYADE_MCP_SERVERS`）后应从新环境重启。
+
 ## 更换 Agent / provider
 
 不能把更换 Agent 实现为 `Conversation.AgentID = ...`：原 provider 的原生 session/thread、运行状态与上下文不会因改 ID 自动迁移。

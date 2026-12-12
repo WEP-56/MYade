@@ -20,6 +20,7 @@ type Host struct {
 type entry struct {
 	providerID, cwd   string
 	session           agent.Session
+	revision          agent.ConfigRevision
 	cancel            context.CancelFunc
 	stopping, opening bool
 }
@@ -84,7 +85,9 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel, e.stopping = cancel, false
-	e.opening = source != r.Provider || e.session == nil || !e.session.Alive()
+	// Reserve the entry while the worker checks whether the connection
+	// is still suitable. A slow disk must never stall the composer.
+	e.opening = true
 	go func() {
 		err := h.run(ctx, r, e, p, sink)
 		h.mu.Lock()
@@ -99,8 +102,18 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 }
 
 func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provider, sink agent.Sink) error {
+	revision := h.InspectConfig(p.ID, r.Cwd)
+	h.mu.Lock()
+	if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
+		h.mu.Unlock()
+		return context.Canceled
+	}
 	s, text, settings := e.session, r.Text, r.Settings
-	if e.opening {
+	changed := e.revision != (agent.ConfigRevision{}) && revision != e.revision
+	e.opening = e.providerID != r.Provider || s == nil || !s.Alive() || changed
+	open := e.opening
+	h.mu.Unlock()
+	if open {
 		candidate, err := h.open(ctx, p, r.Cwd)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -119,6 +132,9 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		}
 		// Commit only after Open succeeds. A prompt error belongs to the new session.
 		e.session, e.providerID, e.opening = candidate, p.ID, false
+		// Record the pre-open snapshot: an edit during the handshake must
+		// still cause a reload on the following turn.
+		e.revision = revision
 		h.mu.Unlock()
 		if r.Opened != nil {
 			r.Opened()
@@ -223,6 +239,11 @@ func (h *Host) Close() {
 	for _, s := range closing {
 		s.Close()
 	}
+}
+
+// InspectConfig only stats the provider's known configuration paths.
+func (h *Host) InspectConfig(id, cwd string) agent.ConfigRevision {
+	return agent.InspectConfig(id, cwd)
 }
 
 // ReadCatalog is a short-lived metadata request, independent of chat sessions.

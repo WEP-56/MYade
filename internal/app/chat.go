@@ -100,7 +100,7 @@ func (a *App) composer(t design.Tokens) {
 									}
 									return "正在连接 " + target + "…"
 								}
-								if a.modelProbe().loading {
+								if a.waitingForModels() {
 									return "正在读取 " + target + " 的模型…"
 								}
 								return "发送时交给 " + target + "，并附上近期对话和工具摘要"

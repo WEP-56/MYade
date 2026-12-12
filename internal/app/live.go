@@ -14,12 +14,6 @@ import (
 	"myade/internal/icons"
 )
 
-type modelProbeState struct {
-	loading bool
-	problem string
-	catalog *agent.Catalog
-}
-
 func (a *App) bindHost(h conversationHost) {
 	a.host = h
 	a.inspectLocalAgent = h.Inspect
@@ -45,40 +39,75 @@ func (a *App) modelProbe() modelProbeState {
 	return a.probes[a.currentComposerConfig().agent]
 }
 
-func (a *App) probeModels(refresh bool) {
+func (a *App) waitingForModels() bool {
+	state := a.modelProbe()
+	return state.loading && a.liveCatalog() == nil
+}
+
+func (a *App) probeModels() {
 	id := a.currentComposerConfig().agent
 	probe := a.probes[id]
-	if a.host == nil || !a.providers[id].Catalog || (!refresh && probe.catalog != nil) || probe.loading || a.closed {
+	if a.host == nil || !a.providers[id].Catalog || probe.loading || a.closed {
 		return
 	}
 	host := a.host
-	a.probes[id] = modelProbeState{loading: true}
+	project := a.activeProject()
+	var cached agent.ConfigRevision
+	if probe.catalog != nil && probe.problem == "" {
+		cached = probe.revision(project.ID)
+	}
+	probe.loading, probe.problem = true, ""
+	a.probes[id] = probe
 	a.bump(a.convRev)
 	post := a.post
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		cat, err := host.ReadCatalog(ctx, id)
+		result := checkCatalog(ctx, host, id, project.Path, cached)
 		post(func() {
 			if a.closed {
 				return
 			}
-			a.applyCatalog(id, cat, err)
+			a.applyCatalog(id, project.ID, result)
 		})
 	}()
 }
 
-func (a *App) applyCatalog(id string, cat agent.Catalog, err error) {
-	state := modelProbeState{}
-	switch {
-	case err != nil:
-		state.problem = err.Error()
-	case len(cat.Models) == 0:
-		state.problem = "Agent 未返回模型"
+func (a *App) applyCatalog(id, project string, result catalogResult) {
+	state := a.probes[id]
+	state.loading, state.problem = false, ""
+	defer a.bump(a.convRev)
+	cat := result.catalog
+	if result.err != nil || (cat != nil && len(cat.Models) == 0) {
+		// A failed refresh must never reset the last working selection.
+		state.problem = "未能读取模型，请重新打开列表重试"
+		if result.err != nil && state.catalog == nil {
+			state.problem = result.err.Error()
+		}
+		a.probes[id] = state
+		return
 	}
-	if state.problem == "" {
-		state.catalog = &cat
+	old := state.revision(project)
+	if state.projects == nil {
+		state.projects = make(map[string][32]byte)
 	}
+	state.user, state.projects[project] = result.revision.User, result.revision.Project
+	if cat == nil {
+		a.probes[id] = state
+		return
+	}
+	if configChanged(old, result.revision) {
+		// Don't let idle session metadata mask a fresh catalog. Running
+		// sessions retain their own capabilities until the turn settles.
+		global := old.User != result.revision.User
+		for i := range a.convs {
+			c := &a.convs[i]
+			if c.AgentID == id && (global || c.ProjectID == project) && runningTurnFor(c) == nil {
+				delete(a.catalogs, c.ID)
+			}
+		}
+	}
+	state.catalog = cat
 	a.probes[id] = state
 	if a.draftAgent.Peek() == id {
 		if cat.Permissions != nil && !slices.Contains(cat.Permissions, permissionValue(a.permission.Peek())) {
@@ -99,7 +128,6 @@ func (a *App) applyCatalog(id string, cat agent.Catalog, err error) {
 			a.draftEffort.Set("default")
 		}
 	}
-	a.bump(a.convRev)
 }
 
 // A conversation can lose a model or a level while the picker is open.
@@ -140,6 +168,7 @@ func (a *App) liveCatalog() *agent.Catalog {
 type conversationHost interface {
 	Providers() []agenthost.ProviderInfo
 	Inspect(context.Context, string) agent.Installation
+	InspectConfig(string, string) agent.ConfigRevision
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
 	StartTurn(request agenthost.TurnRequest, sink agent.Sink, finish func(error)) error
 	Respond(id, request, option string) error
@@ -335,6 +364,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			})
 		}
 	}
+	project := c.ProjectID
+	revision := a.probes[next.agent].revision(project)
 	finish := func(err error) {
 		post(func() {
 			_, row := a.liveMessage(id, messageID)
@@ -357,6 +388,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("error"), Kind: data.EntryNotice, Title: err.Error(), Card: &data.CardDetail{Kind: "error"}})
 			}
 			row.Turn = t
+			if !row.Unsent && configChanged(revision, a.probes[next.agent].revision(project)) {
+				delete(a.catalogs, id)
+			}
 			a.bump(a.convRev)
 			a.saveLocal()
 		})

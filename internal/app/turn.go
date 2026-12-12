@@ -77,7 +77,7 @@ func (a *App) startNewSession(projectID string) {
 	a.draftProject.Set(a.projectByID(projectID).ID)
 	if a.host != nil {
 		a.restoreAttachmentDraft("new:" + a.draftProject.Peek())
-		a.probeModels(true)
+		a.probeModels()
 	}
 }
 func (a *App) changeDraftAgent(id string) {
@@ -89,11 +89,11 @@ func (a *App) changeDraftAgent(id string) {
 	a.draftEffort.Set("default")
 	a.permission.Set(data.PermissionSupervised)
 	if a.host != nil {
-		a.probeModels(false)
+		a.probeModels()
 	}
 }
 func (a *App) canCreateSession() bool {
-	if a.host != nil && a.modelProbe().loading {
+	if a.host != nil && a.waitingForModels() {
 		return false
 	}
 	ag := a.agent(a.draftAgent.Get())
@@ -137,7 +137,7 @@ func (a *App) submit() {
 	}
 	c := a.activeConversation()
 	text := strings.TrimSpace(a.draft.Peek())
-	if c == nil || c.Archived || (a.handoffPending() && a.modelProbe().loading) {
+	if c == nil || c.Archived || (a.handoffPending() && a.waitingForModels()) {
 		return
 	}
 	if a.runningTurn() != nil {
