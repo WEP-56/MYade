@@ -47,7 +47,7 @@ func (a *App) chatFileItems(m *ui.Menu, root string, loc workspace.Location) {
 // sequence, strip a #L suffix, or infer a file from the display label.
 func (a *App) chatAttachmentMenu(m *ui.Menu, att data.Attachment) {
 	root := a.projectRoot()
-	if (att.Kind == "file" || att.Kind == "image") && filepath.IsAbs(att.Path) &&
+	if (att.Kind == "file" || att.Kind == "image" || att.Kind == "reference") && filepath.IsAbs(att.Path) &&
 		!strings.HasPrefix(filepath.ToSlash(att.Path), "//") && !strings.ContainsAny(att.Path, "\x00\r\n") {
 		if rel, err := filepath.Rel(root, att.Path); err == nil && filepath.IsAbs(root) && rel != "." && filepath.IsLocal(rel) {
 			a.chatFileItems(m, root, workspace.Location{Path: filepath.ToSlash(rel)})

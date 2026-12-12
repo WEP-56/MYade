@@ -20,6 +20,7 @@ import (
 	"myade/internal/data"
 	"myade/internal/design"
 	"myade/internal/icons"
+	"myade/internal/workspace"
 )
 
 var attachmentFormats = []transfer.Format{transfer.FileList, transfer.URIList, transfer.PNG, "image/jpeg", "image/webp", "image/gif"}
@@ -154,7 +155,13 @@ func (a *App) nextPictureLabel() string {
 
 func (a *App) inspectAttachment(att *data.Attachment) error {
 	path := filepath.Clean(att.Path)
-	st, err := agent.CheckLocalFile(path)
+	var st os.FileInfo
+	var err error
+	if att.Kind == "reference" {
+		st, err = workspace.ReferenceInfo(a.projectRoot(), path)
+	} else {
+		st, err = agent.CheckLocalFile(path)
+	}
 	if err != nil {
 		return err
 	}
@@ -166,6 +173,9 @@ func (a *App) inspectAttachment(att *data.Attachment) error {
 		att.ID = strings.ToLower(att.ID)
 	}
 	att.Size = st.Size()
+	if att.Kind == "reference" {
+		return nil // @ only supplies a path. Do not inspect file contents, even images.
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -204,7 +214,7 @@ func (a *App) addAttachment(att data.Attachment) bool {
 		a.pushToast("恢复会话后才能添加附件", "neutral")
 		return false
 	}
-	if att.Kind == "file" {
+	if att.Kind == "file" || att.Kind == "reference" {
 		if err := a.inspectAttachment(&att); err != nil {
 			a.pushToast(filepath.Base(att.Path)+"："+err.Error(), "warn")
 			return false
@@ -310,6 +320,14 @@ func (a *App) sweepPictures() {
 func (a *App) prepareAttachments(files []data.Attachment) ([]agent.Attachment, bool) {
 	var out []agent.Attachment
 	for _, att := range files {
+		if att.Kind == "reference" {
+			if _, err := workspace.ReferenceInfo(a.projectRoot(), att.Path); err != nil {
+				a.pushToast(att.Label+"："+err.Error(), "warn")
+				return nil, false
+			}
+			out = append(out, agent.Attachment{Path: att.Path, WorkspaceOnly: true})
+			continue
+		}
 		if att.Kind != "image" && att.Kind != "file" {
 			a.pushToast("此附件暂不支持发送："+att.Label, "warn")
 			return nil, false

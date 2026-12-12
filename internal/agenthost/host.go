@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"myade/internal/agent"
+	"myade/internal/workspace"
 )
 
 type Host struct {
@@ -148,6 +149,18 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		return err
 	}
 	if len(r.Attachments) != 0 {
+		// The Agent may have taken time to start. Recheck @ paths after
+		// connection, before handing off the prompt. Never send @ as bytes.
+		for _, f := range r.Attachments {
+			if f.WorkspaceOnly {
+				if f.Image {
+					return errors.New("工作区引用仅支持路径")
+				}
+				if _, err := workspace.ReferenceInfo(r.Cwd, f.Path); err != nil {
+					return err
+				}
+			}
+		}
 		media, ok := s.(agent.ImageSession)
 		native := ok && media.SupportsImages()
 		resolved, images, err := agent.ResolveAttachments(ctx, text, r.Attachments, native)

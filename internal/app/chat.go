@@ -124,7 +124,9 @@ func (a *App) composer(t design.Tokens) {
 						editor.Focus()
 					})
 				}
+				mentionKey, observeCaret := a.mentionSuggestions(t, func() *ui.TextAreaElement { return editor })
 				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
+				editor.ObserveInput(observeCaret)
 				editor.Placeholder(func() string {
 					if a.runningTurn() != nil {
 						if a.host != nil && !a.runningTurn().SteerReady {
@@ -137,6 +139,9 @@ func (a *App) composer(t design.Tokens) {
 					}
 					return "说说你想做什么…"
 				}).OnTextKey(func(k ui.TextKey) bool {
+					if mentionKey(k) {
+						return true
+					}
 					if k.Key == ui.KeyEnter && k.Mods&ui.Shift == 0 {
 						a.submit()
 						return true

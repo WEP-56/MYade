@@ -28,8 +28,9 @@ const (
 // Attachment is a local file selected for this turn. Do not keep bytes in
 // provider settings, the catalog, history or a subsequent steer.
 type Attachment struct {
-	Path  string
-	Image bool
+	Path          string
+	Image         bool
+	WorkspaceOnly bool // @ references must still be inside the turn workspace at send time.
 }
 
 type PromptImage struct {
