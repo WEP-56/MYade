@@ -56,7 +56,8 @@ type Event struct {
 	// SteerReady marks the point at which this turn accepts additional text.
 	SteerReady bool
 	Usage      *Usage
-	Recorded   TurnTokens // per-prompt snapshot accompanying Usage
+	Recorded   TurnTokens  // per-prompt snapshot, not the context window
+	ByModel    ModelTokens // partition of Recorded, never additional usage
 	// Status replaces the transient turn label. Notices remain in history.
 	Status            string
 	Notice            string

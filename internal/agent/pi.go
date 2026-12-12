@@ -279,7 +279,12 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		if count.Split {
 			count.Input += v.CacheRead + v.CacheWrite
 		}
-		s.emit(Event{Recorded: s.meter.read(count), Usage: &Usage{ContextUsed: stats.ContextUsage.Tokens, ContextWindow: stats.ContextUsage.ContextWindow, Total: stats.Tokens.Total}})
+		fallback := s.meter.read(count)
+		if len(t.models) > 0 {
+			// Keep the rolling baseline but never add both sources.
+			fallback = TurnTokens{}
+		}
+		s.emit(Event{Recorded: fallback, ByModel: oneModel(s.catalog.Current.Model, fallback), Usage: &Usage{ContextUsed: stats.ContextUsage.Tokens, ContextWindow: stats.ContextUsage.ContextWindow, Total: stats.Tokens.Total}})
 	}
 	if t.failure != "" {
 		return errors.New(t.failure)

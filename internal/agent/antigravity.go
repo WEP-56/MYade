@@ -25,14 +25,15 @@ type agySession struct {
 	retryLog      string
 	acceptsImages bool
 	// The reader may deliver configuration updates between any two calls.
-	id      string
-	config  []agyOption
-	catalog Catalog
-	usage   Usage
-	active  bool
-	failure error
-	warning string
-	early   map[string][]agyUpdate
+	id        string
+	config    []agyOption
+	catalog   Catalog
+	usage     Usage
+	active    bool
+	turnModel string
+	failure   error
+	warning   string
+	early     map[string][]agyUpdate
 }
 type agyOption struct {
 	ID, Category, CurrentValue string
@@ -193,6 +194,9 @@ func (s *agySession) applyConfig(options []agyOption) {
 			cat.Models[i].DefaultEffort = cat.Current.Effort
 		}
 	}
+	if s.active && s.turnModel != cat.Current.Model {
+		s.turnModel = ""
+	}
 	s.config, s.catalog = options, cat
 }
 
@@ -282,6 +286,7 @@ func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Sett
 	}
 	s.mu.Lock()
 	s.active, s.failure, s.warning = true, nil, ""
+	s.turnModel = s.catalog.Current.Model
 	usage := s.usage
 	s.mu.Unlock()
 	defer s.stopRequests()
@@ -403,10 +408,11 @@ func (s *agySession) finish(m wire) error {
 	s.mu.Lock()
 	failure := s.failure
 	s.usage.Total += r.Usage.TotalTokens
-	usage := s.usage
+	usage, model := s.usage, s.turnModel
 	s.mu.Unlock()
 	if r.Usage.TotalTokens > 0 {
-		s.emit(Event{Usage: &usage, Recorded: TurnTokens{Total: r.Usage.TotalTokens}})
+		count := TurnTokens{Total: r.Usage.TotalTokens}
+		s.emit(Event{Usage: &usage, Recorded: count, ByModel: oneModel(model, count)})
 	}
 	if failure != nil {
 		return failure

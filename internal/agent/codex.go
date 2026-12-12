@@ -15,12 +15,13 @@ const Codex = "codex"
 type codexDriver struct{}
 type codexSession struct {
 	session
-	thread   string
-	catalog  Catalog
-	turnMu   sync.Mutex
-	meter    tokenMeter
-	turn     *codexTurn
-	warnings map[string]bool
+	thread      string
+	threadModel string
+	catalog     Catalog
+	turnMu      sync.Mutex
+	meter       tokenMeter
+	turn        *codexTurn
+	warnings    map[string]bool
 }
 type turnState struct {
 	ID, Status string
@@ -54,6 +55,8 @@ func (e *codexError) description() string {
 }
 
 type codexTurn struct {
+	model      string
+	reported   TurnTokens
 	asyncItems map[string]bool
 	id         string
 	lastError  string
@@ -124,7 +127,10 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		}
 		args["config"] = overrides
 	}
-	var opened struct{ Thread struct{ ID string } }
+	var opened struct {
+		Thread struct{ ID string }
+		Model  string
+	}
 	if err = s.rpc.call(ctx, "thread/start", args, &opened); err != nil {
 		return nil, fmt.Errorf("Codex thread/start: %w", err)
 	}
@@ -132,7 +138,7 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		return nil, errors.New("Codex 未返回线程 ID")
 	}
 	s.turnMu.Lock()
-	s.thread = opened.Thread.ID
+	s.thread, s.threadModel = opened.Thread.ID, opened.Model
 	s.turnMu.Unlock()
 	s.catalog, _ = s.readCatalog(ctx)
 	ok = true
@@ -241,6 +247,10 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	t := &codexTurn{done: make(chan turnState, 1), streamed: map[string]bool{}}
 	s.turnMu.Lock()
 	s.turn = t
+	t.model = settings.Model
+	if t.model == "" {
+		t.model = s.threadModel
+	}
 	s.meter.begin()
 	s.turnMu.Unlock()
 	defer func() { s.turnMu.Lock(); s.turn = nil; s.turnMu.Unlock() }()
@@ -275,6 +285,10 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	}
 	s.turnMu.Lock()
 	t.id = started.Turn.ID
+	// A turn override can persist. Do not assume model/list’s default.
+	if settings.Model != "" {
+		s.threadModel = settings.Model
+	}
 	s.turnMu.Unlock()
 	s.emit(Event{SteerReady: true})
 	for {
@@ -324,6 +338,7 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 
 func (s *codexSession) handle(m wire) {
 	var p struct {
+		ToModel    string
 		RequestID  json.RawMessage
 		Plan       []struct{ Step, Status string }
 		TokenUsage struct {
@@ -364,11 +379,29 @@ func (s *codexSession) handle(m wire) {
 		s.turnMu.Unlock()
 		s.requestInput(m)
 		return
+	case "model/rerouted":
+		previous := t.reported
+		if previous.Total > 0 {
+			t.model = ""
+		} else {
+			t.model = p.ToModel
+		}
+		s.turnMu.Unlock()
+		if previous.Total > 0 {
+			// A reroute can be the last notification. Replace any previous
+			// attribution even if no more token snapshots arrive.
+			s.emit(Event{Recorded: previous, ByModel: oneModel("", previous)})
+		}
+		return
 	case "thread/tokenUsage/updated":
 		u := p.TokenUsage
 		report := s.meter.read(tokenReading(u.Total.TotalTokens, u.Total.InputTokens, u.Total.OutputTokens))
+		model := t.model
+		if report.Total > 0 {
+			t.reported = report
+		}
 		s.turnMu.Unlock()
-		s.emit(Event{Recorded: report, Usage: &Usage{ContextUsed: u.Last.TotalTokens, ContextWindow: u.ModelContextWindow, Total: u.Total.TotalTokens}, Method: m.Method})
+		s.emit(Event{Recorded: report, ByModel: oneModel(model, report), Usage: &Usage{ContextUsed: u.Last.TotalTokens, ContextWindow: u.ModelContextWindow, Total: u.Total.TotalTokens}, Method: m.Method})
 		return
 	case "serverRequest/resolved":
 		s.turnMu.Unlock()

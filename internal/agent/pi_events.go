@@ -33,11 +33,17 @@ type piEvent struct {
 
 type piBlock struct{ Type, Text string }
 type piMessage struct {
+	Model, Provider string
+	Usage           struct {
+		Input, Output                      *int64
+		CacheRead, CacheWrite, TotalTokens int64
+	}
 	Role, StopReason, ErrorMessage string
 	Display                        bool
 	Content                        json.RawMessage
 }
 type piTurn struct {
+	models                     ModelTokens
 	s                          *piSession
 	settled, aborted, stopping bool
 	promptID                   string
@@ -94,6 +100,24 @@ func (t *piTurn) handle(e piEvent) {
 		if m.Role == "assistant" {
 			t.outcome(m)
 			if e.Type == "message_end" {
+				// turn_end repeats the same assistant message. Record here so
+				// a later abort or failed get_session_stats cannot lose a call.
+				u := m.Usage
+				count := tokenReading(u.TotalTokens, u.Input, u.Output)
+				if count.Split {
+					count.Input += u.CacheRead + u.CacheWrite
+					if count.Total == 0 {
+						count.Total = count.Input + count.Output
+					}
+				}
+				if count.Total > 0 {
+					model := modelName(m.Model)
+					if model != "" && m.Provider != "" {
+						model = m.Provider + "/" + model
+					}
+					t.models = t.models.appendCall(model, count)
+					emit(Event{Recorded: t.models.sum(), ByModel: t.models})
+				}
 				var blocks []piBlock
 				_ = json.Unmarshal(m.Content, &blocks)
 				for i, b := range blocks {

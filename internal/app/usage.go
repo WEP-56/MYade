@@ -10,7 +10,7 @@ import (
 
 // Called exactly once when a live attempt settles. Edits and retries expend
 // their own usage; forks copy display messages, not these records.
-func (a *App) recordUsage(c *data.Conversation, provider string, started time.Time, tokens agent.TurnTokens) {
+func (a *App) recordUsage(c *data.Conversation, provider string, started time.Time, tokens agent.TurnTokens, models agent.ModelTokens) {
 	day := started.Format(time.DateOnly)
 	// A queued local save may still own the prior slice.
 	records := slices.Clone(c.Usage)
@@ -23,6 +23,7 @@ func (a *App) recordUsage(c *data.Conversation, provider string, started time.Ti
 		records = append(records, data.UsageDay{Date: day, AgentID: provider})
 	}
 	r := &records[i]
+	r.Models = appendModels(*r, tokens, models)
 	r.Turns++
 	if tokens.Total > 0 {
 		r.Reported++
@@ -43,6 +44,7 @@ type usageBucket struct {
 	values   []int64
 }
 type usageSummary struct {
+	models      []modelRow
 	agents      []data.UsageDay
 	totals      data.UsageDay
 	chats, span int
@@ -84,6 +86,7 @@ func summarizeUsage(convs []data.Conversation, provider string, days int, now ti
 			register(ag.ID)
 		}
 	}
+	models := modelTotals{}
 	byDay := map[string]map[int]int64{}
 	first := end
 	for i := range convs {
@@ -98,6 +101,7 @@ func summarizeUsage(convs []data.Conversation, provider string, days int, now ti
 			idx := register(r.AgentID)
 			addUsage(&s.agents[idx], r)
 			addUsage(&s.totals, r)
+			models.collect(r)
 			if !counted {
 				s.chats++
 				counted = true
@@ -111,6 +115,7 @@ func summarizeUsage(convs []data.Conversation, provider string, days int, now ti
 			}
 		}
 	}
+	s.models = models.sorted()
 	if s.totals.Tokens == 0 {
 		return s
 	}

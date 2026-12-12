@@ -29,7 +29,9 @@ func (m *tokenMeter) begin() {
 }
 
 func (m *tokenMeter) read(now TurnTokens) TurnTokens {
-	if now.Total <= 0 {
+	// Within a live connection there is no reset signal. A delayed lower
+	// sample must not move the next turn's baseline back.
+	if now.Total <= 0 || now.Total < m.latest.Total {
 		return TurnTokens{}
 	}
 	m.latest, m.missing = now, false

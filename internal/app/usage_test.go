@@ -16,12 +16,12 @@ func TestUsageLocalHistory(t *testing.T) {
 	now := time.Date(2026, 1, 4, 0, 10, 0, 0, time.FixedZone("UTC+8", 8*3600))
 	a.convs = []data.Conversation{{Archived: true, ID: "archived"}, {ID: "hidden", ProjectID: "removed"}, {ID: "legacy", Messages: []data.Message{{Timestamp: "08:23", Turn: &data.Turn{TotalTokens: 999999}}}}}
 	count := agent.TurnTokens{Total: 100, Input: 90, Output: 10, Split: true}
-	a.recordUsage(&a.convs[0], agent.Codex, now.AddDate(0, 0, -7), count)
-	a.recordUsage(&a.convs[0], agent.Codex, now.AddDate(0, 0, -6), count)
-	a.recordUsage(&a.convs[0], agent.Codex, now, count)
-	a.recordUsage(&a.convs[0], agent.Claude, now, agent.TurnTokens{})
-	a.recordUsage(&a.convs[1], agent.Pi, now.AddDate(0, 0, -29), agent.TurnTokens{Total: 80})
-	a.recordUsage(&a.convs[1], agent.Pi, now.AddDate(-5, 0, 0), count)
+	a.recordUsage(&a.convs[0], agent.Codex, now.AddDate(0, 0, -7), count, nil)
+	a.recordUsage(&a.convs[0], agent.Codex, now.AddDate(0, 0, -6), count, nil)
+	a.recordUsage(&a.convs[0], agent.Codex, now, count, nil)
+	a.recordUsage(&a.convs[0], agent.Claude, now, agent.TurnTokens{}, nil)
+	a.recordUsage(&a.convs[1], agent.Pi, now.AddDate(0, 0, -29), agent.TurnTokens{Total: 80}, nil)
+	a.recordUsage(&a.convs[1], agent.Pi, now.AddDate(-5, 0, 0), count, nil)
 	seven := summarizeUsage(a.convs, "", 7, now)
 	if seven.totals.Tokens != 200 || seven.totals.Turns != 3 || seven.totals.Reported != 2 || seven.chats != 1 || len(seven.series) != 7 || seven.series[0].total != 100 || seven.series[6].total != 100 {
 		t.Fatal(seven)
@@ -117,7 +117,7 @@ func TestUsageFiltersAndLayout(t *testing.T) {
 			if ag.ID == agent.Antigravity {
 				count = agent.TurnTokens{}
 			}
-			a.recordUsage(&c, ag.ID, time.Now().AddDate(0, 0, -j), count)
+			a.recordUsage(&c, ag.ID, time.Now().AddDate(0, 0, -j), count, nil)
 		}
 		a.convs = append(a.convs, c)
 	}

@@ -85,6 +85,7 @@ func usageOption(t design.Tokens, label string, active func() bool, choose func(
 
 func (a *App) usagePage(t design.Tokens) {
 	provider, days := ui.NewSignal(""), ui.NewSignal(30)
+	byModel := ui.NewSignal(true)
 	type filters struct {
 		id             string
 		days, revision int
@@ -115,13 +116,13 @@ func (a *App) usagePage(t design.Tokens) {
 			})
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.TextColor(t.TextSecondary)).Children(func() {
 				treeIcon(icons.Info, 13)
-				ui.Text("所有工作区 · 统计功能启用后在本机记录的已结束回合，不代表账号额度。").Style(s.FontSize(12), s.MinWidth(0))
+				ui.Text("所有工作区 · 仅统计 MYade 在本机记录的已结束回合，不代表账号额度。").Style(s.FontSize(12), s.MinWidth(0))
 			})
 			ui.DynamicOn(func() filters { return filters{provider.Get(), days.Get(), a.usageRev.Get()} }, func(f filters) {
 				report := summarizeUsage(a.convs, f.id, f.days, time.Now())
 				usageCards(t, report)
 				usageChart(t, report)
-				usageTable(t, report)
+				usageTable(t, report, byModel)
 			})
 			ui.Text("按回合开始时的本地日期统计，含归档会话和移出列表的工作区。删除会话后，其记录也会移除。重试和改发分别计数，分支复制的历史不重复计数。").Style(s.MinWidth(0), s.FontSize(11.5), s.TextColor(t.TextMuted), s.LineHeight(1.55))
 		})
@@ -157,47 +158,108 @@ func usageDot(id string) {
 	ui.Box().Style(s.Width(10), s.Height(10), s.NoShrink(true), s.Radius(2.5), s.Background(usageColor(id)))
 }
 
-func usageTable(t design.Tokens, report usageSummary) {
+func usageTable(t design.Tokens, report usageSummary, byModel *ui.Signal[bool]) {
 	ui.Column().Style(usageSurface(t), s.Width(s.Fill), s.Gap(0)).Children(func() {
-		ui.Text("Agent 明细").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.MarginBottom(9))
-		row := func(id string, cells ...string) {
-			ui.Row().Style(s.Height(32), s.Padding(0, 9), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover), s.FontSize(12)).Children(func() {
-				ui.Row().Style(s.Width(s.Percent(24)), s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
-					if id != "" {
-						usageDot(id)
-						ui.Text(usageAgent(id)).Style(s.SingleLine(true), s.MinWidth(0))
-					} else {
-						ui.Text("Agent").Style(s.FontWeight(s.Semibold))
-					}
-				})
-				for _, text := range cells {
-					ui.Row().Style(s.Grow(1), s.Basis(s.Px(0)), s.MinWidth(0), s.Justify(s.End)).Children(func() {
-						cell := ui.Text(text).Tooltip(text).Style(s.SingleLine(true), s.MinWidth(0))
-						if id == "" {
-							cell.Style(s.FontWeight(s.Semibold))
-						} else if strings.HasPrefix(text, "—") {
-							cell.Style(s.TextColor(t.TextMuted))
-						}
-					})
-				}
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MarginBottom(6), s.Wrap(true)).Children(func() {
+			ui.Row().Style(s.Padding(3), s.Gap(2), s.Background(t.Sunken), s.Radius(9)).Children(func() {
+				usageOption(t, "模型明细", byModel.Get, func() { byModel.Set(true) })
+				usageOption(t, "Agent 明细", func() bool { return !byModel.Get() }, func() { byModel.Set(false) })
 			})
-		}
-		row("", "输入 Token", "输出 Token", "已记录 Token", "回合数")
-		for _, r := range report.agents {
-			input, output, total := "—", "—", "—"
-			if r.Turns > 0 {
-				input, output, total = "— 未上报", "— 未上报", "— 未上报"
-			}
-			if r.Split > 0 {
-				input, output = usageNumber(r.Input), usageNumber(r.Output)
-			}
-			if r.Reported > 0 {
-				total = usageNumber(r.Tokens)
-			}
-			row(r.AgentID, input, output, total, usageNumber(int64(r.Turns)))
-		}
+			ui.Text("输入含已上报的缓存 Token").Style(s.FontSize(11), s.TextColor(t.TextMuted))
+		})
+		ui.Show(byModel.Get, func() { usageModelTable(t, report.models) }, func() { usageAgentTable(t, report) })
 		if r := report.totals; r.Turns > r.Reported || r.Reported > r.Split {
 			ui.Text(fmt.Sprintf("共 %d 个回合，%d 个上报总量，%d 个上报输入和输出。仅汇总已上报的数值。", r.Turns, r.Reported, r.Split)).Style(s.FontSize(11), s.TextColor(t.TextSecondary), s.MarginTop(8), s.MinWidth(0))
 		}
 	})
+}
+
+func usageAgentTable(t design.Tokens, report usageSummary) {
+	row := func(id string, cells ...string) {
+		ui.Row().Style(s.Height(32), s.Padding(0, 9), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover), s.FontSize(12)).Children(func() {
+			ui.Row().Style(s.Width(s.Percent(24)), s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
+				if id != "" {
+					usageDot(id)
+					ui.Text(usageAgent(id)).Style(s.SingleLine(true), s.MinWidth(0))
+				} else {
+					ui.Text("Agent").Style(s.FontWeight(s.Semibold))
+				}
+			})
+			for _, text := range cells {
+				ui.Row().Style(s.Grow(1), s.Basis(s.Px(0)), s.MinWidth(0), s.Justify(s.End)).Children(func() {
+					cell := ui.Text(text).Tooltip(text).Style(s.SingleLine(true), s.MinWidth(0))
+					if id == "" {
+						cell.Style(s.FontWeight(s.Semibold))
+					} else if strings.HasPrefix(text, "—") {
+						cell.Style(s.TextColor(t.TextMuted))
+					}
+				})
+			}
+		})
+	}
+	row("", "输入 Token", "输出 Token", "已记录 Token", "回合数")
+	for _, r := range report.agents {
+		input, output, total := "—", "—", "—"
+		if r.Turns > 0 {
+			input, output, total = "— 未上报", "— 未上报", "— 未上报"
+		}
+		if r.Split > 0 {
+			input, output = usageNumber(r.Input), usageNumber(r.Output)
+		}
+		if r.Reported > 0 {
+			total = usageNumber(r.Tokens)
+		}
+		row(r.AgentID, input, output, total, usageNumber(int64(r.Turns)))
+	}
+}
+
+func usageModelTable(t design.Tokens, rows []modelRow) {
+	if len(rows) == 0 {
+		ui.Text("所选范围内暂无模型记录").Style(s.Padding(12, 0), s.TextColor(t.TextMuted), s.FontSize(12))
+		return
+	}
+	row := func(id, model string, cells ...string) {
+		ui.Row().Style(s.Height(32), s.Padding(0, 9), s.Align(s.Center), s.Gap(7), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover), s.FontSize(12)).Children(func() {
+			if id != "" {
+				usageDot(id)
+			}
+			label := ui.Text(model).Tooltip(model).Style(s.Grow(1.65), s.Basis(s.Px(0)), s.MinWidth(0), s.SingleLine(true))
+			if id == "" {
+				label.Style(s.FontWeight(s.Semibold))
+			}
+			for _, text := range cells {
+				ui.Row().Style(s.Grow(1), s.Basis(s.Px(0)), s.MinWidth(0), s.Justify(s.End)).Children(func() {
+					cell := ui.Text(text).Tooltip(text).Style(s.SingleLine(true), s.MinWidth(0))
+					if id == "" {
+						cell.Style(s.FontWeight(s.Semibold))
+					} else if strings.HasPrefix(text, "—") {
+						cell.Style(s.TextColor(t.TextMuted))
+					}
+				})
+			}
+		})
+	}
+	row("", "模型", "Agent", "输入 Token", "输出 Token", "已记录 Token")
+	const size = 8
+	page := ui.NewSignal(0)
+	ui.DynamicOn(page.Get, func(i int) {
+		for _, m := range rows[i*size : min(len(rows), (i+1)*size)] {
+			in, out, total := "— 未上报", "— 未上报", "— 未上报"
+			if m.Split {
+				in, out = usageNumber(m.Input), usageNumber(m.Output)
+			}
+			if m.Tokens > 0 {
+				total = usageNumber(m.Tokens)
+			}
+			row(m.agent, m.name(), usageAgent(m.agent), in, out, total)
+		}
+	})
+	if len(rows) > size {
+		ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(6), s.MarginTop(6)).Children(func() {
+			button(t, BtnGhost, BtnXS, func() { page.Set(max(0, page.Peek()-1)) }, func() { ui.Text("上一页") }).Label("上一页模型").Disabled(func() bool { return page.Get() == 0 })
+			ui.Text(func() string { return fmt.Sprintf("%d / %d", page.Get()+1, (len(rows)+size-1)/size) }).Style(s.FontSize(11))
+			button(t, BtnGhost, BtnXS, func() { page.Set(min((len(rows)-1)/size, page.Peek()+1)) }, func() { ui.Text("下一页") }).Label("下一页模型").Disabled(func() bool { return (page.Get()+1)*size >= len(rows) })
+		})
+	}
+	ui.Text("按 Agent 上报的模型或已确认的会话配置归类。无法确定时单列，不用当前选择补填历史。").Style(s.FontSize(11), s.TextColor(t.TextSecondary), s.MarginTop(7), s.MinWidth(0))
 }

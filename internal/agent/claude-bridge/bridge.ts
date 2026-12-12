@@ -149,10 +149,18 @@ async function consume() {
         sum.input += u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
         sum.output += u.output_tokens
       }
-      if (t.inputTokens !== undefined || t.measured) {
+      {
+        // Send only counters to the host, not pricing or account metadata.
+        // modelUsage spans the whole Query; the host subtracts the previous
+        // prompt there and uses measured only when this reading is ambiguous.
         const usage = message.modelUsage ?? {}
+        const modelUsage = Object.fromEntries(Object.entries(usage).map(([name, v]) => [name, {
+          input: v.inputTokens + (v.cacheCreationInputTokens ?? 0) + (v.cacheReadInputTokens ?? 0),
+          output: v.outputTokens, // already includes thinking tokens
+        }]))
         const current = usage[t.model ?? ""] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined)
         write({ method: "usage", params: {
+          promptId: t.uuid, modelUsage,
           contextUsed: (t.inputTokens ?? 0) + (t.outputTokens ?? 0), contextWindow: current?.contextWindow,
           recorded: t.measured && { ...t.measured, total: t.measured.input + t.measured.output, split: true },
         } })

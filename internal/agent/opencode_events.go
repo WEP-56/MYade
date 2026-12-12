@@ -52,7 +52,7 @@ type ocEvent struct {
 		Error                                              ocError
 		Attempt, Ordinal                                   int
 		At                                                 int64
-		Input, Metadata                                    json.RawMessage
+		Input, Metadata, Model                             json.RawMessage
 		Content                                            []struct{ Type, Text string }
 		Tokens                                             ocTokens
 		Form                                               ocForm
@@ -222,21 +222,34 @@ type ocBlock struct {
 	ordinal int
 }
 type ocTurn struct {
-	s         *ocSession
-	sink      Sink
-	tools     map[string]string
-	blocks    map[ocBlock]*strings.Builder
-	lastError string
-	usage     Usage
-	recorded  TurnTokens
-	steps     map[string]bool
+	s          *ocSession
+	sink       Sink
+	tools      map[string]string
+	blocks     map[ocBlock]*strings.Builder
+	lastError  string
+	usage      Usage
+	models     ModelTokens
+	stepModels map[string]string
+	steps      map[string]bool
 }
 
 func (t *ocTurn) handle(e ocEvent) (bool, error) {
 	d := e.Data
 	s, emit := t.s, t.sink
 	switch e.Type {
-	case "session.execution.started", "session.step.started":
+	case "session.step.started":
+		var ref ocModel
+		if json.Unmarshal(d.Model, &ref) == nil && modelName(ref.ID) != "" {
+			if t.stepModels == nil {
+				t.stepModels = make(map[string]string)
+			}
+			if ref.ProviderID != "" {
+				ref.ID = ref.key()
+			}
+			t.stepModels[d.AssistantMessageID] = ref.ID
+		}
+		fallthrough
+	case "session.execution.started":
 		emit(Event{Status: "等待模型响应…"})
 	case "session.reasoning.started":
 		emit(Event{Status: "思考中…"})
@@ -289,16 +302,15 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		}
 		// Each step reports one model call. session.usage.updated below is a
 		// session snapshot, not another call.
+		model := t.stepModels[d.AssistantMessageID]
+		delete(t.stepModels, d.AssistantMessageID)
 		if v := d.Tokens; v.total() > 0 {
-			t.recorded.Input += v.Input + v.Cache.Read + v.Cache.Write
-			t.recorded.Output += v.Output + v.Reasoning
-			t.recorded.Total += v.total()
-			t.recorded.Split = true
+			t.models = t.models.appendCall(model, TurnTokens{Input: v.Input + v.Cache.Read + v.Cache.Write, Output: v.Output + v.Reasoning, Total: v.total(), Split: true})
 		}
 		t.usage.ContextUsed = d.Tokens.total()
 		t.usage.ContextWindow = s.windows[s.catalog.Current.Model]
 		snapshot := t.usage
-		emit(Event{Usage: &snapshot, Recorded: t.recorded})
+		emit(Event{Usage: &snapshot, Recorded: t.models.sum(), ByModel: t.models})
 	case "session.usage.updated":
 		t.usage.Total = d.Tokens.total()
 		snapshot := t.usage

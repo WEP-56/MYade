@@ -28,7 +28,7 @@ func TestTokenMeterSnapshotsAndMissingReports(t *testing.T) {
 		t.Fatal("counter reset", n)
 	}
 	m.begin()
-	if n := m.read(TurnTokens{Total: 15}); n.Total != 10 {
+	if n := m.read(TurnTokens{Total: 15}); n.Total != 0 {
 		t.Fatal(n)
 	}
 }
