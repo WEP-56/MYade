@@ -31,14 +31,15 @@ func waitCodexRead(t *testing.T, v liveTestUI) {
 func seedCodexThread(t *testing.T, v liveTestUI) data.NativeBinding {
 	t.Helper()
 	run := v.send(t, "生成图片")
+	run.sink(agent.Event{NativeID: "native-thread"})
+	run.sink(agent.Event{NativeTurnID: "local"})
 	run.sink(agent.Event{Text: "本地回复"})
 	run.finish(nil)
 	v.Frame()
 	c := v.app.activeConversation()
-	c.Native = data.NativeBinding{Provider: agent.Codex, Cwd: v.root, ID: "native-thread", TurnID: "local"}
-	v.app.bump(v.app.convRev)
-	v.app.saveLocal()
-	v.Frame()
+	if c.Native != (data.NativeBinding{Provider: agent.Codex, Cwd: v.root, ID: "native-thread", TurnID: "local"}) {
+		t.Fatal("native binding not captured", c.Native)
+	}
 	return c.Native
 }
 
@@ -89,6 +90,25 @@ func TestCodexHistoryReopenRefreshAndViewer(t *testing.T) {
 	if len(calls) != 1 || <-calls != c.Native || len(c.Messages) != 2 || len(v.host.starts) != 0 || a.draft.Peek() != draft {
 		t.Fatal("refresh duplicated rows or sent a prompt")
 	}
+	if err := v.Focus("会话内容"); err != nil {
+		t.Fatal(err)
+	}
+	v.Key(0, ui.KeyEnter)
+	v.Frame()
+	if len(v.host.starts) != 1 {
+		t.Fatal("missing continuation")
+	}
+	send := v.host.starts[0]
+	if send.request.Native != c.Native || send.request.History != nil || send.request.Branch || send.text != draft {
+		t.Fatal("continuation did not use native cursor", send.request)
+	}
+	send.sink(agent.Event{NativeTurnID: "next"})
+	send.sink(agent.Event{Text: "继续完成"})
+	send.finish(nil)
+	v.Frame()
+	if c.Native.ID != binding.ID || c.Native.TurnID != "next" {
+		t.Fatal("continuation changed thread or lost cursor")
+	}
 	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
 		t.Fatal(v.Untracked(), v.StaticEffects())
 	}
@@ -101,7 +121,7 @@ func TestCodexHistoryReopenRefreshAndViewer(t *testing.T) {
 	}
 	defer reopened.Close()
 	saved := reopened.convByID(id)
-	if saved == nil || len(saved.Messages) != 2 || saved.Native != c.Native {
+	if saved == nil || len(saved.Messages) != 3 || saved.Native != c.Native {
 		t.Fatal("lost cursor or rows after restart")
 	}
 	if raw, err := reopened.readCachedMedia(*saved.Messages[1].Turn.Entries[1].Media); err != nil || !bytes.Equal(raw, png) {
@@ -152,6 +172,15 @@ func TestCodexHistoryStaleSelectionAndFailure(t *testing.T) {
 	v.click(t, "同步 Codex 历史")
 	if !a.readingCodexHistory(id) {
 		t.Fatal("not reading")
+	}
+	if err := v.Focus("会话内容"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type("不要提前发送")
+	v.Key(0, ui.KeyEnter)
+	v.Frame()
+	if len(v.host.starts) != 1 || a.draft.Peek() != "不要提前发送" {
+		t.Fatal("draft was sent or lost during read")
 	}
 	a.startNewSession(c.ProjectID)
 	select {
