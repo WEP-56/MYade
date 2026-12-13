@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 // A fake executable at the OS boundary: real stdio, real process ownership,
 // no account, network or tool execution.
 func protocolFixture() int {
+	if mode := os.Getenv("MYADE_CODEX_RESUME_FIXTURE"); mode != "" {
+		return resumeFixture(mode)
+	}
 	enc := json.NewEncoder(os.Stdout)
 	scan := bufio.NewScanner(os.Stdin)
 	if strings.Join(os.Args[1:], " ") != "app-server --listen stdio://" {
