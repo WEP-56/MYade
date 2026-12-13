@@ -31,6 +31,7 @@ type uiSnapshot struct {
 	FloatingPreview, LeftOpen         bool
 	LeftWidth, WorkspaceWidth         float32
 	CanvasBridge, AutoAttachSelection bool
+	BuiltInMCP                        bool `json:",omitempty"`
 	Project, Agent, Model, Effort     string
 	OpenPanes                         map[string]bool
 	Drafts                            map[string]localDraft
@@ -72,7 +73,7 @@ func (a *App) preferencesSnapshot() *uiSnapshot {
 	p := &uiSnapshot{
 		Version: 1, Appearance: a.appearance.Peek(), FloatingPreview: a.floatingPreview.Peek(),
 		LeftOpen: a.leftOpen.Peek(), LeftWidth: a.leftWidth.Peek(), WorkspaceWidth: a.workspaceWidth.Peek(),
-		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection,
+		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection, BuiltInMCP: ext.BuiltInMCP,
 		Project: a.draftProject.Peek(), Agent: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(),
 		OpenPanes: maps.Clone(a.openPanes), Drafts: a.savedDrafts(),
 	}
@@ -207,7 +208,7 @@ func (a *App) loadPreferences(file string) error {
 		a.workspaceWidth.Set(clampF(p.WorkspaceWidth, minWorkspace, 8192))
 	}
 	ext := a.extensions.Peek()
-	ext.CanvasBridge, ext.AutoAttachSelection = p.CanvasBridge, p.AutoAttachSelection
+	ext.CanvasBridge, ext.AutoAttachSelection, ext.BuiltInMCP = p.CanvasBridge, p.AutoAttachSelection, p.BuiltInMCP
 	a.extensions.Set(ext)
 	if ag := a.agent(p.Agent); ag != nil && ag.Enabled {
 		a.draftAgent.Set(ag.ID)

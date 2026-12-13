@@ -204,6 +204,7 @@ type Toast struct {
 }
 
 type Extensions struct {
+	BuiltInMCP          bool // separately enabled; each child still requires per-task approval
 	CanvasBridge        bool
 	AutoAttachSelection bool
 	RPCTimeoutMs        int

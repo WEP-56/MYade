@@ -65,13 +65,20 @@ func (l *localStore) run() {
 // NewDesktop restores local UI data. Invalid or unrecognized files are left alone.
 func NewDesktop() (*App, error) {
 	a := New()
-	a.bindHost(agenthost.NewHost())
+	host := agenthost.NewHost()
+	a.bindHost(host)
 	a.starting.Set(true)
 	root, err := os.UserConfigDir()
 	if err != nil {
 		return a, err
 	}
-	return a, a.attachLocal(filepath.Join(root, "MYade", "sessions.json"))
+	dir := filepath.Join(root, "MYade")
+	err = a.attachLocal(filepath.Join(dir, "sessions.json"))
+	configureMCPLibrary(host, dir)
+	if err == nil {
+		host.SetMYadeMCP(a.builtInMCPEnabled())
+	}
+	return a, err
 }
 func (a *App) attachLocal(path string) error {
 	b, err := os.ReadFile(path)
