@@ -36,7 +36,7 @@ func TestForkCompletedReply(t *testing.T) {
 	v.Type("保留这份草稿")
 	v.Frame()
 	v.capture(t, "conversation-fork-action")
-	v.click(t, action)
+	v.clickReplyAction(t, action)
 	c := a.activeConversation()
 	if c == nil || c.ID == first.id || c.ProjectID != a.convByID(first.id).ProjectID || c.Title != "分支 · 请给我两个方案" ||
 		len(c.Messages) != 1 || c.Messages[0].ID != point || len(v.host.starts) != 2 || a.draft.Peek() != "" {
@@ -86,7 +86,7 @@ func TestForkClipboardLifetime(t *testing.T) {
 	run.finish(nil)
 	v.Frame()
 	path := v.app.activeConversation().Messages[0].Attachments[0].Path
-	v.click(t, "从此分支：分析图片")
+	v.clickReplyAction(t, "从此分支：分析图片")
 	if v.app.activeConversation().Messages[0].Attachments[0].Path != path || len(v.app.attachments) > 0 {
 		t.Fatal("picture missing or attached again to draft")
 	}

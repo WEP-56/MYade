@@ -20,7 +20,7 @@ func TestForkWhileOriginalEditIsReversible(t *testing.T) {
 
 	v.click(t, "撤回并编辑消息")
 	v.click(t, "确认重新编辑")
-	v.click(t, "从此分支：第一轮")
+	v.clickReplyAction(t, "从此分支：第一轮")
 	fork := a.activeConversation()
 	if fork == nil || fork.ID == first.id || len(fork.Messages) != 1 || a.editMessage.Peek() != "" || a.draft.Peek() != "" {
 		t.Fatal("branch inherited edit state or future messages")

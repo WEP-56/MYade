@@ -77,7 +77,7 @@ func TestUsageLiveNavigation(t *testing.T) {
 	if a.usageOpen.Peek() {
 		t.Fatal("session did not reopen")
 	}
-	v.click(t, "从此分支：分析数据")
+	v.clickReplyAction(t, "从此分支：分析数据")
 	v.click(t, "用量统计")
 	v.visible(t, "1,564", true)
 	if len(a.activeConversation().Usage) > 0 {

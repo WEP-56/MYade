@@ -160,29 +160,64 @@ func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message]) {
 	if turn.State == data.TurnStopped {
 		color = t.StatusWarn
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center), s.Padding(3, 1)).Children(func() {
+	// Kettu's quiet message actions: keep one stable row, reveal it on
+	// proximity or keyboard focus. A mouse click must not pin it on leave.
+	near := ui.NewSignal(false)
+	var copyButton, forkButton ui.Element
+	row := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.Align(s.Center), s.Padding(1), s.TextColor(t.TextMuted)).Children(func() {
+		if text := finalReply(turn); text != "" {
+			copyButton = copyTimeline(t, "复制 Agent 正文", func() string { return text }).Style(s.NoShrink(true))
+		}
 		if turn.State == data.TurnDone {
 			treeIcon(icons.CheckCircle2, 13)
 		} else {
 			treeIcon(icons.AlertCircle, 13)
 		}
-		ui.Text(title).Style(s.FontSize(11), s.TextColor(color))
+		ui.Text(title).Style(s.FontSize(11), s.TextColor(color), s.SingleLine(true), s.NoShrink(true))
 		if duration > 0 && turn.State != data.TurnDone {
 			ui.Text(fmt.Sprintf("· %d:%02d", duration/60, duration%60)).Style(s.FontSize(10), s.TextColor(t.TextMuted))
 		}
 		timelineTokens(m)
 		if forkPoint(m.Peek()) {
 			sourceID, messageID := a.activeConv.Peek(), m.Peek().ID
-			button(t, BtnGhost, BtnXS, func() { a.forkConversation(sourceID, messageID) }, func() {
+			forkButton = button(t, BtnGhost, BtnXS, func() { a.forkConversation(sourceID, messageID) }, func() {
 				treeIcon(icons.GitBranch, 12)
 				ui.Text("从此分支")
-			}).Label("从此分支：" + forkLabel(m.Peek())).Tooltip("复制到本轮结束的对话和当前画布，另开会话，不改动项目文件").
-				Disabled(func() bool { return a.forkSource(sourceID) == nil }).Style(s.NoShrink(true))
+			}).Label("从此分支："+forkLabel(m.Peek())).Tooltip("复制到本轮结束的对话和当前画布，另开会话，不改动项目文件").
+				Disabled(func() bool { return a.forkSource(sourceID) == nil }).Style(s.Height(24), s.Padding(0, 5), s.NoShrink(true))
 		}
 		ui.Show(func() bool { return turn.State == data.TurnFailed && a.canRetry(m.Get().ID) }, func() {
 			button(t, BtnSoft, BtnXS, func() { a.retryFailed(m.Peek().ID) }, func() { treeIcon(icons.RefreshCw, 12); ui.Text("重试") }).Label("重试本轮")
 		})
 	})
+	if turn.State == data.TurnDone {
+		hidden := func() bool { return !near.Get() && !copyButton.FocusVisible() && !forkButton.FocusVisible() }
+		row.OnHover(near.Set).Style(s.When(hidden, s.Opacity(0)))
+		// PassThrough preserves Tab navigation, unlike IgnoreInput.
+		copyButton.PassThrough(hidden)
+		forkButton.PassThrough(hidden)
+	}
+}
+
+// An EntryText stops streaming as soon as tool work begins. Only offer
+// whole-reply copy for the answer at the end of a successful turn; a notice
+// or the generated diff card may follow it.
+func finalReply(turn *data.Turn) string {
+	if turn == nil || turn.State != data.TurnDone {
+		return ""
+	}
+	for _, entry := range slices.Backward(turn.Entries) {
+		switch entry.Kind {
+		case data.EntryNotice, data.EntryCard:
+			continue
+		case data.EntryText:
+			if strings.TrimSpace(entry.Text) != "" {
+				return entry.Text
+			}
+		}
+		break
+	}
+	return ""
 }
 
 func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, children func()) {
