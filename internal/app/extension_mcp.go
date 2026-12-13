@@ -20,7 +20,7 @@ func (l *extensionLibrary) builtins() {
 	if l.builtin {
 		action, status = "停用", "已启用"
 	}
-	l.row(icons.GitBranch, "subagent", "派给其他 Codex 或 Claude Code 实例做单轮只读咨询，每次需确认。", status, nil, func() {
+	l.row(icons.GitBranch, "subagent", "向其他 Agent（Codex / Claude Code）发起单轮只读咨询，每次需确认。", status, nil, func() {
 		button(t, BtnSoft, BtnXS, func() {
 			enabled := !l.builtin
 			l.modal(action+" subagent", func() {
@@ -197,7 +197,10 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 			return true
 		})
 		extNote(t, "仅加入 MYade 会话，不改写 Agent 原生配置。不选 Agent 则保存为未启用。项目同名配置优先。")
-		extNote(t, "启用后，Agent 可启动所列本地命令或连接远程服务。请先核对配置并确认来源可信。")
+		if slices.ContainsFunc(values, func(e extensions.MCPEntry) bool { return e.Type == "stdio" }) {
+			extNote(t, "Agent 会在工作目录中按配置执行本地命令和参数。相对路径基于该目录，全局配置建议使用绝对路径。")
+		}
+		extNote(t, "启用前请核对命令或远程地址，确认来源可信。")
 		problem := ui.NewSignal("")
 		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(s.FontSize(12), s.TextColor(t.StatusDanger)) })
 		l.actions("确认保存", BtnPrimary, func() {

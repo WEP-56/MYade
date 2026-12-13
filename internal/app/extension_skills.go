@@ -74,7 +74,7 @@ func (l *extensionLibrary) syncSkill(skill extensions.Skill) {
 				extNote(t, a.ShortName+" → "+p)
 			}
 		})
-		extNote(t, "会复制整个技能目录，不覆盖已有独立技能。其他兼容同一目录的 Agent 也可能读取。")
+		extNote(t, "复制整个技能目录（包括脚本），同步时不执行，不覆盖已有独立技能。兼容同一目录的其他 Agent 也可能读取。")
 		l.actions("确认同步", BtnPrimary, func() {
 			ids, dest := selected.PeekKeys(), scope.Peek()
 			l.save(func() error {
