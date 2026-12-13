@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,8 @@ import (
 var errOpenCodeHistory = errors.New("无法安全对齐 OpenCode 历史，已保留本地对话")
 
 // ReadOpenCodeHistory starts a private read-only client, not a chat session.
-// No model discovery, MCP registration, prompt, attachment fetch or database
-// access. The server is always closed, including on a canceled selection.
+// No model discovery, MCP registration, prompt, attachment fetch or direct
+// database access. The server is always closed, including on a canceled selection.
 func ReadOpenCodeHistory(ctx context.Context, c Config, lastTurnID string) ([]NativeTurn, error) {
 	if c.consult || !filepath.IsAbs(c.Cwd) || !ocID.MatchString(c.NativeID) || c.NativeID == "active" || !ocID.MatchString(lastTurnID) {
 		return nil, errOpenCodeHistory
@@ -99,7 +100,7 @@ func (s *ocServer) messageTail(ctx context.Context, id, anchor string) ([]ocHist
 			return nil, errOpenCodeHistory
 		}
 		var page struct {
-			Data   []ocHistoryMessage
+			Data   ocHistoryList[ocHistoryMessage]
 			Cursor struct{ Next string }
 		}
 		reader := io.LimitedReader{R: r.Body, N: budget + 1}
@@ -170,14 +171,14 @@ func projectOCMessages(ctx context.Context, msgs []ocHistoryMessage) ([]NativeTu
 			if current == nil || len(out) == 1 {
 				continue
 			}
-			var parts []struct {
+			var parts ocHistoryList[struct {
 				ID, Type, Text string
 				State          struct {
 					Status  string
-					Content []struct{ Type, MIME, URI string }
+					Content ocHistoryList[struct{ Type, MIME, URI string }]
 				}
-			}
-			if json.Unmarshal(m.Content, &parts) != nil || len(parts) > 4096 {
+			}]
+			if json.Unmarshal(m.Content, &parts) != nil {
 				return nil, errOpenCodeHistory
 			}
 			for _, part := range parts {
@@ -221,4 +222,27 @@ func projectOCMessages(ctx context.Context, msgs []ocHistoryMessage) ([]NativeTu
 		}
 	}
 	return out, nil
+}
+
+// The wire byte cap alone would allow arrays containing millions of tiny
+// objects. Enforce the element limit before allocating the whole typed slice.
+type ocHistoryList[T any] []T
+
+func (items *ocHistoryList[T]) UnmarshalJSON(raw []byte) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := d.Token(); err != nil || token != json.Delim('[') {
+		return errOpenCodeHistory
+	}
+	for d.More() {
+		if len(*items) >= 4096 {
+			return errOpenCodeHistory
+		}
+		var item T
+		if err := d.Decode(&item); err != nil {
+			return err
+		}
+		*items = append(*items, item)
+	}
+	_, err := d.Token()
+	return err
 }
