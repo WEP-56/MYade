@@ -90,7 +90,7 @@ func (a *App) nativeHistoryButton(t design.Tokens) {
 			if a.readingNativeHistory(c.ID) {
 				return "loading"
 			}
-			if a.nativeHistoryTarget() == nil {
+			if c.Native.TurnID == "" || agent.HistoryReader(c.AgentID) == nil {
 				return "info:" + c.AgentID
 			}
 			return c.AgentID
@@ -159,7 +159,7 @@ func (a *App) syncNativeHistory(explicit bool) {
 type nativeHistory struct {
 	rows            []data.Message
 	cursor, warning string
-	busy            bool
+	busy, partial   bool
 }
 
 func (h nativeHistory) discard(store *mediastore.Store) {
@@ -190,6 +190,7 @@ func projectNativeHistory(ctx context.Context, binding data.NativeBinding, turns
 		}
 		seen[t.ID] = true
 		if t.Status == "incomplete" {
+			out.partial = true
 			out.warning = name + " 末轮记录不完整，暂未导入。请核对后刷新"
 			break
 		}
@@ -276,7 +277,11 @@ func (a *App) applyNativeHistory(c *data.Conversation, h nativeHistory, explicit
 	}
 	switch {
 	case h.warning != "":
-		a.pushToast(h.warning, "warn")
+		// Opening a chat with an unavailable CLI should not repeatedly
+		// interrupt the user. Explicit refresh always explains the result.
+		if explicit || c.AgentID == agent.Codex || h.busy || h.partial {
+			a.pushToast(h.warning, "warn")
+		}
 	case len(h.rows) > 0:
 		a.pushToast(fmt.Sprintf("已同步 %s 的 %d 轮对话", a.agentName(c.AgentID), len(h.rows)), "success")
 	case explicit:

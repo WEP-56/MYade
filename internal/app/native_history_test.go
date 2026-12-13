@@ -257,3 +257,43 @@ func TestNativeHistoryPiHostSelection(t *testing.T) {
 		t.Fatal("provider file mutated", err)
 	}
 }
+
+func TestNativeHistoryGuardedHeaderAndQuietFailure(t *testing.T) {
+	v := historyUI(t, t.TempDir(), agent.Pi, "local")
+	defer v.Close()
+	a := v.app
+	c := a.activeConversation()
+	a.readNativeHistory = func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error) {
+		return nil, errors.New("offline")
+	}
+	checkHidden := func() {
+		t.Helper()
+		a.bump(a.convRev)
+		v.Frame()
+		for _, label := range []string{"同步 Pi 历史", "Pi 历史同步说明"} {
+			if _, ok := v.Find(label); ok {
+				t.Fatalf("unexpected button %s", label)
+			}
+		}
+	}
+	c.Native.Cwd = filepath.Join(v.root, "other")
+	checkHidden()
+	c.Native.Cwd = v.root
+	old := lastMessage(c).Turn
+	lastMessage(c).Turn = &data.Turn{State: data.TurnRunning}
+	checkHidden()
+	lastMessage(c).Turn = old
+	a.bump(a.convRev)
+	v.Frame()
+	n := len(a.toasts)
+	a.syncNativeHistory(false)
+	waitCodexRead(t, v)
+	if len(a.toasts) != n {
+		t.Fatal("automatic failure interrupted the user")
+	}
+	v.click(t, "同步 Pi 历史")
+	waitCodexRead(t, v)
+	if len(a.toasts) <= n || a.toasts[len(a.toasts)-1].Tone != "warn" {
+		t.Fatal("manual failure was hidden")
+	}
+}
