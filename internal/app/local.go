@@ -139,6 +139,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.designs.release()
 	a.sweepPictures()
 	a.closePanelResources()
 	if a.startupCancel != nil {

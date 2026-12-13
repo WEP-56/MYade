@@ -25,7 +25,7 @@ func previewOf(dest string) previewTarget {
 		if address := webAddress(dest); address != "" {
 			return previewTarget{"网页", address}
 		}
-	case strings.HasPrefix(lower, "file:"), codePath.MatchString(dest), strings.HasPrefix(dest, "/"), strings.HasPrefix(dest, "./"), strings.HasPrefix(dest, "../"), strings.Contains(dest, ":\\"):
+	case strings.HasPrefix(lower, "file:"), codePath.MatchString(dest), designPath(dest) && !strings.Contains(dest, "://"), strings.HasPrefix(dest, "/"), strings.HasPrefix(dest, "./"), strings.HasPrefix(dest, "../"), strings.Contains(dest, ":\\"):
 		return previewTarget{"文件", dest}
 	}
 	return previewTarget{}
@@ -33,6 +33,9 @@ func previewOf(dest string) previewTarget {
 func (p previewTarget) hint() string {
 	if p.kind == "" {
 		return "暂不支持此链接"
+	}
+	if p.kind == "文件" && designPath(p.address) {
+		return p.address + "\n点击后在设计画布中打开"
 	}
 	if p.kind == "文件" {
 		return p.address + "\n点击后在右侧栏文件面板预览"

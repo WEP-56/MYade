@@ -248,7 +248,9 @@ func (a *App) addProject() {
 		return
 	}
 	a.addProjectOpen.Set(false)
-	if a.activeConv.Peek() == "" {
+	if a.extensionTab.Peek() == designTab {
+		a.designs.chooseProject(p.ID)
+	} else if a.activeConv.Peek() == "" {
 		a.chooseAttachmentProject(p.ID)
 	} else {
 		a.startNewSession(p.ID)

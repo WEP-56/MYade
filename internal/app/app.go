@@ -63,6 +63,7 @@ type App struct {
 	unread       *ui.Set[string]
 	usageOpen    *ui.Signal[bool]
 	extensionTab *ui.Signal[string]
+	designs      *designSession
 	usageRev     *ui.Signal[int]
 
 	activeConv, draftProject, draftAgent, draftModel, draftEffort *ui.Signal[string]
@@ -186,6 +187,7 @@ func New() *App {
 		editTarget:  ui.NewSignal(editTarget{}),
 		edits:       make(map[string]*messageEdit),
 	}
+	a.designs = newDesignSession(a)
 	a.pickDirectory = a.nativeProjectFolder
 	a.openPath = mygo.Shell.OpenPath
 	a.showItemInFolder = mygo.Shell.ShowItemInFolder
@@ -294,6 +296,7 @@ func (a *App) View() {
 	c := ui.Current()
 	a.post = c.Post
 	a.watchPreferences(c)
+	a.designs.watch(c)
 	a.watchReadConversation(c)
 	a.startAgentSync()
 	vibrant := c.Vibrancy()
@@ -402,6 +405,7 @@ func (a *App) shell(t design.Tokens, ap design.Appearance) {
 
 	a.toastLayer(t)
 	a.overlays(t)
+	a.designs.mcpDialog(t)
 	_ = ap
 }
 
@@ -438,6 +442,10 @@ func (a *App) mainPane(t design.Tokens) {
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.DynamicOn(a.extensionTab.Get, func(tab string) {
+			if tab == designTab {
+				a.designs.page(t)
+				return
+			}
 			if tab != "" {
 				a.extensionPage(t, tab)
 				return

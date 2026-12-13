@@ -111,6 +111,7 @@ func (a *App) removeProject(id string) {
 		delete(a.panelStates, id)
 	}
 	a.projects[i].Hidden = true
+	a.designs.removeProject(id)
 	a.bump(a.projRev)
 	a.saveLocal()
 	a.pushToast("已从列表移除，重新添加目录即可找回会话", "neutral")

@@ -26,6 +26,7 @@ func (a *App) sidebar(t design.Tokens) {
 				a.usageButton(t)
 				a.extensionButton(t, "MCP", icons.Braces)
 				a.extensionButton(t, "Skills", icons.Layers)
+				a.extensionButton(t, designTab, icons.Frame)
 			})
 			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.PaddingLeft(5)).Children(func() {
 				ui.Text("项目").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(t.TextSecondary))

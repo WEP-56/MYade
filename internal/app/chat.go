@@ -156,16 +156,30 @@ func (a *App) composer(t design.Tokens) {
 }
 
 func (a *App) workspacePicker(t design.Tokens) {
+	a.projectPicker(t, a.draftProject.Get, true, func(id string) {
+		if a.host != nil && a.draftProject.Peek() != id {
+			a.permission.Set(data.PermissionSupervised)
+		}
+		a.chooseAttachmentProject(id)
+	})
+}
+
+// A design can be brought to the front without retargeting the chat draft.
+func (a *App) projectPicker(t design.Tokens, projectID func() string, composer bool, selectProject func(string)) {
+	side := ui.SideTop
+	if !composer {
+		side = ui.SideBottom
+	}
 	open := ui.NewSignal(false)
 	anchor := ui.ButtonBase().Style(pickerStyle(t), s.MaxWidth(205), s.NoShrink(true)).Label("选择工作区").Tooltip(func() string {
-		if p := a.projectByID(a.draftProject.Get()); p.ID != "" {
+		if p := a.projectByID(projectID()); p.ID != "" {
 			return p.Path
 		}
 		return "选择工作区"
 	}).OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
 		treeIcon(icons.Folder, 14)
 		ui.Text(func() string {
-			if p := a.projectByID(a.draftProject.Get()); p.ID != "" {
+			if p := a.projectByID(projectID()); p.ID != "" {
 				return p.Name
 			}
 			return "选择工作区"
@@ -198,19 +212,16 @@ func (a *App) workspacePicker(t design.Tokens) {
 			ui.ForStore(rows.Get, func(p data.Project) string { return p.ID }, func(p *ui.Store[data.Project]) {
 				id := p.Peek().ID
 				ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label(func() string { return "选择：" + p.Get().Name }).Tooltip(func() string { return p.Get().Path }).OnClick(func() {
-					if a.host != nil && a.draftProject.Peek() != id {
-						a.permission.Set(data.PermissionSupervised)
-					}
-					a.chooseAttachmentProject(id)
+					selectProject(id)
 					open.Set(false)
 				}).Children(func() {
 					treeIcon(icons.Folder, 14)
 					ui.Text(func() string { return p.Get().Name }).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					ui.Show(func() bool { return a.draftProject.Get() == id }, func() { treeIcon(icons.Check, 13) })
+					ui.Show(func() bool { return projectID() == id }, func() { treeIcon(icons.Check, 13) })
 				})
 			})
 		})
-		if a.drafts["new:"] != "" || len(a.attachmentDrafts["new:"]) > 0 {
+		if composer && (a.drafts["new:"] != "" || len(a.attachmentDrafts["new:"]) > 0) {
 			ui.ButtonBase().Style(treeRowStyle(t, 32, 9)).Label("未选工作区的草稿").OnClick(func() {
 				a.permission.Set(data.PermissionSupervised)
 				a.chooseAttachmentProject("")
@@ -218,7 +229,7 @@ func (a *App) workspacePicker(t design.Tokens) {
 			}).Children(func() { treeIcon(icons.Pencil, 14); ui.Text("未选工作区的草稿") })
 		}
 		ui.ButtonBase().Style(treeRowStyle(t, 33, 9), s.TextColor(t.Accent)).Label("添加本地项目").OnClick(func() { open.Set(false); a.openProjectDialog() }).Children(func() { treeIcon(icons.FolderPlus, 15); ui.Text("添加本地项目") })
-	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
+	}, ui.Placement{Side: side, Align: s.Start, Offset: 6})
 }
 
 func pickerStyle(t design.Tokens) s.Attr {

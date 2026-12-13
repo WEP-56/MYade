@@ -408,8 +408,13 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	project := c.ProjectID
 	revision := a.probes[next.agent].revision(project)
 	var diff *workspace.TurnDiff
+	var designEnd func()
 	finish := func(err error) {
 		post(func() {
+			if designEnd != nil {
+				designEnd()
+				designEnd = nil
+			}
 			conv, row := a.liveMessage(id, messageID)
 			if row == nil || row.Turn.State != data.TurnRunning {
 				return
@@ -508,6 +513,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			return false
 		}
 		finish(err)
+	} else {
+		designEnd = a.designs.beginTurn(cwd)
 	}
 	return true
 }

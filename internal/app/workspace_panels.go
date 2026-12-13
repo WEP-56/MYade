@@ -179,6 +179,10 @@ func (a *App) activatePreview(dest string) {
 }
 
 func (a *App) previewLocation(loc workspace.Location) {
+	if designPath(loc.Path) {
+		a.designs.open(loc.Path)
+		return
+	}
 	a.openProjectFile(a.panelProject(), loc.Path, loc.Line)
 	a.openWorkspaceTab("files")
 }
@@ -272,6 +276,10 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 			open := ui.NewSignal(false)
 			chosen := func() bool { return open.Get() || p.selected.Get() == n.Path }
 			activate := func() {
+				if !n.Dir && designPath(n.Path) {
+					a.designs.open(n.Path)
+					return
+				}
 				if !n.Dir {
 					// The literal tree path may include percent escapes or #L.
 					a.openProjectFile(p, n.Path, 0)
@@ -288,7 +296,13 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 				}
 				return s.Transparent
 			}), s.Hover(s.Background(t.SurfaceHover))).OnClick(activate)
-			if !n.Dir {
+			if n.Dir && designPath(n.Path) {
+				menu := ui.ContextMenuBase(row, open)
+				menu.Popup(func(panel ui.Element) {
+					panel.Style(menuStyle(t), s.Width(198))
+					menuAction(t, menu, icons.Frame, "在设计画布中打开", func() { a.designs.open(n.Path) })
+				})
+			} else if !n.Dir {
 				menu := ui.ContextMenuBase(row, open)
 				menu.Popup(func(panel ui.Element) {
 					panel.Style(menuStyle(t), s.Width(198))

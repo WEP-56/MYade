@@ -30,7 +30,11 @@ func (a *App) chatLinkMenu(m *ui.Menu, dest string) {
 }
 
 func (a *App) chatFileItems(m *ui.Menu, root string, loc workspace.Location) {
-	m.Item("在 MYade 中预览").OnClick(func() {
+	label := "在 MYade 中预览"
+	if designPath(loc.Path) {
+		label = "在设计画布中打开"
+	}
+	m.Item(label).OnClick(func() {
 		if a.projectRoot() == root {
 			a.previewLocation(loc)
 		}

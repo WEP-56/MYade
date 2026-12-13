@@ -44,7 +44,7 @@ func (l *extensionLibrary) builtins() {
 			})
 		}, func() { ui.Text(action) }).Label(action + " subagent").Disabled(l.busy.Get)
 	})
-	l.row(icons.Frame, "设计画布", "已预留工具入口，暂未向 Agent 开放。", "未开放", nil, func() {})
+	l.designToolsRow()
 }
 
 func (l *extensionLibrary) mcpRow(e extensions.MCPEntry) {
