@@ -86,6 +86,7 @@ type App struct {
 	local                                                         *localStore
 
 	timelinePreview bool
+	imageViewer     *ui.Signal[*imageGallery]
 	editMessage     *ui.Signal[string]
 	editTarget      *ui.Signal[editTarget]
 	edits           map[string]*messageEdit
@@ -188,6 +189,7 @@ func New() *App {
 		modelOpen:    ui.NewSignal(false),
 
 		toastRev:    ui.NewSignal(0),
+		imageViewer: ui.NewSignal[*imageGallery](nil),
 		editMessage: ui.NewSignal(""),
 		editTarget:  ui.NewSignal(editTarget{}),
 		edits:       make(map[string]*messageEdit),
@@ -412,6 +414,7 @@ func (a *App) shell(t design.Tokens, ap design.Appearance) {
 	a.overlays(t)
 	a.designs.mcpDialog(t)
 	a.designs.createDialog(t)
+	a.imageViewerDialog(t)
 	_ = ap
 }
 

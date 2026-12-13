@@ -159,33 +159,42 @@ func (a *App) submit() {
 	if a.host != nil && a.handleSlash() {
 		return
 	}
+	if a.viewingChatImage() {
+		a.submitImage(a.imageViewer.Peek())
+		return
+	}
+	a.submitDraft()
+}
+
+func (a *App) submitDraft() bool {
 	if a.activeConv.Peek() == "" {
 		a.createSession()
-		return
+		return a.activeConv.Peek() != ""
 	}
 	c := a.activeConversation()
 	text := strings.TrimSpace(a.draft.Peek())
 	if c == nil || c.Archived || (a.handoffPending() && a.waitingForModels()) {
-		return
+		return false
 	}
 	if a.runningTurn() != nil {
+		before := a.queued[c.ID]
 		a.queueDraft(c)
-		return
+		return before == nil && a.queued[c.ID] != nil
 	}
 	if text == "" && len(a.attachments) == 0 {
-		return
+		return false
 	}
 	id, edit := c.ID, a.edits[c.ID]
 	if edit != nil && edit.tail[len(edit.tail)-1].ID != a.editMessage.Peek() {
 		a.pushToast("此消息已不能撤回", "warn")
-		return
+		return false
 	}
 	m := a.localMessage(text)
 	if a.timelinePreview {
 		m.Turn = a.previewTurn()
 	}
 	if !a.startLive(c, &m, a.projectByID(c.ProjectID).Path) {
-		return
+		return false
 	}
 	delete(a.edits, id)
 	a.mutateConv(id, func(c *data.Conversation) {
@@ -203,6 +212,7 @@ func (a *App) submit() {
 	} else {
 		a.clearDraft()
 	}
+	return true
 }
 
 func (a *App) openProjectDialog() {

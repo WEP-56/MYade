@@ -401,7 +401,7 @@ func (a *App) attachmentTiles(t design.Tokens) {
 					ui.Row().Style(s.Width(188), s.MaxWidth(s.Fill), s.MinWidth(0), s.Height(43), s.Gap(7), s.Padding(4, 6), s.Align(s.Center), s.Background(t.Sunken), s.Radius(8)).Tooltip(func() string { return att.Get().Path }).Children(func() {
 						if file.Kind == "image" && !file.Restored {
 							thumb := ui.NewAsync(func() string { return att.Get().Path }, attachmentThumbnail)
-							ui.Image(thumb).Style(s.Width(31), s.Height(31), s.NoShrink(true), s.Radius(5))
+							ui.ButtonBase().Label("预览附件 "+file.Label).OnClick(func() { a.openInputImage(att.Peek()) }).Style(s.Width(31), s.Height(31), s.NoShrink(true), s.Radius(5)).Children(func() { ui.Image(thumb).Style(s.Width(31), s.Height(31), s.Radius(5)) })
 						} else {
 							treeIcon(icons.Paperclip, 15)
 						}

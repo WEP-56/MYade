@@ -70,6 +70,13 @@ func (a *App) closeWorkspaceTab(kind string) {
 	if kind == "design" && a.designs.project.Peek() == a.activeProjectID() {
 		a.designs.close()
 	}
+	if kind == "files" {
+		if p.chatImage.Peek() != nil {
+			p.chatImage.Set(nil)
+		} else {
+			p.clearFilePreview()
+		}
+	}
 	if kind == "terminal" {
 		p.closeTerminal()
 	}

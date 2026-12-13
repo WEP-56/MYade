@@ -93,6 +93,13 @@ func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) {
 				}
 			})
 			ui.ForStore(func() []data.Attachment { return m.Get().Attachments }, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
+				if att.Peek().Kind == "image" {
+					ui.ButtonBase().Label("预览附件 "+att.Peek().Label).Style(s.Padding(2), s.Gap(5), s.MinWidth(0), s.Radius(5), s.Hover(s.Background(t.SurfaceHover))).OnClick(func() { a.openInputImage(att.Peek()) }).ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Children(func() {
+						treeIcon(icons.Eye, 13)
+						ui.Text(func() string { return "附件 · " + att.Get().Label }).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextSecondary))
+					})
+					return
+				}
 				ui.Text(func() string { return "附件 · " + att.Get().Label }).Selectable().
 					ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
 			})
@@ -205,6 +212,10 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 func (a *App) timelineEntry(t design.Tokens, messageID string, first data.TimelineEntry, done func() bool, entry func() data.TimelineEntry, jumpTitle func(string) string, jump func(string)) {
 	kind := first.Kind
 	text := func() string { return entry().Text }
+	if kind == data.EntryMedia && first.Media != nil {
+		a.outputCard(t, *first.Media)
+		return
+	}
 	if kind == data.EntryCard && first.Card != nil && first.Card.Diff != nil {
 		a.turnDiffCard(t, messageID, first.ID, first.Card.Diff)
 		return

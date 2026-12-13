@@ -2,12 +2,14 @@
 package workspace
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -144,14 +146,25 @@ func List(ctx context.Context, root string, expanded map[string]bool, query stri
 	return tree, err
 }
 
-const PreviewLimit = 2 << 20
+const (
+	PreviewLimit      = 2 << 20
+	ImagePreviewLimit = 16 << 20
+)
 
 type Document struct {
 	Text, Encoding string
 	Lines          int
+
+	// Compressed raster data only; the visible pane validates dimensions
+	// and decodes it off the UI thread, never through a browser or SVG parser.
+	Raster []byte
+	MIME   string
 }
 
 func Read(root, name string) (*Document, error) {
+	if !filepath.IsLocal(name) || strings.Contains(name, "://") || strings.HasPrefix(filepath.ToSlash(root), "//") {
+		return nil, errors.New("仅能预览当前本机工作区内的文件")
+	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
@@ -169,7 +182,33 @@ func Read(root, name string) (*Document, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, PreviewLimit+1))
+	// Sniff and read through the same rooted handle. An extension alone
+	// must not grant a file the larger image limit.
+	reader := bufio.NewReader(f)
+	head, err := reader.Peek(512)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	mime := http.DetectContentType(head)
+	switch mime {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		tooLarge := fmt.Errorf("图片超过 %d MiB，已跳过预览", ImagePreviewLimit>>20)
+		if info.Size() > ImagePreviewLimit {
+			return nil, tooLarge
+		}
+		raw, err := io.ReadAll(io.LimitReader(reader, ImagePreviewLimit+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) > ImagePreviewLimit {
+			return nil, tooLarge
+		}
+		return &Document{Raster: raw, MIME: mime}, nil
+	}
+	if strings.HasPrefix(DocumentType(name), "image/") {
+		return nil, errors.New("图片损坏或格式暂不支持，支持 PNG、JPEG、GIF 和 WebP")
+	}
+	b, err := io.ReadAll(io.LimitReader(reader, PreviewLimit+1))
 	if err != nil {
 		return nil, err
 	}
@@ -191,5 +230,5 @@ func Read(root, name string) (*Document, error) {
 	if n == 0 {
 		n = 1
 	}
-	return &Document{string(b), encoding, n}, nil
+	return &Document{Text: string(b), Encoding: encoding, Lines: n}, nil
 }

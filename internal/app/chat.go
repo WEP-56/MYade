@@ -59,7 +59,7 @@ func (a *App) chat(t design.Tokens) {
 			a.timelinePreviewBar(t)
 		}
 		ui.Show(func() bool { return a.activeConv.Get() == "" }, func() { a.welcome(t) }, func() { a.sessionBody(t) })
-		a.composer(t)
+		ui.Show(func() bool { return !a.viewingChatImage() }, func() { a.composer(t) })
 	})
 }
 

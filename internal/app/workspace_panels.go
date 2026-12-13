@@ -33,6 +33,7 @@ type panelProjectState struct {
 	fileTreeOpen                *ui.Signal[bool]
 	fileTreeWidth               *ui.Signal[float32]
 	document                    *ui.Signal[*workspace.Document]
+	chatImage                   *ui.Signal[*chatPicture]
 	git                         *ui.Signal[workspace.GitSnapshot]
 	gitExpanded                 *ui.Signal[map[string]bool]
 	gitError, commitText        *ui.Signal[string]
@@ -60,6 +61,7 @@ func newPanelProjectState(root string) *panelProjectState {
 		fileTreeOpen:  ui.NewSignal(true),
 		fileTreeWidth: ui.NewSignal(float32(248)),
 		document:      ui.NewSignal[*workspace.Document](nil),
+		chatImage:     ui.NewSignal[*chatPicture](nil),
 		gitExpanded:   ui.NewSignalFunc(map[string]bool{}, maps.Equal),
 		git: ui.NewSignalFunc(workspace.GitSnapshot{}, func(a, b workspace.GitSnapshot) bool {
 			return a.Files == b.Files && a.Branch == b.Branch && a.Added == b.Added && a.Deleted == b.Deleted && slices.Equal(a.Changes, b.Changes)
@@ -124,7 +126,16 @@ func (a *App) refreshFiles(p *panelProjectState) {
 		})
 	}()
 }
+
+func (p *panelProjectState) clearFilePreview() {
+	p.fileReq++
+	p.selected.Set("")
+	p.document.Set(nil)
+	p.errorText.Set("")
+}
+
 func (a *App) openProjectFile(p *panelProjectState, name string, line int) {
+	p.chatImage.Set(nil)
 	p.line.Set(line)
 	root := p.root
 	id := a.activeProjectID()
@@ -193,7 +204,7 @@ func (a *App) fileTreeWidth(p *panelProjectState) float32 {
 	return clampF(p.fileTreeWidth.Get(), 150, a.effectiveWorkspaceWidth()-220)
 }
 
-func (a *App) filesTab(t design.Tokens, p *panelProjectState) {
+func (a *App) projectFiles(t design.Tokens, p *panelProjectState) {
 	type treeQuery struct {
 		search   string
 		revision int
@@ -203,7 +214,7 @@ func (a *App) filesTab(t design.Tokens, p *panelProjectState) {
 	ui.Watch(func() treeQuery { return treeQuery{p.search.Get(), p.treeRev.Get()} }, func(query, prev treeQuery) {
 		if !first && query.search != prev.search {
 			if !wide() {
-				p.selected.Set("")
+				p.clearFilePreview()
 			} else if query.search != "" {
 				p.fileTreeOpen.Set(true)
 			}
@@ -353,12 +364,16 @@ func (a *App) filePreview(t design.Tokens, p *panelProjectState) {
 			}
 			ui.Row().Style(s.Height(39), s.Padding(0, 7), s.Gap(5), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover)).Children(func() {
 				ui.Show(func() bool { return a.effectiveWorkspaceWidth() < fileSplitWidth }, func() {
-					iconButton(t, BtnGhost, BtnIconSM, icons.ArrowLeft, 12, "返回文件列表", "返回文件列表", func() { p.selected.Set("") })
+					iconButton(t, BtnGhost, BtnIconSM, icons.ArrowLeft, 12, "返回文件列表", "返回文件列表", p.clearFilePreview)
 				})
 				ui.Text(filepath.ToSlash(name)).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.Font(t.MonoFont), s.TextColor(t.TextSecondary))
 				iconButton(t, BtnGhost, BtnIconSM, icons.Copy, 13, "复制路径", "复制相对路径", func() { ui.Current().WriteClipboard(name) })
 				button(t, BtnSoft, BtnXS, func() {
-					full := filepath.Join(p.root, filepath.FromSlash(name))
+					full, err := workspace.DocumentPath(p.root, filepath.ToSlash(name), false)
+					if err != nil {
+						a.pushToast(err.Error(), "warn")
+						return
+					}
 					a.addAttachment(data.Attachment{ID: "file:" + full, Kind: "file", Label: filepath.Base(name), Path: full})
 				}, func() { treeIcon(icons.Paperclip, 13); ui.Text("引用") }).Label("引用到对话").Tooltip("把此文件添加为对话附件")
 			})
@@ -372,6 +387,10 @@ func (a *App) filePreview(t design.Tokens, p *panelProjectState) {
 							return "正在读取文件…"
 						}).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 					})
+					return
+				}
+				if doc.Raster != nil {
+					a.fileImagePreview(t, name, doc)
 					return
 				}
 				buf := editor.NewBuffer(doc.Text)
