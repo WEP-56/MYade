@@ -238,7 +238,7 @@ func (a *App) filesTab(t design.Tokens, p *panelProjectState) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Gap(0)).Children(func() {
 			ui.Show(func() bool { return wide() && p.fileTreeOpen.Get() }, func() {
 				a.fileTreeView(t, p)
-				a.resizeHandle(t, "调整目录栏宽度", func(dx float32) {
+				a.resizeHandle(t, "调整目录栏宽度", design.PaneGap, func(dx float32) {
 					p.fileTreeWidth.Set(clampF(a.fileTreeWidth(p)+dx, 150, a.effectiveWorkspaceWidth()-220))
 				})
 			}, func() {

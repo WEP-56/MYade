@@ -115,7 +115,7 @@ func (a *App) workspaceStrip(t design.Tokens, p *panelProjectState) {
 	ui.Box().Style(
 		s.Height(44), s.NoShrink(true),
 		s.Direction(s.Horizontal), s.Align(s.End),
-		s.Padding(0, 8, 0, 18),
+		s.Padding(0, 8, 0, 18-workspaceInset),
 	).Children(func() {
 		ui.Row().Style(
 			s.Width(s.Fill), s.Grow(1), s.Padding(0, 10), s.MinWidth(0),
@@ -338,7 +338,7 @@ func (a *App) collapseButton(t design.Tokens) {
 func (a *App) workspaceCard(t design.Tokens, p *panelProjectState) {
 	ui.Box().Style(
 		s.Grow(1), s.MinHeight(0),
-		s.MarginX(8), s.MarginBottom(8),
+		s.MarginRight(8), s.MarginBottom(8),
 		s.Background(t.Sunken),
 		s.Radius(design.RadiusCard),
 		s.Overflow(s.Clip),

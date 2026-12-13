@@ -20,6 +20,9 @@ const (
 	titleBarHeight = 42
 	minChatWidth   = 300
 	minWorkspace   = 380
+	// The saved workspace width includes its left inset. Let the grip
+	// own that blank space all the way to the visible card edge.
+	workspaceInset = 8
 	minMainWidth   = minChatWidth + minWorkspace + design.PaneGap
 	minSideWidth   = 206
 	maxSideWidth   = 340
@@ -492,7 +495,8 @@ func (a *App) effectiveWorkspaceWidth() float32 {
 func (a *App) workspacePane(t design.Tokens) {
 	ui.Show(a.workspaceOpen.Get, func() {
 		ui.Box().Style(
-			s.Width(func() s.Length { return s.Px(a.effectiveWorkspaceWidth()) }), s.MinWidth(minWorkspace), s.NoShrink(true), s.Height(s.Fill),
+			s.Width(func() s.Length { return s.Px(a.effectiveWorkspaceWidth() - workspaceInset) }),
+			s.MinWidth(minWorkspace-workspaceInset), s.NoShrink(true), s.Height(s.Fill),
 			s.Enter(s.Opacity(0)),
 			s.Exit(s.Opacity(0)),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond}}),
@@ -506,7 +510,7 @@ func (a *App) workspacePane(t design.Tokens) {
 // a short pill shows in them while the pointer rests or drags.
 func (a *App) sideHandle(t design.Tokens) {
 	ui.Show(a.leftOpen.Get, func() {
-		a.resizeHandle(t, "调整侧边栏宽度", func(dx float32) {
+		a.resizeHandle(t, "调整侧边栏宽度", design.PaneGap, func(dx float32) {
 			maxWidth := min(maxSideWidth, max(minSideWidth, a.leftWidth.Peek()+a.mainWidth.Peek()-minMainWidth))
 			a.leftWidth.Set(clampF(a.leftWidth.Peek()+dx, minSideWidth, maxWidth))
 		})
@@ -515,18 +519,19 @@ func (a *App) sideHandle(t design.Tokens) {
 
 func (a *App) chatHandle(t design.Tokens) {
 	ui.Show(a.workspaceOpen.Get, func() {
-		a.resizeHandle(t, "调整工作区宽度", func(dx float32) {
+		a.resizeHandle(t, "调整工作区宽度", design.PaneGap+workspaceInset, func(dx float32) {
 			maxWidth := max(minWorkspace, a.mainWidth.Peek()-minChatWidth-design.PaneGap)
-			a.workspaceWidth.Set(clampF(a.workspaceWidth.Peek()-dx, minWorkspace, maxWidth))
+			a.workspaceWidth.Set(clampF(a.effectiveWorkspaceWidth()-dx, minWorkspace, maxWidth))
 		})
 	})
 }
 
-func (a *App) resizeHandle(t design.Tokens, which string, move func(dx float32)) {
+func (a *App) resizeHandle(t design.Tokens, which string, width float32, move func(dx float32)) {
 	var at float32
 	var dragging bool
 	ui.Box().Group().Label(which).Style(
-		s.Width(design.PaneGap), s.Height(s.Fill), s.NoShrink(true),
+		s.Width(width), s.Height(s.Fill), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(s.CursorResizeEW),
 	).OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
@@ -558,6 +563,7 @@ func (a *App) resizeHandle(t design.Tokens, which string, move func(dx float32))
 			}),
 			s.Opacity(0),
 			s.GroupHover(s.Opacity(1)),
+			s.When(func() bool { return a.resizing.Get() == which }, s.Opacity(1)),
 			ui.Animate(&ui.Transition{Animation: ui.Smooth}),
 		)
 	})
