@@ -24,7 +24,7 @@ func nodeCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	cmd := exec.CommandContext(ctx, node, args...)
 	cmd.Dir = dir
 	// No user Node preload scripts or inherited agent credentials.
-	for _, name := range []string{"PATH", "SystemRoot", "SYSTEMDRIVE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PATHEXT", "COMSPEC", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "npm_config_cache", "NODE_EXTRA_CA_CERTS"} {
+	for _, name := range []string{"PATH", "SystemRoot", "SYSTEMDRIVE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PATHEXT", "COMSPEC", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"} {
 		if val, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+val)
 		}
@@ -101,9 +101,23 @@ func (h *Host) ensureEngine(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd.Args = append(cmd.Args, npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--include=dev", "--include=optional", "--prefer-offline", "--fetch-retries=1", "--no-update-notifier")
+	// Do not depend on a writable global npm cache or inherit registry
+	// credentials/options from user or project npmrc files. Only the public
+	// registry URLs and integrity hashes pinned in our template are needed.
+	cache := filepath.Join(h.dir, "npm-cache")
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		return "", err
+	}
+	cmd.Args = append(cmd.Args, npm, "ci", "--cache="+cache, "--userconfig="+filepath.Join(stage, ".myade-userconfig"), "--globalconfig="+filepath.Join(stage, ".myade-globalconfig"), "--ignore-scripts", "--no-audit", "--no-fund", "--include=dev", "--include=optional", "--prefer-offline", "--fetch-retries=1", "--no-update-notifier")
 	if _, err = run(cmd); err != nil {
-		return "", fmt.Errorf("准备设计引擎失败，请检查 Node.js / npm 及网络：%w", err)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		// Do not send npm diagnostic logs (including proxy URLs) to the UI.
+		if cmd.ProcessState != nil {
+			return "", fmt.Errorf("准备设计引擎失败（npm ci 退出码 %d），请检查 Node.js / npm、磁盘空间及 npm 官方仓库连接", cmd.ProcessState.ExitCode())
+		}
+		return "", errors.New("不能启动 npm，请检查 Node.js 和 npm 是否已正确安装")
 	}
 	if err = os.Rename(stage, dest); err != nil {
 		if _, existing := os.Stat(filepath.Join(dest, "node_modules/vite/bin/vite.js")); existing != nil {
