@@ -15,10 +15,14 @@ func mediaID(source, itemID string, index int) string {
 }
 
 func mediaKind(mime string) string {
+	if len(mime) > 64 {
+		return ""
+	}
+	mime = strings.ToLower(mime)
 	switch {
-	case strings.HasPrefix(strings.ToLower(mime), "image/"):
+	case strings.HasPrefix(mime, "image/"):
 		return "image"
-	case strings.HasPrefix(strings.ToLower(mime), "video/"):
+	case strings.HasPrefix(mime, "video/"):
 		return "video"
 	}
 	return ""

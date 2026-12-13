@@ -61,6 +61,7 @@ func (e *codexError) description() string {
 }
 
 type codexTurn struct {
+	media      mediaBatch
 	model      string
 	reported   TurnTokens
 	asyncItems map[string]bool
@@ -422,6 +423,7 @@ func (s *codexSession) handle(m wire) {
 		Error                                            *codexError
 		Turn                                             turnState
 		Item                                             struct {
+			codexOutput
 			Delivery                                             string
 			Questions                                            []codexAsyncQuestion
 			ID, Type, Text, Command, Status, Query, Server, Tool string
@@ -639,6 +641,11 @@ func (s *codexSession) handle(m wire) {
 			}
 			s.turnMu.Unlock()
 			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail, EditPaths: paths}, Method: m.Method})
+			// The JSONL reader dispatches notifications serially. Do not hold
+			// turnMu across media decoding, file imports or a UI callback.
+			if m.Method == "item/completed" && !s.consult && p.Item.Error == nil {
+				p.Item.outputs(&t.media, p.ThreadID, p.Item.Type, p.Item.ID, status, s.emit)
+			}
 			return
 		}
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
