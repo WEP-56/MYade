@@ -47,7 +47,7 @@ Codex 的 `item/tool/requestUserInput` 按题展示，收齐答案后一次应�
 
 重启时未完成的回合标为已停止，未答问题失效。打开历史不启动 Agent。发送后宿主建立新连接，用近期对话恢复上下文，不复用厂商原生会话 ID。交接使用相同的历史投影，具体见 [输入框与交接](03-composer-and-provider-switch.md)。
 
-### 工具返回的媒体附件
+### Agent 返回的媒体附件
 
 参照 Paseo 的 Pi、Claude 和 OpenCode v2 适配器，成功的工具活动之后按内容块单独发送 `Event.Media`，按回合、工具调用和块位置去重。只读明确的二进制字段，不从正文、Markdown、路径或远程链接猜测图片。不把 Base64 塞进工具详情或历史正文。
 
@@ -56,10 +56,11 @@ Codex 的 `item/tool/requestUserInput` 按题展示，收齐答案后一次应�
 | Pi 1.9.1（`pi-agent-core`、`pi-ai`） | `tool_execution_end.result.content[]` 中的 `{type:"image", mimeType, data}`；忽略进度、结构化副本和结束消息的重复内容。 |
 | Claude Agent SDK 0.3.346 | 当前主会话的 `user.message.content[]` 内，只有 `tool_result.content[]` 中的 `image.source`（`type:"base64", media_type, data`）。不把用户发出的图片、回放或子会话当成新输出。 |
 | OpenCode `@opencode/client` 2.5.1 | 本会话 `session.tool.success.data.content[]` 中的 `{type:"file", mime, uri}`，要求 Base64 data URI 与 MIME 一致。支持图片及 MP4、WebM 视频文件；不表示模型具备视频生成能力，也不保证内嵌播放。 |
+| Antigravity 的标准 ACP v1 路径（`@agentclientprotocol/sdk` 2.12.0） | 仅当前会话、活动回合内的 `agent_message_chunk.content` 或已完成工具的 `content[].content`。接收 `image{mimeType,data}` 与 `resource.resource{mimeType,blob}` 内嵌媒体。不解析资源地址，也不接用户回显、思考块或工具中间状态。 |
 
-图片限 PNG、JPEG、GIF、WebP，单张 16 MiB；视频单件 32 MiB。每轮最多 12 件、解码后合计 48 MiB。传输帧另有限制（Pi JSONL 32 MiB、OpenCode SSE 48 MiB），同帧大批文件可能先触发协议限制。
+图片限 PNG、JPEG、GIF、WebP，单张 16 MiB；视频单件 32 MiB。每轮最多 12 件、解码后合计 48 MiB。传输帧另有限制（Pi / ACP JSONL 32 MiB、OpenCode SSE 48 MiB），同帧大批文件可能先触发协议限制。
 
-离线验证：重建 `internal/agent/claude-bridge` 后执行 `go test ./internal/agent -run ToolMedia -count=1 -v`。Pi 和 OpenCode 使用事件样本；Claude 使用内嵌 SDK 与模拟 CLI。未调用付费模型，不代表每个本机插件都会返回这些内容块。
+离线验证：重建 `internal/agent/claude-bridge` 后执行 `go test ./internal/agent -run ToolMedia -count=1 -v`。Pi 和 OpenCode 使用事件样本，ACP 对照 Kettu 的 `acp/mapper.test.ts` 和协议类型验证（未实测 agy CLI 是否返回上述内容）；Claude 使用内嵌 SDK 与模拟 CLI。未调用付费模型，不代表每个本机插件都会返回这些内容块。
 
 ### 回合内插话
 

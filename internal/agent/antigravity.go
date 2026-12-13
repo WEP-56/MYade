@@ -30,6 +30,7 @@ type agySession struct {
 	catalog       Catalog
 	usage         Usage
 	active        bool
+	outputs       *agyOutputs
 	turnModel     string
 	failure       error
 	warning       string
@@ -319,6 +320,7 @@ func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Sett
 	}
 	s.mu.Lock()
 	s.active, s.failure, s.warning = true, nil, ""
+	s.outputs = &agyOutputs{emit: f}
 	s.turnModel = s.catalog.Current.Model
 	usage := s.usage
 	s.mu.Unlock()

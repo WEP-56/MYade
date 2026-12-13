@@ -17,11 +17,11 @@ type agyTool struct {
 }
 type agyUpdate struct {
 	agyTool
-	SessionUpdate, CurrentModeID string
-	ConfigOptions                []agyOption
-	Used, Size                   int64
-	Entries                      []struct{ Content, Status string }
-	AvailableCommands            []struct {
+	SessionUpdate, CurrentModeID, MessageID string
+	ConfigOptions                           []agyOption
+	Used, Size                              int64
+	Entries                                 []struct{ Content, Status string }
+	AvailableCommands                       []struct {
 		Name, Description string
 		Input             struct{ Hint string }
 	}
@@ -107,7 +107,10 @@ func (s *agySession) handle(m wire) {
 	}
 	s.mu.Lock()
 	matches := s.id != "" && p.SessionID == s.id
-	active := s.active
+	active, outputs := s.active, s.outputs
+	if s.stopping {
+		outputs = nil
+	}
 	s.mu.Unlock()
 	if !matches {
 		s.rpc.unsupported(m)
@@ -116,7 +119,7 @@ func (s *agySession) handle(m wire) {
 	switch m.Method {
 	case "session/update":
 		if active {
-			s.update(p.Update)
+			s.update(p.Update, outputs)
 		}
 	case "session/request_permission":
 		if len(m.ID) == 0 {
@@ -223,6 +226,7 @@ func (t agyTool) detail() string {
 func (s *agySession) stopRequests() {
 	s.mu.Lock()
 	s.active = false
+	s.outputs = nil
 	s.stopping = true
 	s.mu.Unlock()
 	s.cancelRequests("")
@@ -250,14 +254,18 @@ func (s *agySession) cancelRequests(tool string) {
 	}
 }
 
-func (s *agySession) update(u agyUpdate) {
+func (s *agySession) update(u agyUpdate, outputs *agyOutputs) {
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
-		var c struct{ Type, Text string }
-		if json.Unmarshal(u.Content, &c) != nil || c.Type != "text" || c.Text == "" {
+		var c agyContent
+		if json.Unmarshal(u.Content, &c) != nil {
 			return
 		}
-		s.message(c.Text, false)
+		if c.Type == "text" && c.Text != "" {
+			s.message(c.Text, false)
+		} else {
+			outputs.media(c, "", u.MessageID, 0)
+		}
 	case "agent_thought_chunk":
 		s.emit(Event{Status: "思考中…"})
 	case "plan":
@@ -310,10 +318,11 @@ func (s *agySession) update(u agyUpdate) {
 		}
 		var blocks []struct {
 			Type, Path, OldText, NewText string
-			Content                      struct{ Type, Text string }
+			Content                      agyContent
 		}
 		var lines []string
-		if json.Unmarshal(u.Content, &blocks) == nil {
+		valid := json.Unmarshal(u.Content, &blocks) == nil
+		if valid {
 			for _, b := range blocks {
 				switch b.Type {
 				case "content":
@@ -331,6 +340,13 @@ func (s *agySession) update(u agyUpdate) {
 			a.Detail = u.agyTool.detail()
 		}
 		s.emit(Event{Activity: a})
+		if valid && u.Status == "completed" && u.Kind != "think" {
+			for i, b := range blocks {
+				if b.Type == "content" {
+					outputs.media(b.Content, u.ToolCallID, "", i)
+				}
+			}
+		}
 	}
 }
 
