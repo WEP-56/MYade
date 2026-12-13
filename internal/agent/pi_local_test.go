@@ -127,8 +127,12 @@ data: [DONE]
 	succeed.Store(true)
 	var text string
 	var usage Usage
+	var cursor string
 	err = s.Prompt(ctx, "success", func(e Event) {
 		text += e.Text
+		if e.NativeTurnID != "" {
+			cursor = e.NativeTurnID
+		}
 		if e.Usage != nil {
 			usage = *e.Usage
 		}
@@ -137,6 +141,13 @@ data: [DONE]
 		t.Fatalf("success response %q usage %+v err %v", text, usage, err)
 	}
 	id := s.NativeID()
+	cfg := Config{NativeID: id, Cwd: dir, env: map[string]string{"PI_CODING_AGENT_DIR": dir}}
+	if cursor == "" {
+		t.Fatal("missing cursor")
+	}
+	if rows, err := ReadPiHistory(ctx, cfg, cursor); err != nil || len(rows) != 1 {
+		t.Fatalf("Pi immediate read %v %v", rows, err)
+	}
 	s.Close()
 	if id == "" || handle.Load() != id {
 		t.Fatal("Pi didn't provide an ID")
@@ -148,5 +159,10 @@ data: [DONE]
 	defer again.Close()
 	if err = again.Prompt(ctx, "next-after-restart", func(Event) {}); err != nil || !resumed.Load() || again.NativeID() != id {
 		t.Fatalf("Pi failed to resume with previous output: %v", err)
+	}
+	again.Close()
+	rows, err := ReadPiHistory(ctx, cfg, cursor)
+	if err != nil || len(rows) != 2 || rows[0].ID != cursor || rows[1].UserText != "next-after-restart" || rows[1].AssistantText != "hello world" || rows[1].Status != "completed" {
+		t.Fatalf("external Pi history: %+v %v", rows, err)
 	}
 }

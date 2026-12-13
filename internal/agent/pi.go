@@ -27,11 +27,12 @@ func init() {
 type piSession struct {
 	steerInbox
 	session
-	meter    tokenMeter
-	incoming chan piEvent
-	catalog  Catalog
-	dialogs  map[string]*piDialog
-	id       string
+	meter         tokenMeter
+	incoming      chan piEvent
+	catalog       Catalog
+	dialogs       map[string]*piDialog
+	id            string
+	cwd, agentDir string
 }
 
 func (s *piSession) NativeID() string {
@@ -109,7 +110,7 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 		}
 		return nil, err
 	}
-	s := &piSession{session: session{rpc: newPeer(child, "")}, incoming: make(chan piEvent, 64), dialogs: map[string]*piDialog{}}
+	s := &piSession{cwd: c.Cwd, agentDir: piAgentDir(c), session: session{rpc: newPeer(child, "")}, incoming: make(chan piEvent, 64), dialogs: map[string]*piDialog{}}
 	if extension != "" {
 		go func() { <-s.rpc.done; os.Remove(extension) }()
 	}
@@ -322,7 +323,9 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	statsCtx, done := context.WithTimeout(ctx, 2*time.Second)
 	defer done()
 	var stats struct {
-		Tokens struct {
+		SessionID, SessionFile string
+		UserMessages           int
+		Tokens                 struct {
 			Total                 int64
 			Input, Output         *int64
 			CacheRead, CacheWrite int64
@@ -330,6 +333,9 @@ func (s *piSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		ContextUsage struct{ Tokens, ContextWindow int64 }
 	}
 	if err := t.call(statsCtx, "get_session_stats", nil, &stats); err == nil {
+		if t.failure == "" && reply.Disposition != "handled" && stats.SessionID == s.NativeID() {
+			t.captureCursor(statsCtx, stats.SessionID, stats.SessionFile, stats.UserMessages)
+		}
 		v := stats.Tokens
 		count := tokenReading(v.Total, v.Input, v.Output)
 		if count.Split {
