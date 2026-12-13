@@ -48,6 +48,7 @@ func (a *App) deleteConversation(id string) {
 		a.host.Drop(id)
 	}
 	delete(a.drafts, id)
+	a.clearCampDrafts(id)
 	delete(a.queued, id)
 	delete(a.openPanes, id)
 	delete(a.edits, id)

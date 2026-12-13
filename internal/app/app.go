@@ -39,6 +39,7 @@ type App struct {
 	handoffs          map[string]composerConfig
 	drafts            map[string]string
 	queued            map[string]*queuedPrompt
+	campDrafts        map[campTarget]*ui.Signal[string]
 	openPanes         map[string]bool
 	attachmentDrafts  map[string][]data.Attachment
 	ownedPictures     map[string]bool

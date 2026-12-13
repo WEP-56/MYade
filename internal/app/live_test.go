@@ -39,6 +39,9 @@ func (h *liveTestHost) StartTurn(r agenthost.TurnRequest, sink agent.Sink, finis
 	return h.startErr
 }
 
+func (h *liveTestHost) PrepareResponse(id, request, option string) func() error {
+	return func() error { return h.Respond(id, request, option) }
+}
 func (h *liveTestHost) Respond(id, request, option string) error {
 	h.responses <- [3]string{id, request, option}
 	return nil

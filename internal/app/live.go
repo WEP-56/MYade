@@ -49,17 +49,19 @@ func (a *App) waitingForModels() bool {
 func (a *App) probeModels() { a.probeCatalog(false) }
 
 func (a *App) probeCatalog(forCommands bool) {
-	id := a.currentComposerConfig().agent
+	a.probeFor(a.currentComposerConfig().agent, a.activeProject(), forCommands, true)
+}
+
+func (a *App) probeFor(id string, project data.Project, forCommands, reconcileDraft bool) {
 	probe := a.probes[id]
 	if a.host == nil || !a.agentEnabled(id) || !a.providers[id].Catalog || probe.loading || a.closed {
 		return
 	}
 	host := a.host
-	project := a.activeProject()
 	var cached agent.ConfigRevision
 	// A model-only ACP reply is not a negative command cache. Retry once
 	// on the next explicit slash opening, never while filtering its rows.
-	if probe.catalog != nil && probe.problem == "" && !(forCommands && id == agent.Antigravity && probe.catalog.Commands == nil) {
+	if probe.catalog != nil && (reconcileDraft || probe.catalogProject == project.ID) && probe.problem == "" && !(forCommands && id == agent.Antigravity && probe.catalog.Commands == nil) {
 		cached = probe.revision(project.ID)
 	}
 	probeCtx, stopProbe := context.WithCancel(context.Background())
@@ -83,12 +85,15 @@ func (a *App) probeCatalog(forCommands bool) {
 			if a.closed || probeCtx.Err() != nil {
 				return
 			}
-			a.applyCatalog(id, project.ID, result)
+			a.publishCatalog(id, project.ID, result, reconcileDraft)
 		})
 	}()
 }
 
 func (a *App) applyCatalog(id, project string, result catalogResult) {
+	a.publishCatalog(id, project, result, true)
+}
+func (a *App) publishCatalog(id, project string, result catalogResult, reconcileDraft bool) {
 	if !a.agentEnabled(id) {
 		return
 	}
@@ -136,9 +141,9 @@ func (a *App) applyCatalog(id, project string, result catalogResult) {
 			}
 		}
 	}
-	state.catalog = cat
+	state.catalog, state.catalogProject = cat, project
 	a.probes[id] = state
-	if a.draftAgent.Peek() == id {
+	if reconcileDraft && a.draftAgent.Peek() == id {
 		if cat.Permissions != nil && !slices.Contains(cat.Permissions, permissionValue(a.permission.Peek())) {
 			a.permission.Set(data.PermissionSupervised)
 		}
@@ -214,7 +219,7 @@ type conversationHost interface {
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
 	ReadSessionCommands(context.Context, string) []agent.Command
 	StartTurn(request agenthost.TurnRequest, sink agent.Sink, finish func(error)) error
-	Respond(id, request, option string) error
+	PrepareResponse(id, request, option string) func() error
 	PrepareSteer(id, text string) func() error
 	Cancel(id string)
 	Drop(id string)
@@ -270,6 +275,13 @@ func (a *App) liveEffortChoices() []choice {
 // Start before committing the draft. Host callbacks post to the window, so the
 // accepted user row is mounted before any event can be applied to it.
 func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool {
+	return a.dispatchLive(c, m, cwd, false)
+}
+
+// Inline composers keep their text and do not insert a failed row when
+// the host refuses the request synchronously. Once accepted, both surfaces
+// share the same stream, persistence, retry and completion path.
+func (a *App) dispatchLive(c *data.Conversation, m *data.Message, cwd string, keepOnRefusal bool) bool {
 	if a.host == nil {
 		return true
 	}
@@ -601,7 +613,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		a.host.Drop(id)
 	}
 	if err := a.host.StartTurn(req, sink, finish); err != nil {
-		if editing || errors.Is(err, agenthost.ErrNoNative) || errors.Is(err, agenthost.ErrNativeScope) || a.queued[id] != nil && a.queued[id].after {
+		if keepOnRefusal || editing || errors.Is(err, agenthost.ErrNoNative) || errors.Is(err, agenthost.ErrNativeScope) || a.queued[id] != nil && a.queued[id].after {
 			a.pushToast("未能发送："+err.Error(), "warn")
 			return false
 		}
@@ -635,7 +647,9 @@ func settledTurn(old *data.Turn, keepFollowUps bool) *data.Turn {
 				}
 			}
 		}
-		if keepFollowUps && entry.FollowUp != "" {
+		// Preserve an in-flight acknowledgement across a fast successful finish,
+		// but never re-open a request that was explicitly withdrawn.
+		if keepFollowUps && (entry.FollowUp != "" || entry.Request == data.RequestSending && (entry.Kind == data.EntryQuestion || entry.Kind == data.EntryApproval)) {
 			continue
 		}
 		if entry.Request == data.RequestPending || entry.Request == data.RequestSending {
@@ -701,12 +715,12 @@ func (a *App) prepareFollowUp(c *data.Conversation, m *data.Message, index int, 
 		text = "以下是对提问的回答：\n\n" + strings.Join(pairs, "\n\n")
 	}
 	m.Turn = &t
-	if text != "" && a.runningTurn() != nil {
+	if text != "" && runningTurnFor(c) != nil {
 		return text
 	}
 	if text != "" {
 		reply := data.Message{ID: a.uid("message"), Role: "user", Content: text, Timestamp: nowTime()}
-		if !a.startLive(c, &reply, a.projectByID(c.ProjectID).Path) {
+		if !a.dispatchLive(c, &reply, a.projectByID(c.ProjectID).Path, true) {
 			e.Request, e.Answer = data.RequestPending, ""
 			return ""
 		}
@@ -727,9 +741,17 @@ func (a *App) respondTurn(message, request, option string) {
 		a.respondPreview(message, request, option)
 		return
 	}
-	id := a.activeConv.Peek()
+	a.respondIn(a.activeConv.Peek(), message, request, option)
+}
+
+// Shared by chat and the overview. Never borrow focus or drafts to address
+// another session's approval, question, or conversational follow-up.
+func (a *App) respondIn(id, message, request, option string) {
 	c := a.convByID(id)
-	if c == nil || c.Archived || (a.runningTurn() != nil && a.runningTurn().Stopping) {
+	if a.closed || a.host == nil || c == nil || c.Archived || a.edits[id] != nil || a.projectByID(c.ProjectID).ID == "" {
+		return
+	}
+	if turn := runningTurnFor(c); turn != nil && turn.Stopping {
 		return
 	}
 	mi := slices.IndexFunc(c.Messages, func(m data.Message) bool { return m.ID == message })
@@ -737,14 +759,34 @@ func (a *App) respondTurn(message, request, option string) {
 		return
 	}
 	m := &c.Messages[mi]
-	if m.Turn == nil {
+	if m.Turn == nil || m.Unsent || m.AgentID != "" && m.AgentID != c.AgentID {
 		return
 	}
-	index := slices.IndexFunc(m.Turn.Entries, func(e data.TimelineEntry) bool { return e.ID == request && e.Request == data.RequestPending })
+	index := -1
+	for i := range m.Turn.Entries {
+		e := &m.Turn.Entries[i]
+		if e.ID != request || e.Request != data.RequestPending && e.Request != data.RequestSending {
+			continue
+		}
+		// Ambiguous provider request IDs cannot safely be disambiguated by UI index.
+		if index >= 0 || e.Request == data.RequestSending {
+			return
+		}
+		index = i
+	}
 	if index < 0 {
 		return
 	}
 	entry := m.Turn.Entries[index]
+	if entry.Kind != data.EntryQuestion && entry.Kind != data.EntryApproval {
+		return
+	}
+	if (entry.FollowUp == "" || runningTurnFor(c) != nil) && m != lastMessage(c) {
+		return
+	}
+	if entry.FollowUp != "" && entry.Secret {
+		return
+	} // never write a private value into conversational history
 	oi := slices.IndexFunc(entry.Choices, func(o data.TimelineChoice) bool { return o.ID == option })
 	var label string
 	if oi >= 0 {
@@ -758,13 +800,13 @@ func (a *App) respondTurn(message, request, option string) {
 		return
 	}
 	h := a.host
-	send := func() error { return h.Respond(id, request, option) }
+	var send func() error
 	if entry.FollowUp != "" {
 		if !a.agentEnabled(c.AgentID) {
 			a.pushToast("请先启用此 Agent", "warn")
 			return
 		}
-		if a.handoffPending() {
+		if _, switching := a.handoffs[id]; switching {
 			a.pushToast("请先取消交接，再回答原 Agent", "warn")
 			return
 		}
@@ -781,6 +823,8 @@ func (a *App) respondTurn(message, request, option string) {
 		send = h.PrepareSteer(id, text)
 	} else if m.Turn.State != data.TurnRunning {
 		return
+	} else {
+		send = h.PrepareResponse(id, request, option)
 	}
 	set := func(m *data.Message, state data.RequestState, answer string) {
 		t := *m.Turn
@@ -811,12 +855,14 @@ func (a *App) respondTurn(message, request, option string) {
 			if row.Turn == nil || index >= len(row.Turn.Entries) || row.Turn.Entries[index].ID != request {
 				return
 			}
-			if entry.FollowUp != "" && row.Turn.Entries[index].Request != data.RequestSending {
+			if row.Turn.Entries[index].Request != data.RequestSending {
 				return
 			}
 			if err != nil {
-				if row.Turn.Entries[index].Request == data.RequestSending && (row.Turn.State == data.TurnRunning || entry.FollowUp != "") {
+				if row.Turn.State == data.TurnRunning || entry.FollowUp != "" {
 					set(row, data.RequestPending, "")
+				} else {
+					set(row, data.RequestExpired, "")
 				}
 				a.pushToast(err.Error(), "warn")
 				return

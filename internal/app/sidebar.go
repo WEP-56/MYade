@@ -278,6 +278,7 @@ func (a *App) archiveConversation(id string, archived bool) {
 		return
 	}
 	if archived {
+		a.clearCampDrafts(id)
 		delete(a.handoffs, id)
 	} else {
 		// A removed workspace stays hidden until an explicit restore.

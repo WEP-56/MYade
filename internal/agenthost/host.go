@@ -39,6 +39,8 @@ type Host struct {
 }
 type entry struct {
 	generation        uint64
+	turnNumber        uint64
+	responding        int
 	bridge            *desktopBridge
 	consult           *consultation
 	design            *consultation
@@ -132,6 +134,9 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 		e = &entry{providerID: source, cwd: r.Cwd, nativeID: r.Native.ID}
 		h.entries[r.ID] = e
 	}
+	if e.responding > 0 {
+		return errors.New("上轮回应仍在提交，请稍后重试")
+	}
 	if e.cancel != nil {
 		return errors.New("此对话已有正在运行的回合")
 	}
@@ -142,6 +147,7 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 		return ErrNativeScope
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	e.turnNumber++
 	e.cancel, e.stopping = cancel, false
 	// Reserve the entry while the worker checks whether the connection
 	// is still suitable. A slow disk must never stall the composer.
@@ -369,20 +375,45 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	return s.Prompt(ctx, text, sink)
 }
 func (h *Host) Respond(id, approval, option string) error {
+	return h.PrepareResponse(id, approval, option)()
+}
+
+// Bind before scheduling the blocking write. A provider may reuse a request
+// ID on a later turn, even on the same connection.
+func (h *Host) PrepareResponse(id, approval, option string) func() error {
 	h.mu.Lock()
-	if strings.HasPrefix(approval, approvalPrefix) {
-		defer h.mu.Unlock()
-		return h.decide(h.entries[id], approval, option)
-	}
-	var s agent.Session
-	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping && !e.opening {
-		s = e.session
+	owner := h.entries[id]
+	var turn uint64
+	if owner != nil {
+		turn = owner.turnNumber
 	}
 	h.mu.Unlock()
-	if s == nil {
-		return errors.New("找不到正在审批的会话")
+	return func() error {
+		h.mu.Lock()
+		e := h.entries[id]
+		if e == nil || e != owner || e.turnNumber != turn || e.stopping || e.opening {
+			h.mu.Unlock()
+			return errors.New("本次请求已失效")
+		}
+		if strings.HasPrefix(approval, approvalPrefix) {
+			defer h.mu.Unlock()
+			return h.decide(e, approval, option)
+		}
+		if e.cancel == nil {
+			h.mu.Unlock()
+			return errors.New("本次请求已失效")
+		}
+		// Pin only this connection until the write returns. Neither UI nor
+		// provider callbacks are blocked on a host mutex during I/O.
+		s := e.session
+		e.responding++
+		h.mu.Unlock()
+		defer func() { h.mu.Lock(); e.responding--; h.mu.Unlock() }()
+		if s == nil {
+			return errors.New("找不到正在审批的会话")
+		}
+		return s.Respond(approval, option)
 	}
-	return s.Respond(approval, option)
 }
 func (h *Host) PrepareSteer(id, text string) func() error {
 	h.mu.Lock()

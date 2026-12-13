@@ -278,6 +278,10 @@ func (a *App) timelineRequest(t design.Tokens, messageID string, first data.Time
 		c := a.activeConversation()
 		return c == nil || c.Archived || (first.FollowUp != "" && a.handoffPending())
 	}
+	a.requestControls(t, first, entry, respond, paused, a.handoffPending)
+}
+
+func (a *App) requestControls(t design.Tokens, first data.TimelineEntry, entry func() data.TimelineEntry, respond func(string), paused, switching func() bool) {
 	ui.Show(func() bool { return entry().Request == data.RequestPending }, func() {
 		selected := ui.NewStore([]string(nil))
 		answer := ui.NewSignal(first.Prefill)
@@ -289,7 +293,7 @@ func (a *App) timelineRequest(t design.Tokens, messageID string, first data.Time
 			})
 		}
 		if first.FollowUp != "" {
-			ui.Show(a.handoffPending, func() {
+			ui.Show(switching, func() {
 				ui.Text("取消交接后可继续回答原 Agent").Style(s.FontSize(11), s.TextColor(t.TextMuted))
 			})
 		}
@@ -381,11 +385,11 @@ func (a *App) timelineRequest(t design.Tokens, messageID string, first data.Time
 			if placeholder == "" {
 				placeholder = "输入回答…"
 			}
-			if first.Multiline {
+			if first.Multiline && !first.Secret {
 				ui.TextArea(answer).Placeholder(placeholder).Label("编辑回答").Disabled(paused).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(104), s.Padding(8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
 			}
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				if !first.Multiline && (first.FreeText || len(first.Choices) == 0) {
+				if (!first.Multiline || first.Secret) && (first.FreeText || len(first.Choices) == 0) {
 					ui.TextInput(answer).Password(first.Secret).Placeholder(placeholder).OnSubmit(submit).Label("回答 Agent").Disabled(paused).Style(s.Grow(1), s.MinWidth(0), s.Height(31), s.Padding(0, 8), s.Background(t.Surface), s.Radius(6), s.TextColor(t.TextPrimary))
 				}
 				button(t, BtnPrimary, BtnXS, submit, func() { ui.Text("提交回答") }).Label("提交回答").Disabled(func() bool {

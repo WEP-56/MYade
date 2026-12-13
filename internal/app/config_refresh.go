@@ -9,12 +9,13 @@ import (
 // One result per provider. The catalog is read from a neutral directory;
 // retain separate workspace fingerprints to avoid probing on each switch.
 type modelProbeState struct {
-	cancel   context.CancelFunc
-	loading  bool
-	problem  string
-	catalog  *agent.Catalog
-	user     [32]byte
-	projects map[string][32]byte
+	cancel         context.CancelFunc
+	loading        bool
+	problem        string
+	catalog        *agent.Catalog
+	catalogProject string
+	user           [32]byte
+	projects       map[string][32]byte
 }
 
 func (s modelProbeState) revision(project string) agent.ConfigRevision {
