@@ -17,7 +17,7 @@ type codexOutput struct {
 }
 
 func (o codexOutput) outputs(batch *mediaBatch, threadID, typ, itemID, status string, emit Sink) {
-	if batch.full {
+	if batch.full || len(itemID) > 4096 {
 		return
 	}
 	send := func(m *Media) {

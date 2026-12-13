@@ -643,7 +643,7 @@ func (s *codexSession) handle(m wire) {
 			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail, EditPaths: paths}, Method: m.Method})
 			// The JSONL reader dispatches notifications serially. Do not hold
 			// turnMu across media decoding, file imports or a UI callback.
-			if m.Method == "item/completed" && !s.consult && p.Item.Error == nil {
+			if m.Method == "item/completed" && p.TurnID != "" && !s.consult && p.Item.Error == nil {
 				p.Item.outputs(&t.media, p.ThreadID, p.Item.Type, p.Item.ID, status, s.emit)
 			}
 			return

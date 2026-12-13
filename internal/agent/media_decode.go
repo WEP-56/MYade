@@ -95,7 +95,7 @@ func (b *mediaBatch) add(m *Media) bool {
 	if m == nil || m.ID == "" || b.full || b.seen[m.ID] {
 		return false
 	}
-	if len(b.seen) >= MaxAttachments || len(m.Data) > MaxOutputVideoBytes-b.bytes {
+	if len(b.seen) >= MaxAttachments || len(m.Data) > MaxTurnOutputBytes-b.bytes {
 		b.full = true
 		*m = Media{ID: m.ID, Kind: m.Kind, Error: "本轮媒体数量或数据量已达上限，已跳过其余输出"}
 		return true

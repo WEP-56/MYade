@@ -19,4 +19,5 @@ type Media struct {
 const (
 	MaxOutputImageBytes = 16 << 20
 	MaxOutputVideoBytes = 32 << 20
+	MaxTurnOutputBytes  = 48 << 20
 )

@@ -44,6 +44,7 @@ func TestCodexGeneratedMedia(t *testing.T) {
 	notify("started", "thread", "turn", `{"type":"imageGeneration","id":"img1","status":"inProgress","result":""}`)
 	notify("completed", "other", "turn", image)
 	notify("completed", "thread", "other", image)
+	notify("completed", "thread", "", image)
 	done(`{"type":"imageView","id":"view","path":"private.png"}`)
 	if len(got) != 0 {
 		t.Fatal("wrong context or imageView emitted an output")
@@ -141,7 +142,7 @@ func TestMediaDecodeBounds(t *testing.T) {
 	if !b.add(overflow) || overflow.Error == "" || overflow.Path != "" || b.add(&Media{ID: "again"}) {
 		t.Fatal("invalid count bound")
 	}
-	b = mediaBatch{bytes: MaxOutputVideoBytes}
+	b = mediaBatch{bytes: MaxTurnOutputBytes}
 	overflow = &Media{ID: "extra", Kind: "video", Data: []byte{1}}
 	if !b.add(overflow) || overflow.Error == "" || overflow.Data != nil {
 		t.Fatal("invalid byte bound")
