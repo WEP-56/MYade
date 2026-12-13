@@ -261,6 +261,10 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
+	if c.ProjectID != "" && a.designs.creating.Peek() == c.ProjectID {
+		a.pushToast("设计工程正在创建，请稍后发送", "neutral")
+		return false
+	}
 	if c.Archived || runningTurnFor(c) != nil || (len(m.Attachments) == 0 && m.Content == "") {
 		return false
 	}

@@ -53,7 +53,7 @@ func TestDesignNavigation(t *testing.T) {
 	if !d.enabled.Peek()[p.ID] || d.enabled.Peek()[first] || a.builtInMCPEnabled() {
 		t.Fatal("design opt-in was not independent")
 	}
-	v.visible(t, "MCP 已启用", true)
+	v.visible(t, "MCP 待连接", true)
 	v.click(t, "返回对话")
 	if d.visible || a.libraryOpen() || a.draft.Peek() != draft {
 		t.Fatal("lost draft")
@@ -102,7 +102,7 @@ func TestDesignReferences(t *testing.T) {
 	a.post(func() { a.activatePreview("画板%20v1.vetd/") })
 	v.Frame()
 	path := filepath.Join(v.root, "画板 v1.vetd")
-	if !d.visible || d.pending != path || a.workspaceOpen.Peek() {
+	if !d.visible || d.pending != path || !a.workspaceOpen.Peek() || a.libraryOpen() || a.panelProject().activeTab.Peek() != "design" {
 		t.Fatal("design URL went to ordinary file panel")
 	}
 	if err := os.Mkdir(path, 0700); err != nil {
@@ -122,12 +122,14 @@ func TestDesignReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.Frame()
-	if d.visible || a.draft.Peek() != "保留内容\n选区：#headline" || len(a.attachments) != 1 || a.attachments[0].Kind != "reference" || a.attachments[0].Path != manifest || len(v.host.starts) != 0 {
+	if !d.visible || a.draft.Peek() != "保留内容\n选区：#headline" || len(a.attachments) != 1 || a.attachments[0].Kind != "reference" || a.attachments[0].Path != manifest || len(v.host.starts) != 0 {
 		t.Fatal("selection must only extend the draft and reference the manifest")
 	}
 	if len(a.canvasItems()) != 1 || a.canvasItems()[0].ID != "old-sketch" {
 		t.Fatal("legacy chat canvas changed")
 	}
+	a.toggleWorkspace()
+	v.Frame()
 	if err := d.attach(path, "bad"); err == nil {
 		t.Fatal("background change to draft")
 	}
@@ -136,7 +138,8 @@ func TestDesignReferences(t *testing.T) {
 	if !d.visible || d.pending != filepath.Join(v.root, "画板.vetdz") {
 		t.Fatal("share package not routed")
 	}
-	v.click(t, "关闭设计面板")
+	v.Advance(300 * time.Millisecond)
+	v.click(t, "关闭设计画布")
 	if d.pending != "" || d.visible {
 		t.Fatal("explicit close did not discard pending package")
 	}
@@ -255,9 +258,9 @@ func TestDesignChatBridge(t *testing.T) {
 	a, d := v.app, v.app.designs
 	agent := &designTestConnector{liveTestHost: v.host}
 	a.bindHost(agent)
-	v.click(t, "设计")
-	v.click(t, "设置设计 MCP")
-	v.click(t, "确认启用设计 MCP")
+	v.click(t, "展开右侧面板")
+	v.click(t, "打开 设计画布")
+	extensionWait(t, v, "创建设计工程？")
 	if err := d.start(d.roots()); err != nil {
 		t.Fatal(err)
 	}
@@ -295,18 +298,39 @@ func TestDesignChatBridge(t *testing.T) {
 		return result.Result
 	}
 	rpc("tools.register", []any{map[string]any{"name": "vetd_status", "description": "fixture", "inputSchema": map[string]any{"type": "object"}}})
+	v.click(t, "确认创建设计工程")
+	var create struct{ ID, Name, Cwd string }
+	if err := json.Unmarshal(rpc("tools.next", nil), &create); err != nil || create.ID == "" || create.Name != "$new" || !sameDesignPath(create.Cwd, v.root) {
+		t.Fatalf("creation dispatch: %+v %v", create, err)
+	}
+	if agent.renderer != nil || d.enabled.Peek()[a.activeProjectID()] {
+		t.Fatal("granted before creation completed")
+	}
 	path := filepath.Join(v.root, "site.vetd")
 	if err = os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	rpc("active", map[string]string{"path": path, "cwd": v.root})
-	v.Frame()
+	rpc("active", map[string]string{"path": path, "cwd": v.root, "toolId": create.ID})
+	rpc("tools.resolve", map[string]any{"id": create.ID, "result": map[string]string{"path": path, "cwd": v.root}})
+	extensionWait(t, v, "MCP 已就绪")
 	if !sameDesignPath(d.path.Peek(), path) || agent.renderer == nil || len(agent.renderer.DesignTools(v.root)) != 1 || agent.renderer.DesignBinding(t.TempDir()) != "" {
 		t.Fatal("selected design not scoped to opted-in project")
 	}
-	v.click(t, "返回对话")
+	bound := agent.renderer.DesignBinding(v.root)
+	for _, step := range []struct{ label, surface string }{{"大屏查看设计", "gallery"}, {"在右侧编辑", "dock"}} {
+		v.click(t, step.label)
+		var event struct {
+			Name      string
+			Arguments struct{ Surface string }
+		}
+		if err := json.Unmarshal(rpc("tools.next", nil), &event); err != nil || event.Name != "$surface" || event.Arguments.Surface != step.surface || agent.renderer.DesignBinding(v.root) != bound || d.host.URL() != base {
+			t.Fatalf("surface transition: %+v %v", event, err)
+		}
+	}
+	v.Advance(300 * time.Millisecond)
+	v.click(t, "收起工作区")
 	if d.idle == nil || d.host == nil {
-		t.Fatal("return must hide, not close, the page")
+		t.Fatal("folding must hide, not close, the page")
 	}
 	run := v.send(t, "Describe this design")
 	if d.idle != nil || d.visible {
@@ -348,5 +372,69 @@ func TestDesignChatBridge(t *testing.T) {
 	v.click(t, "关闭设计面板")
 	if d.host != nil || agent.renderer != nil || d.idle != nil || renderer.DesignBinding(v.root) != "" {
 		t.Fatal("renderer not revoked")
+	}
+}
+
+func TestDesignDockCancelAndReuse(t *testing.T) {
+	v := extensionTestUI(t)
+	v.Resize(960, 700)
+	a, d := v.app, v.app.designs
+	a.draft.Set("not sent")
+	v.click(t, "展开右侧面板")
+	v.Advance(300 * time.Millisecond)
+	v.click(t, "打开 设计画布")
+	extensionWait(t, v, "创建设计工程？")
+	v.capture(t, "design-dock-create")
+	v.click(t, "取消创建设计工程")
+	if project, _, err := dockBundles(v.root); err != nil || project != "" || a.libraryOpen() || !d.visible || d.enabled.Peek()[a.activeProjectID()] || a.draft.Peek() != "not sent" || len(v.host.starts) > 0 {
+		t.Fatal("cancel changed a design, grant or draft")
+	}
+	v.click(t, "关闭设计画布")
+	path := filepath.Join(v.root, "已有.vetd")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	v.Advance(260 * time.Millisecond)
+	v.click(t, "打开 设计画布")
+	deadline := time.Now().Add(3 * time.Second)
+	for d.pending == "" && time.Now().Before(deadline) {
+		v.Frame()
+	}
+	if d.pending != path || d.createPrompt.Peek() != "" || d.enabled.Peek()[a.activeProjectID()] || d.surface != "dock" {
+		t.Fatal("should offer existing bundle without creation or new grant")
+	}
+	if err := os.Mkdir(filepath.Join(v.root, "more.vetd"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if path, multiple, err := dockBundles(v.root); err != nil || path != "" || !multiple {
+		t.Fatal("must not choose one of several designs")
+	}
+	v.click(t, "大屏查看设计")
+	if d.surface != "gallery" || a.extensionTab.Peek() != designTab {
+		t.Fatal("dock didn't expand")
+	}
+	v.click(t, "在右侧编辑")
+	if d.surface != "dock" || a.draft.Peek() != "not sent" || a.libraryOpen() {
+		t.Fatal("did not return to same draft")
+	}
+}
+
+func TestDesignDockPreservesSketch(t *testing.T) {
+	v := extensionTestUI(t)
+	a := v.app
+	a.draftCanvas = []data.CanvasItem{{ID: "old", Title: "保留旧草图"}}
+	v.click(t, "展开右侧面板")
+	v.click(t, "打开 设计画布")
+	extensionWait(t, v, "创建设计工程？")
+	v.click(t, "取消创建设计工程")
+	v.click(t, "打开旧版会话草图")
+	v.Advance(250 * time.Millisecond)
+	v.visible(t, "保留旧草图", true)
+	if a.designs.visible || a.panelProject().activeTab.Peek() != "sketch" {
+		t.Fatal("competing editors")
+	}
+	v.click(t, "设计画布")
+	if !a.designs.visible || len(a.canvasItems()) != 1 {
+		t.Fatal("lost earlier sketch")
 	}
 }

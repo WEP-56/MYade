@@ -24,27 +24,35 @@ import (
 const designTab = "设计"
 const designIdle = 15 * time.Minute
 
+type designPlacement struct {
+	surface, project string
+}
+
 // One window owns one Gallery/Canvas renderer. MyGo hides a WebView when
 // its element leaves the tree, retaining the page and its reverse tool loop.
 // This is distinct from both the browser tabs and the old chat sketchpad.
 type designSession struct {
-	app                           *App
-	host                          *designhost.Host
-	cancel                        context.CancelFunc
-	view                          *ui.Signal[*mygo.WebView]
-	project, path, problem, grant *ui.Signal[string]
-	enabled                       *ui.Signal[map[string]bool]
-	bound, lastProject, pending   string
-	visible                       bool
-	turns                         map[string]int
-	idle                          *time.Timer
-	lease                         uint64
+	app                                  *App
+	host                                 *designhost.Host
+	cancel                               context.CancelFunc
+	view                                 *ui.Signal[*mygo.WebView]
+	project, path, problem, grant        *ui.Signal[string]
+	enabled                              *ui.Signal[map[string]bool]
+	bound, lastProject, pending, surface string
+	ready                                *ui.Signal[bool]
+	createPrompt, creating               *ui.Signal[string]
+	scan                                 uint64
+	remembered                           map[string]string
+	visible                              bool
+	turns                                map[string]int
+	idle                                 *time.Timer
+	lease                                uint64
 }
 
 func newDesignSession(a *App) *designSession {
 	return &designSession{app: a, view: ui.NewSignal[*mygo.WebView](nil),
 		project: ui.NewSignal(""), path: ui.NewSignal(""), problem: ui.NewSignal(""), grant: ui.NewSignal(""),
-		enabled: ui.NewSignalFunc(map[string]bool{}, maps.Equal)}
+		enabled: ui.NewSignalFunc(map[string]bool{}, maps.Equal), ready: ui.NewSignal(false), createPrompt: ui.NewSignal(""), creating: ui.NewSignal(""), remembered: make(map[string]string)}
 }
 
 func designPath(path string) bool {
@@ -63,27 +71,58 @@ func sameDesignPath(a, b string) bool {
 func (d *designSession) roots() []string {
 	var roots []string
 	for _, p := range d.app.projectList() {
-		if filepath.IsAbs(p.Path) && !strings.HasPrefix(filepath.ToSlash(p.Path), "//") {
+		if localDesignRoot(p.Path) {
 			roots = append(roots, p.Path)
 		}
 	}
 	return roots
 }
 
+// There is only one native surface. A dock is tied to the visible chat's
+// workspace; Gallery can browse other projects without changing that chat.
+func (d *designSession) placement() designPlacement {
+	a := d.app
+	if a.extensionTab.Get() == designTab {
+		return designPlacement{"gallery", a.activeProjectID()}
+	}
+	if a.host != nil && !a.libraryOpen() && a.workspaceOpen.Get() && a.panelProject().activeTab.Get() == "design" {
+		if p := a.activeProject(); p.ID != "" && localDesignRoot(p.Path) {
+			return designPlacement{"dock", p.ID}
+		}
+	}
+	return designPlacement{}
+}
+
+func localDesignRoot(path string) bool {
+	return filepath.IsAbs(path) && !strings.HasPrefix(filepath.ToSlash(path), "//")
+}
+
 func (d *designSession) watch(c *ui.Context) {
 	a := d.app
 	hidden := c.WindowHidden()
-	ui.Watch(func() bool { return a.extensionTab.Get() == designTab && !hidden.Get() }, func(visible, _ bool) {
-		d.visible = visible
-		if !visible {
+	ui.Watch(func() designPlacement {
+		if hidden.Get() {
+			return designPlacement{}
+		}
+		return d.placement()
+	}, func(next, _ designPlacement) {
+		d.visible = next.surface != ""
+		if !d.visible {
+			d.scan++
+			d.createPrompt.Set("")
 			d.refreshLease()
 			return
 		}
-		current := a.activeProjectID()
-		if d.pending != "" || d.project.Peek() == "" || current != d.lastProject && current != "" {
-			d.selectProject(current)
+		if d.host != nil && next.surface != d.surface {
+			if err := d.host.Surface(next.surface); err != nil {
+				a.pushToast(err.Error(), "warn")
+			}
 		}
-		d.lastProject = current
+		d.surface = next.surface
+		if next.surface == "dock" || d.project.Peek() == "" || next.project != d.lastProject && next.project != "" {
+			d.selectProject(next.project)
+		}
+		d.lastProject = next.project
 		d.mount()
 	})
 	ui.WatchFunc(d.roots, func(roots, _ []string) {
@@ -91,6 +130,32 @@ func (d *designSession) watch(c *ui.Context) {
 			d.host.SetProjects(roots, a.projectByID(d.project.Peek()).Path)
 		}
 	}, slices.Equal)
+}
+
+// Moving a design to its own project's chat never changes the current
+// conversation's workspace or writes over its draft.
+func (d *designSession) toDock() {
+	a := d.app
+	if id := d.project.Peek(); id != "" && a.activeProjectID() != id {
+		a.startNewSession(id)
+	}
+	a.closeLibrary()
+	a.openWorkspaceTab("design")
+}
+
+func (d *designSession) close() {
+	d.pending = ""
+	d.release()
+}
+
+func (d *designSession) closePage() {
+	a := d.app
+	if a.workspaceOpen.Peek() && a.panelProject().activeTab.Peek() == "design" && d.project.Peek() == a.activeProjectID() {
+		a.closeWorkspaceTab("design")
+	} else {
+		d.close()
+	}
+	a.closeLibrary()
 }
 
 // Open is reached through a deliberately clicked link or tree menu. The
@@ -103,9 +168,9 @@ func (d *designSession) open(relative string) {
 		return
 	}
 	d.pending = filepath.Join(root, relative)
-	a.usageOpen.Set(false)
-	a.extensionTab.Set(designTab)
-	if d.visible {
+	a.closeLibrary()
+	a.openWorkspaceTab("design")
+	if d.visible && d.surface == "dock" {
 		d.selectProject(a.activeProjectID())
 		d.mount()
 	}
@@ -113,7 +178,7 @@ func (d *designSession) open(relative string) {
 
 func (d *designSession) selectProject(id string) {
 	p := d.app.projectByID(id)
-	if p.ID == "" || !filepath.IsAbs(p.Path) || strings.HasPrefix(filepath.ToSlash(p.Path), "//") {
+	if p.ID == "" || !localDesignRoot(p.Path) {
 		return
 	}
 	if d.project.Peek() != p.ID {
@@ -122,6 +187,13 @@ func (d *designSession) selectProject(id string) {
 		if d.host != nil {
 			d.host.SetProjects(d.roots(), p.Path)
 			d.bindTools()
+			// Only revisit an already-open design within this renderer's
+			// lifetime. Do not re-open the last project on process startup.
+			if path := d.remembered[p.ID]; path != "" && d.pending == "" {
+				if err := d.host.Open(path); err != nil {
+					delete(d.remembered, p.ID)
+				}
+			}
 		}
 	}
 }
@@ -134,6 +206,7 @@ func (d *designSession) chooseProject(id string) {
 }
 
 func (d *designSession) removeProject(id string) {
+	delete(d.remembered, id)
 	if d.enabled.Peek()[id] {
 		if err := d.setEnabled(id, false); err != nil {
 			d.app.pushToast(err.Error(), "warn")
@@ -143,7 +216,7 @@ func (d *designSession) removeProject(id string) {
 		d.release()
 		d.project.Set("")
 		d.pending = ""
-		if d.visible {
+		if d.visible && d.surface == "gallery" {
 			d.mount()
 		}
 	} else if d.host != nil {
@@ -222,6 +295,13 @@ func (d *designSession) start(roots []string) error {
 	h, err := designhost.Start(designhost.Options{
 		Assets: vettaui.Assets(), DataDir: a.extensionStoreDir(), Projects: roots, CWD: a.projectByID(d.project.Peek()).Path,
 		Capture: captureDesignPage,
+		Registered: func(ready bool) {
+			post(func() {
+				if life.Err() == nil && !a.closed {
+					d.ready.Set(ready)
+				}
+			})
+		},
 		Attach: func(ctx context.Context, path, text string) error {
 			return run(ctx, func() error { return d.attach(path, text) })
 		},
@@ -252,8 +332,14 @@ func (d *designSession) start(roots []string) error {
 				}
 				for _, p := range a.projectList() {
 					if sameDesignPath(p.Path, cwd) {
+						if d.visible && d.surface == "dock" && p.ID != a.activeProjectID() {
+							// A stale gallery callback must not retarget a dock.
+							d.host.SetProjects(d.roots(), a.projectRoot())
+							return
+						}
 						d.project.Set(p.ID)
 						d.path.Set(path)
+						d.remembered[p.ID] = path
 						d.bindTools()
 						break
 					}
@@ -289,6 +375,7 @@ func (d *designSession) load() error {
 	}
 	q := entry.Query()
 	q.Set("locale", "zh-CN")
+	q.Set("surface", d.surface)
 	theme := "light"
 	if design.Derive(d.app.appearance.Peek()).IsDark {
 		theme = "dark"
@@ -334,7 +421,7 @@ func designDestination(entry, dest string) bool {
 func (d *designSession) attach(path, text string) error {
 	a := d.app
 	p := a.projectByID(d.project.Peek())
-	if p.ID == "" || !d.visible || a.extensionTab.Peek() != designTab || len(text) > 256<<10 || strings.IndexByte(text, 0) >= 0 {
+	if p.ID == "" || !d.visible || d.placement().surface != d.surface || (d.surface == "dock" && p.ID != a.activeProjectID()) || len(text) > 256<<10 || strings.IndexByte(text, 0) >= 0 {
 		return errors.New("未添加到会话，请检查当前设计或缩小选区")
 	}
 	path = filepath.Clean(path)
@@ -374,7 +461,7 @@ func (d *designSession) attach(path, text string) error {
 		}
 		a.draft.Set(draft + text)
 	}
-	a.closeLibrary()
+	d.toDock()
 	a.pushToast(note, "neutral")
 	return nil
 }
@@ -429,6 +516,11 @@ func (d *designSession) beginTurn(cwd string) func() {
 func (d *designSession) release() {
 	h := d.host
 	d.host = nil
+	d.ready.Set(false)
+	d.creating.Set("")
+	d.createPrompt.Set("")
+	d.scan++
+	clear(d.remembered)
 	d.turns = nil
 	d.refreshLease()
 	d.bindTools()

@@ -245,6 +245,9 @@ func (a *App) removeAttachment(id string) {
 // project of a new conversation. A draft without a project can go to the first.
 func (a *App) chooseAttachmentProject(id string) {
 	prev := a.draftProject.Peek()
+	if prev == "" && id != "" && a.activeConv.Peek() == "" && a.host != nil && a.workspaceOpen.Peek() && !a.libraryOpen() && a.panelProject().activeTab.Peek() == "design" {
+		defer a.openWorkspaceTab("design")
+	}
 	if prev == id || a.activeConv.Peek() != "" {
 		// Removing an inactive workspace must not park the active chat's draft.
 		a.draftProject.Set(id)

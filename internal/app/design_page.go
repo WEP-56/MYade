@@ -28,40 +28,50 @@ func (d *designSession) page(t design.Tokens) {
 				}
 				return "设计"
 			}).Tooltip(d.path.Get).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextMuted))
+			d.toolsButton(t)
 			ui.Show(func() bool { return d.project.Get() != "" }, func() {
-				button(t, BtnSoft, BtnXS, func() { d.grant.Set(d.project.Peek()) }, func() {
-					treeIcon(icons.Braces, 13)
-					ui.Text(func() string {
-						if d.enabled.Get()[d.project.Get()] {
-							return "MCP 已启用"
-						}
-						return "MCP 未启用"
-					})
-				}).Label("设置设计 MCP").Tooltip("只对当前工作区有效，与 subagent 独立")
+				button(t, BtnSoft, BtnXS, d.toDock, func() { treeIcon(icons.PanelRight, 13); ui.Text("在右侧编辑") }).Label("在右侧编辑").Tooltip("在对应工作区的会话旁继续设计")
 			})
-			button(t, BtnGhost, BtnSM, a.closeLibrary, func() { treeIcon(icons.ArrowLeft, 13); ui.Text("返回对话") }).Label("返回对话").Tooltip("保留设计面板，供当前工作区的 Agent 使用")
-			iconButton(t, BtnGhost, BtnIconSM, icons.X, 14, "关闭设计面板", "关闭设计并停止本地服务", func() {
-				a.closeLibrary()
-				d.pending = ""
-				d.release()
-			})
+			button(t, BtnGhost, BtnSM, a.closeLibrary, func() { treeIcon(icons.ArrowLeft, 13); ui.Text("返回对话") }).Label("返回对话").Tooltip("回到原对话")
+			iconButton(t, BtnGhost, BtnIconSM, icons.X, 14, "关闭设计面板", "关闭设计并停止本地服务", d.closePage)
 		})
-		ui.DynamicOn(d.view.Get, func(v *mygo.WebView) {
-			if v != nil {
-				ui.WebView(v).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
-				return
-			}
-			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32), s.Gap(12)).Children(func() {
-				ui.Icon(icons.Frame).Style(s.Width(30), s.Height(30), s.TextColor(t.Accent))
-				ui.Show(func() bool { return d.problem.Get() != "" }, func() {
-					ui.Text(d.problem).Selectable().Style(s.FontSize(13), s.TextColor(t.TextSecondary), s.MinWidth(0))
-					button(t, BtnSoft, BtnSM, d.mount, func() { treeIcon(icons.RefreshCw, 13); ui.Text("重新打开") }).Label("重新打开设计")
-				}, func() {
-					ui.Show(func() bool { return len(d.roots()) == 0 }, func() {
-						ui.Text("添加工作区后，即可创建或打开 .vetd 设计。").Style(s.FontSize(13), s.TextColor(t.TextSecondary))
-						button(t, BtnPrimary, BtnSM, a.openProjectDialog, func() { treeIcon(icons.FolderPlus, 14); ui.Text("添加工作区") }).Label("添加设计工作区")
-					}, func() { ui.Text("正在打开设计…").Style(formLabel(t)) })
-				})
+		d.content(t)
+	})
+}
+
+func (d *designSession) toolsButton(t design.Tokens) {
+	ui.Show(func() bool { return d.project.Get() != "" }, func() {
+		button(t, BtnSoft, BtnXS, func() { d.grant.Set(d.project.Peek()) }, func() {
+			treeIcon(icons.Braces, 13)
+			ui.Text(func() string {
+				if !d.enabled.Get()[d.project.Get()] {
+					return "MCP 未启用"
+				}
+				if !d.ready.Get() {
+					return "MCP 待连接"
+				}
+				return "MCP 已就绪"
+			})
+		}).Label("设置设计 MCP").Tooltip("仅当前工作区，下一轮对话检查 Agent 工具连接").Disabled(func() bool { return d.creating.Get() != "" })
+	})
+}
+
+func (d *designSession) content(t design.Tokens) {
+	ui.DynamicOn(d.view.Get, func(v *mygo.WebView) {
+		if v != nil {
+			ui.WebView(v).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+			return
+		}
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32), s.Gap(12)).Children(func() {
+			ui.Icon(icons.Frame).Style(s.Width(30), s.Height(30), s.TextColor(t.Accent))
+			ui.Show(func() bool { return d.problem.Get() != "" }, func() {
+				ui.Text(d.problem).Selectable().Style(s.FontSize(13), s.TextColor(t.TextSecondary), s.MinWidth(0))
+				button(t, BtnSoft, BtnSM, d.mount, func() { treeIcon(icons.RefreshCw, 13); ui.Text("重新打开") }).Label("重新打开设计")
+			}, func() {
+				ui.Show(func() bool { return len(d.roots()) == 0 }, func() {
+					ui.Text("添加工作区后，即可创建或打开 .vetd 设计。").Style(s.FontSize(13), s.TextColor(t.TextSecondary))
+					button(t, BtnPrimary, BtnSM, d.app.openProjectDialog, func() { treeIcon(icons.FolderPlus, 14); ui.Text("添加工作区") }).Label("添加设计工作区")
+				}, func() { ui.Text("正在打开设计…").Style(formLabel(t)) })
 			})
 		})
 	})

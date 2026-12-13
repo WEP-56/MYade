@@ -26,7 +26,8 @@ var workspaceTabs = map[string]tabMeta{
 	"git":      {"变更", icons.GitBranch, "查看差异、暂存和提交更改"},
 	"terminal": {"终端", icons.SquareTerminal, "在项目目录中运行命令"},
 	"browser":  {"浏览器", icons.Globe, "预览本地服务和对话中的网页"},
-	"design":   {"设计画布", icons.PenTool, "绘制草图、画框和便签"},
+	"design":   {"设计画布", icons.Frame, "新建、导入或编辑 .vetd 设计"},
+	"sketch":   {"会话草图", icons.PenTool, "查看此会话中保留的旧版草图"},
 }
 
 var workspaceTabOrder = []string{"files", "git", "terminal", "browser", "design"}
@@ -54,6 +55,9 @@ func (a *App) openWorkspaceTab(kind string) {
 	}
 	p.activeTab.Set(kind)
 	a.workspaceOpen.Set(true)
+	if kind == "design" && a.host != nil && !exists {
+		a.designs.inspectDock()
+	}
 }
 
 func (a *App) closeWorkspaceTab(kind string) {
@@ -62,6 +66,9 @@ func (a *App) closeWorkspaceTab(kind string) {
 	i := slices.Index(tabs, kind)
 	if i < 0 {
 		return
+	}
+	if kind == "design" && a.designs.project.Peek() == a.activeProjectID() {
+		a.designs.close()
 	}
 	if kind == "terminal" {
 		p.closeTerminal()
@@ -337,6 +344,12 @@ func (a *App) workspaceCard(t design.Tokens, p *panelProjectState) {
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.DynamicOn(p.activeTab.Get, func(kind string) {
+			if kind == "design" && a.host != nil {
+				// Never keep an outgoing second placement of the native page
+				// alive while expanding the dock into the full-width surface.
+				a.designs.dock(t)
+				return
+			}
 			ui.Box().Style(
 				s.Position(s.Absolute),
 				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
@@ -357,8 +370,10 @@ func (a *App) workspaceBody(t design.Tokens, p *panelProjectState, kind string) 
 		a.newWorkspaceTab(t, p)
 	case "browser":
 		a.browserTab(t, p)
-	case "design":
-		a.designTab(t)
+	case "design", "sketch":
+		// Offline prototypes have no Vetta host. Existing live sketches
+		// remain accessible explicitly; never reinterpret them as .vetd.
+		a.sketchTab(t)
 	case "files":
 		a.filesTab(t, p)
 	case "git":

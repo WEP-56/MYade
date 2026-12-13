@@ -406,6 +406,7 @@ func (a *App) shell(t design.Tokens, ap design.Appearance) {
 	a.toastLayer(t)
 	a.overlays(t)
 	a.designs.mcpDialog(t)
+	a.designs.createDialog(t)
 	_ = ap
 }
 

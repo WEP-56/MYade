@@ -80,7 +80,7 @@ func (a *App) addCanvasItem(kind string) {
 	a.pushToast("已把一个元素放到画布上", "accent")
 }
 
-func (a *App) designTab(t design.Tokens) {
+func (a *App) sketchTab(t design.Tokens) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		ui.Row().Style(s.Height(46), s.NoShrink(true), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
@@ -104,7 +104,9 @@ func (a *App) designTab(t design.Tokens) {
 			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				iconButton(t, BtnGhost, BtnIconSM, icons.Minus, 13, "缩小", "缩小", func() { a.canvasZoom.Set(maxF(0.25, a.canvasZoom.Peek()-0.1)) })
 				iconButton(t, BtnGhost, BtnIconSM, icons.Plus, 13, "放大", "放大", func() { a.canvasZoom.Set(minF(2.5, a.canvasZoom.Peek()+0.1)) })
-				iconButton(t, BtnGhost, BtnIconSM, icons.Paperclip, 14, "附到对话", "把画布快照附到对话", a.attachCanvas)
+				if a.host == nil {
+					iconButton(t, BtnGhost, BtnIconSM, icons.Paperclip, 14, "附到对话", "把画布快照附到对话", a.attachCanvas)
+				}
 				button(t, BtnSoft, BtnXS, func() {
 					a.canvasMode.Update(func(v string) string {
 						if v == "design" {
