@@ -1,11 +1,12 @@
 import type { PluginAgentToolRegistration, PluginContext } from "@vetta-org/plugin-sdk";
+import { scaffoldDesign } from "../src/vetd/scaffold";
 import { registerDesignTools } from "../src/tools";
 import { getPluginCtx } from "../src/plugin-context";
 import { commitHistory } from "../src/history/history-client";
 import { notifyHistoryChanged } from "../src/history/history-events";
 import { readPeekState } from "../src/history/peek";
 import { importDesignPackage } from "../src/gallery/gallery-actions";
-import { loadProjects, openProject, select, snapshot, streaming, toast, trustLocal, type Projects } from "./session";
+import { loadProjects, openProject, select, setSurface, snapshot, streaming, toast, trustLocal, type Projects } from "./session";
 import { schemaWithSkill, skill } from "./skill";
 import { normalize, pause, rpc } from "./rpc";
 
@@ -62,7 +63,9 @@ export async function saveVersion(title: string, automatic = false) {
 
 async function onEvent(call: Call) {
 	const args = call.arguments;
-	if (call.name === "$projects") {
+	if (call.name === "$surface") {
+		setSurface(args.surface);
+	} else if (call.name === "$projects") {
 		loadProjects(args as Projects);
 	} else if (call.name === "$open") {
 		const cwd = normalize(call.cwd || snapshot().cwd);
@@ -80,15 +83,36 @@ async function onEvent(call: Call) {
 	}
 }
 
-async function dispatch(call: Call) {
-	if (call.name.startsWith("$")) return onEvent(call);
+// This event only comes from the confirmed native "Create in workspace"
+// action. Agent calls use the separately authorized vetd_create handler.
+export async function createFromDock(call: Call) {
+	const { cwd, path, surface } = snapshot();
+	if (surface !== "dock" || !cwd || normalize(call.cwd) !== cwd || normalize(String(call.arguments.cwd)) !== cwd) {
+		throw new Error("工作区已切换，请在当前工作区重新打开设计。");
+	}
+	if (path) return { path, cwd };
+	const entries = await getPluginCtx().fs.readDir(cwd);
+	if (entries.some(e => e.isDirectory && e.name.toLowerCase().endsWith(".vetd"))) {
+		throw new Error("工作区已有设计，请从列表打开。");
+	}
+	if (snapshot().cwd !== cwd || snapshot().path || snapshot().surface !== "dock") {
+		throw new Error("设计目标已改变，请重新打开。");
+	}
+	const result = await scaffoldDesign(getPluginCtx().fs, cwd, "design");
+	trustLocal(result.vetdPath);
+	await select(cwd, result.vetdPath, call.id);
+	return { path: result.vetdPath, cwd };
+}
+export async function dispatch(call: Call) {
+	if (call.name.startsWith("$") && call.name !== "$new") return onEvent(call);
 	let result;
-	try { result = await run(call); }
+	try { result = call.name === "$new" ? await createFromDock(call) : await run(call); }
 	catch (err) {
+		if (!call.id) throw err;
 		await rpc("tools.resolve", { id: call.id, error: err instanceof Error ? err.message : String(err) });
 		return;
 	}
-	await rpc("tools.resolve", { id: call.id, result });
+	if (call.id) await rpc("tools.resolve", { id: call.id, result });
 }
 
 export async function serve(ctx: PluginContext) {

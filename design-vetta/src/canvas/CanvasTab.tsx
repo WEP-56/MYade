@@ -370,9 +370,14 @@ export function CanvasTab({ binding }: { binding?: CanvasBinding } = {}) {
 						type="button"
 						disabled={exporting || !isReady}
 						onClick={() => void runExport()}
-						className="flex h-7 shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+						aria-label={exporting ? t("canvas.export.running") : t("canvas.export")}
+						title={exporting ? t("canvas.export.running") : t("canvas.export")}
+						className="myade-share flex h-7 shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
 					>
-						{exporting ? t("canvas.export.running") : t("canvas.export")}
+						<span>{exporting ? t("canvas.export.running") : t("canvas.export")}</span>
+						<svg viewBox="0 0 24 24" className="hidden size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+							<path d="M12 16V3m-5 5 5-5 5 5M5 12v8h14v-8" strokeLinecap="round" strokeLinejoin="round"/>
+						</svg>
 					</button>
 				) : null}
 			</>

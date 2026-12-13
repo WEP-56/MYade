@@ -2,14 +2,11 @@ import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { SHARE_EXTENSION, SHARE_PREVIEW_EXTENSIONS } from "../export/share-format";
-import { refreshDesignCatalog } from "../design-systems/index";
 import { getPluginCtx, notify } from "../plugin-context";
 import { GALLERY_VIEW_ID } from "../tab-ids";
 import { AllProjectsView } from "./AllProjectsView";
 import { CardContextMenu, type CardMenuAnchor } from "./CardContextMenu";
 import { CreateDesignDialog } from "./CreateDesignDialog";
-import { DesignSystemDetailDialog } from "./DesignSystemDetailDialog";
-import { DesignSystemGrid } from "./DesignSystemGrid";
 import { GalleryCard } from "./GalleryCard";
 import { GalleryCardSkeleton } from "./GalleryCardSkeleton";
 import { GalleryHero } from "./GalleryHero";
@@ -26,12 +23,12 @@ import {
 	isSharePackageName,
 	revealProject,
 } from "./gallery-actions";
-import type { DesignSystem } from "../design-systems/types";
 import { filterGalleryProjects, type GalleryDesign } from "./gallery-model";
 import { type GalleryCard as GalleryCardData, getCachedSnapshot, isGalleryAbortError, loadGallery } from "./gallery-store";
 import { openProjectFromGallery } from "./open-project";
 import { scaffoldDesign } from "../vetd/scaffold";
-import { applyDesignSystem } from "../design-systems/apply";
+import { DockLaunch } from "../../host/DockLaunch";
+import { loadDock } from "./gallery-store";
 import { select, toast, trustLocal } from "../../host/session";
 
 /**
@@ -40,42 +37,30 @@ import { select, toast, trustLocal } from "../../host/session";
  * 数据在每次进入时重扫一遍（每个项目一次 readDir，便宜），但先用上一次的缓存渲染，
  * 免得每次进来都白屏一下。自己建/导/归档后走局部更新，不重扫。
  */
-export function GalleryView() {
-	const { t, locale } = useTranslation();
-	const [snapshot, setSnapshot] = useState(() => getCachedSnapshot());
-	const [loading, setLoading] = useState(!getCachedSnapshot());
+export function GalleryView({ dockCwd }: { dockCwd?: string } = {}) {
+	const { t } = useTranslation();
+	const [snapshot, setSnapshot] = useState(() => dockCwd ? null : getCachedSnapshot());
+	const [loading, setLoading] = useState(!!dockCwd || !getCachedSnapshot());
 	const [keyword, setKeyword] = useState("");
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
 	const [creating, setCreating] = useState(false);
 	/** 首页（≤3 行资产 + 风格库）或全部设计列表页。 */
 	const [view, setView] = useState<"home" | "projects">("home");
-	/** 正在看详情的风格；详情里点「使用」才进入命名流程。 */
-	const [detailSystem, setDetailSystem] = useState<DesignSystem | null>(null);
-	/** 已经选好、正在等用户输入项目名的风格。 */
-	const [pendingSystem, setPendingSystem] = useState<DesignSystem | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [dragging, setDragging] = useState(false);
 	const [archiveTarget, setArchiveTarget] = useState<GalleryCardData | null>(null);
 	/** 右键菜单的定位基准：菜单是这个容器的 absolute 子节点。 */
 	const rootRef = useRef<HTMLDivElement | null>(null);
-	/** Hero 的「逛逛风格库」滚动目标。 */
-	const stylesRef = useRef<HTMLDivElement | null>(null);
 	const loadAbortRef = useRef<AbortController | null>(null);
 
 	const refresh = useCallback(
-		async (options?: { forceCatalog?: boolean }) => {
+		async () => {
 			loadAbortRef.current?.abort();
 			const controller = new AbortController();
 			loadAbortRef.current = controller;
 			setLoading(true);
-			// 用户手动点「刷新」才强制拉风格库（不受 TTL 挡）；进入页面的自动刷新
-			// 走 TTL + ETag（见下方 mount effect），低配机首开不再固定多扛一次
-			// 300+ KB 的清单下载。
-			if (options?.forceCatalog) {
-				void refreshDesignCatalog(getPluginCtx(), Date.now(), { force: true });
-			}
 			try {
-				const next = await loadGallery(controller.signal);
+				const next = dockCwd ? await loadDock(dockCwd, controller.signal) : await loadGallery(controller.signal);
 				if (!controller.signal.aborted) setSnapshot(next);
 			} catch (error) {
 				if (!controller.signal.aborted && !isGalleryAbortError(error)) {
@@ -88,24 +73,21 @@ export function GalleryView() {
 				}
 			}
 		},
-		[t],
+		[t, dockCwd],
 	);
 
-	// 进设计页扫一遍项目 + 顺带看一眼风格库有没有更新。风格库走 TTL 节流 + ETag，
-	// 内容没变时只是一个 304，所以用户不需要记得点刷新。
 	useEffect(() => {
 		void refresh();
-		void refreshDesignCatalog(getPluginCtx());
 		return () => loadAbortRef.current?.abort();
-	}, [refresh]);
+	}, [refresh, dockCwd]);
 
 	/** 导完直接进项目看设计：包里已经有成品，用户刚表达的意图就是「打开它」。 */
 	const enterCreated = useCallback(
 		async (created: CreatedDesign) => {
-			await refresh();
+			if (!dockCwd) await refresh();
 			await openProjectFromGallery({ cwd: created.cwd, vetdPath: created.vetdPath });
 		},
-		[refresh],
+		[refresh, dockCwd],
 	);
 
 	// MYade owns workspace creation. New designs live directly in the selected workspace.
@@ -125,29 +107,6 @@ export function GalleryView() {
 			}
 		},
 		[t],
-	);
-
-	/**
-	 * 从风格库开一份新设计：先问项目名（用户刚点的是风格，不是在给项目起名），
-	 * 确认后才建项目、落参考资料并进新会话。
-	 */
-	const onCreateFromSystem = useCallback(
-		async (system: DesignSystem, name: string) => {
-			setBusy(true);
-			try {
-				const created = await createDesignProject(name);
-				const result = await scaffoldDesign(getPluginCtx().fs, created.cwd, name);
-				trustLocal(result.vetdPath);
-				await applyDesignSystem(getPluginCtx().fs, result.vetdPath, system.id);
-				await select(created.cwd, result.vetdPath);
-				setPendingSystem(null);
-			} catch (error) {
-				notify({ message: t("gallery.styles.failed"), error });
-			} finally {
-				setBusy(false);
-			}
-		},
-		[t, locale],
 	);
 
 	const importBytes = useCallback(
@@ -290,7 +249,7 @@ export function GalleryView() {
 				<GalleryToolbarRight
 					loading={headerLoading}
 					busy={headerBusy}
-					onRefresh={() => void refresh({ forceCatalog: true })}
+					onRefresh={() => void refresh()}
 					onImport={() => void onPickImport()}
 					onCreate={() => setCreating(true)}
 				/>
@@ -311,10 +270,9 @@ export function GalleryView() {
 			busy={busy}
 			keyword={keyword}
 			onKeywordChange={setKeyword}
-			onRefresh={() => void refresh({ forceCatalog: true })}
+			onRefresh={() => void refresh()}
 			onImport={() => void onPickImport()}
 			onCreate={() => setCreating(true)}
-			onBrowseStyles={() => stylesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
 		/>
 	);
 
@@ -334,8 +292,14 @@ export function GalleryView() {
 			}}
 			onDrop={onDrop}
 		>
-			<div className="vetd-gallery-scroll flex-1 overflow-y-auto overflow-x-hidden px-5 pb-8">
-				{view === "projects" ? (
+			<div className={dockCwd ? "vetd-gallery-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3" :
+				"vetd-gallery-scroll flex-1 overflow-y-auto overflow-x-hidden px-5 pb-8"}>
+				{dockCwd ? (
+					<DockLaunch cards={cards} total={snapshot?.cards.length ?? 0} busy={busy} loading={loading}
+						keyword={keyword} onKeyword={setKeyword} onOpen={openCard} onCreate={() => setCreating(true)}
+						onImport={() => void onPickImport()} onRefresh={() => void refresh()}
+						onReveal={card => void revealProject(card.cover.vetdPath).catch(error => notify({ message: t("gallery.reveal.failed"), error }))}/>
+				) : view === "projects" ? (
 					// 全部设计：整页宫格，滚动到底部自动翻页。
 					<>
 						<AllProjectsView cards={cards} onOpen={openCard} onCardContextMenu={openCardMenu} />
@@ -344,13 +308,13 @@ export function GalleryView() {
 						) : null}
 					</>
 				) : empty ? (
-					// 空态：Hero 换一句更具引导性的副标题，风格库紧随其后当首屏主角——
-					// 点一套风格就能开工，比对着空白画布想第一句话快。
 					<>
 						{hero}
-						<div ref={stylesRef}>
-							<DesignSystemGrid busy={busy} onPick={setDetailSystem} />
-						</div>
+						<button type="button" disabled={busy} onClick={() => void onPickImport()}
+							className="vetd-canvas-bg flex min-h-52 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-6 text-muted-foreground hover:text-foreground">
+							<span className="text-sm font-medium">{t("dock.drop")}</span>
+							<span className="text-xs">{t("dock.empty")}</span>
+						</button>
 					</>
 				) : (
 					<>
@@ -406,10 +370,6 @@ export function GalleryView() {
 							<p className="mt-8 text-center text-xs text-muted-foreground">{t("gallery.search.noMatch")}</p>
 						) : null}
 
-						{/* 风格库排在用户自己的作品之后，同一套宫格、跟着一起滚。 */}
-						<div ref={stylesRef}>
-							<DesignSystemGrid divided busy={busy} onPick={setDetailSystem} />
-						</div>
 					</>
 				)}
 			</div>
@@ -436,33 +396,10 @@ export function GalleryView() {
 
 			{creating ? (
 				<CreateDesignDialog
-					workspacePath={snapshot?.workspacePath ?? ""}
+					workspacePath={dockCwd ?? snapshot?.workspacePath ?? ""}
 					busy={busy}
 					onCreate={(name) => void onCreate(name)}
 					onClose={() => setCreating(false)}
-				/>
-			) : null}
-
-			{detailSystem ? (
-				<DesignSystemDetailDialog
-					system={detailSystem}
-					busy={busy}
-					onUse={(system) => {
-						// 详情的使命到此为止：收起自己，把风格交给命名对话框。
-						setDetailSystem(null);
-						setPendingSystem(system);
-					}}
-					onClose={() => setDetailSystem(null)}
-				/>
-			) : null}
-
-			{pendingSystem ? (
-				<CreateDesignDialog
-					workspacePath={snapshot?.workspacePath ?? ""}
-					busy={busy}
-					styleName={pendingSystem.name}
-					onCreate={(name) => void onCreateFromSystem(pendingSystem, name)}
-					onClose={() => setPendingSystem(null)}
 				/>
 			) : null}
 

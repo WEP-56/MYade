@@ -24,7 +24,6 @@ function render(history: Parameters<typeof ControlBar>[0]["history"]) {
 			<ControlBar
 				tool="select"
 				zoom={{ get: () => 1, subscribe: () => () => {} }}
-				designSystemsActive={false}
 				pendingNotes={0}
 				notesVisible
 				onToggleNotes={() => {}}
@@ -32,7 +31,7 @@ function render(history: Parameters<typeof ControlBar>[0]["history"]) {
 				onToolChange={() => {}}
 				onZoomDelta={() => {}}
 				onZoomReset={() => {}}
-				onDesignSystems={() => {}}
+				onFitAll={() => {}}
 			/>,
 		);
 	});

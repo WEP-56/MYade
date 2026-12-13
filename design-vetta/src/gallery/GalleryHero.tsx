@@ -1,5 +1,4 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useCatalogState } from "../design-systems/index";
 import { SHARE_EXTENSION } from "../export/share-format";
 import { HeroArtwork } from "./HeroArtwork";
 
@@ -26,7 +25,6 @@ export interface GalleryHeroProps {
 	onRefresh: () => void;
 	onImport: () => void;
 	onCreate: () => void;
-	onBrowseStyles: () => void;
 }
 
 export function GalleryHero({
@@ -40,10 +38,8 @@ export function GalleryHero({
 	onRefresh,
 	onImport,
 	onCreate,
-	onBrowseStyles,
 }: GalleryHeroProps) {
 	const { t } = useTranslation();
-	const { systems } = useCatalogState();
 
 	const stats = [
 		...(empty
@@ -52,7 +48,6 @@ export function GalleryHero({
 					t("gallery.hero.stat.projects", { count: projectCount }),
 					t("gallery.hero.stat.designs", { count: designCount }),
 				]),
-		...(systems.length > 0 ? [t("gallery.hero.stat.styles", { count: systems.length })] : []),
 	];
 
 	return (
@@ -132,23 +127,6 @@ export function GalleryHero({
 							aria-hidden
 						>
 							<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" strokeLinecap="round" strokeLinejoin="round" />
-						</svg>
-					</button>
-					<button
-						type="button"
-						onClick={onBrowseStyles}
-						className="group flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-					>
-						{t("gallery.hero.browseStyles")}
-						<svg
-							viewBox="0 0 24 24"
-							className="size-3 transition-transform duration-200 group-hover:translate-y-0.5"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="2"
-							aria-hidden
-						>
-							<path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
 						</svg>
 					</button>
 				</div>

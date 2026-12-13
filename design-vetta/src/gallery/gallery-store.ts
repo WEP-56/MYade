@@ -43,7 +43,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 async function mapPool<T, R>(
 	items: readonly T[],
-	mapper: (item: T) => Promise<R>,
+	mapper: (item: T, index: number) => Promise<R>,
 	signal?: AbortSignal,
 ): Promise<R[]> {
 	const results: R[] = new Array(items.length);
@@ -52,7 +52,7 @@ async function mapPool<T, R>(
 		while (cursor < items.length) {
 			throwIfAborted(signal);
 			const index = cursor++;
-			results[index] = await mapper(items[index] as T);
+			results[index] = await mapper(items[index] as T, index);
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(GALLERY_COVER_CONCURRENCY, items.length) }, worker));
@@ -155,4 +155,22 @@ export async function loadGallery(signal?: AbortSignal): Promise<GallerySnapshot
 	};
 	cached = next;
 	return next;
+}
+
+// A dock lists individual local designs, not one representative project card.
+// readDir only inspects this workspace's top level and does not wake the catalog.
+export async function loadDock(cwd: string, signal?: AbortSignal): Promise<GallerySnapshot> {
+	throwIfAborted(signal);
+	const designs = await scanProjectDesigns(getPluginCtx().fs, cwd);
+	const cards = await mapPool(designs, async (cover, index) => {
+		throwIfAborted(signal);
+		// Read existing cached pixels only. No recomposition or renderer startup
+		// just for listing a project, and no eager theme reads below the fold.
+		const coverDataUrl = index < 24 ? await loadCover(cover.vetdPath) : null;
+		return {
+			cwd, name: cover.name, designs: [cover], cover, modifiedAt: cover.modifiedAt, coverDataUrl,
+			accent: !coverDataUrl && index < 12 ? await readAccent(cover.vetdPath, signal) : null, running: false,
+		};
+	}, signal);
+	return { cards, workspacePath: cwd };
 }

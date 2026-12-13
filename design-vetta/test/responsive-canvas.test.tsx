@@ -81,14 +81,13 @@ it("category dropdown opens upward, picks a category and closes on Escape", () =
 const barProps = {
 	tool: "select" as const,
 	zoom: { get: () => 1, subscribe: () => () => {} },
-	designSystemsActive: false,
 	pendingNotes: 0,
 	notesVisible: true,
 	onToggleNotes: () => {},
 	onToolChange: () => {},
 	onZoomDelta: () => {},
 	onZoomReset: () => {},
-	onDesignSystems: () => {},
+	onFitAll: () => {},
 };
 
 it("toolbar drops zoom in/out when compact but keeps the zoom readout, and never exceeds the viewport", () => {

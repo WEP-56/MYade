@@ -55,7 +55,6 @@ import {
 	requestMockupExport,
 	setFrameError,
 } from "./design-runtime";
-import { DesignSystemDialog } from "./DesignSystemDialog";
 import { BOTTOM_PANEL_LIFT, BottomPanel } from "./BottomPanel";
 import { CanvasCornerActions } from "./CanvasCornerActions";
 import type { MaterialAction, MaterialProgress } from "./ExportMenu";
@@ -93,7 +92,7 @@ import {
 	type SnapSolution,
 	solveSnap,
 } from "./snap";
-import { inverseScale, useViewport, type Viewport } from "./use-viewport";
+import { fitViewport, inverseScale, useViewport, type Viewport } from "./use-viewport";
 import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
 
@@ -279,7 +278,6 @@ const NotesAutoDispatchBridge = memo(function NotesAutoDispatchBridge({
 	return null;
 });
 
-const MemoDesignSystemDialog = memo(DesignSystemDialog);
 
 /**
  * 把吸附修正量落到改尺寸的结果上：动的是被拖的那条边，所以西/北向要同时改起点和
@@ -390,8 +388,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** 错误态存在 design-runtime（agent 工具也要读），这里只订阅它来渲染。 */
 	const [frameErrors, setFrameErrors] = useState<ReadonlyMap<string, string>>(new Map());
 	const [marquee, setMarquee] = useState<Rect | null>(null);
-	/** 设计体系选择 Dialog（与会话里那张选择卡同一个宫格）。 */
-	const [designDialogOpen, setDesignDialogOpen] = useState(false);
 	/** 版本历史抽屉。与备注抽屉分居两侧，可以同时开着。 */
 	const [historyOpen, setHistoryOpen] = useState(false);
 	/** 下载素材的进度；非 null 时按钮上显示「2/5」且不再接受新的导出。 */
@@ -1942,11 +1938,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const handleZoomReset = useCallback((): void => {
 		view.commitViewport({ ...viewportRef.current, zoom: 1 });
 	}, [view.commitViewport, viewportRef]);
-	const handleToggleDesignSystems = useCallback((): void => {
-		setMenuAnchor(null);
-		setDesignDialogOpen((open) => !open);
-	}, []);
-	const handleCloseDesignDialog = useCallback((): void => setDesignDialogOpen(false), []);
+	// Dock and large view keep the same pan and zoom. Offer a deliberate fit
+	// instead of overwriting the user's viewport on every splitter movement.
+	const handleFitAll = useCallback((): void => {
+		const size = sizeRef.current;
+		const content = boundsOf(manifestRef.current.frames);
+		const fitted = fitViewport(content, { width: size.width, height: size.height - 112 }, 20);
+		if (fitted) view.commitViewport({ ...fitted, y: fitted.y + 56 });
+	}, [sizeRef, view.commitViewport]);
 	const handleUndo = useCallback((): void => {
 		void runHistory("undo");
 	}, [runHistory]);
@@ -2221,7 +2220,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					// 给右上角按钮组留出位置（它在窄档会收成图标），标题在剩下的空间里截断，不与它打架。
 					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36}px)`,
 				}}
-				className="pointer-events-auto absolute left-3 z-40 flex min-w-0 items-center gap-1"
+				className="myade-canvas-title pointer-events-auto absolute left-3 z-40 flex min-w-0 items-center gap-1"
 				onPointerDown={(event) => event.stopPropagation()}
 				onPointerMove={(event) => event.stopPropagation()}
 				onPointerUp={(event) => event.stopPropagation()}
@@ -2295,7 +2294,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 			<ControlBar
 				tool={tool}
 				zoom={zoomSource}
-				designSystemsActive={designDialogOpen}
 				pendingNotes={pendingNoteCount}
 				lift={tool === "frame" ? BOTTOM_PANEL_LIFT : 0}
 				density={density.dock}
@@ -2305,14 +2303,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 				onToolChange={setTool}
 				onZoomDelta={view.zoomBy}
 				onZoomReset={handleZoomReset}
-				onDesignSystems={handleToggleDesignSystems}
+				onFitAll={handleFitAll}
 			/>
 
-			<MemoDesignSystemDialog
-				session={session}
-				open={designDialogOpen}
-				onClose={handleCloseDesignDialog}
-			/>
 		</div>
 	);
 });

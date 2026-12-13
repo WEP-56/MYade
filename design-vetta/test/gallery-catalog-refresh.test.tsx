@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * 画廊进入时的风格库刷新策略（性能合同）：
- * - 挂载自动刷新走 TTL + ETag（不带 force），低配机首开不再固定多扛一次 300+KB 清单下载；
- * - 用户手动点「刷新」仍然强制拉最新（force: true）。
- */
-
+// MYade keeps project management local, even on manual refresh.
 // t 固定为稳定引用，对齐真实 plugin-sdk（useCallback 缓存）；不稳定的 t 会让依赖
 // [t] 的 refresh 每次渲染换身份，把 mount effect 变成无限循环。
 vi.mock("@vetta-org/plugin-sdk", () => {
@@ -105,7 +100,7 @@ async function mountGallery(): Promise<void> {
 	});
 }
 
-describe("画廊风格库刷新策略", () => {
+describe("MYade 本地设计库", () => {
 	it("离开画廊时取消仍在进行的扫描", async () => {
 		loadGallery.mockImplementationOnce(() => new Promise(() => {}));
 		await mountGallery();
@@ -117,19 +112,16 @@ describe("画廊风格库刷新策略", () => {
 		root = createRoot(host);
 	});
 
-	it("挂载自动刷新不带 force（走 TTL + ETag）", async () => {
+	it("挂载只读取本地设计，不访问案例库", async () => {
 		await mountGallery();
 		expect(loadGallery).toHaveBeenCalled();
-		expect(refreshDesignCatalog).toHaveBeenCalled();
-		for (const call of refreshDesignCatalog.mock.calls) {
-			const options = call[2] as { force?: boolean } | undefined;
-			expect(options?.force).not.toBe(true);
-		}
+		expect(refreshDesignCatalog).not.toHaveBeenCalled();
+		expect(document.body.textContent).not.toContain("gallery.hero.browseStyles");
 	});
 
-	it("手动点「刷新」强制拉最新（force: true）", async () => {
+	it("手动刷新也仅重新扫描本地设计", async () => {
 		await mountGallery();
-		refreshDesignCatalog.mockClear();
+		loadGallery.mockClear();
 
 		const button = document.body.querySelector<HTMLButtonElement>('[aria-label="gallery.action.refresh"]');
 		expect(button).not.toBeNull();
@@ -137,9 +129,7 @@ describe("画廊风格库刷新策略", () => {
 			button?.click();
 		});
 
-		const forced = refreshDesignCatalog.mock.calls.some(
-			(call) => (call[2] as { force?: boolean } | undefined)?.force === true,
-		);
-		expect(forced).toBe(true);
+		expect(loadGallery).toHaveBeenCalledTimes(1);
+		expect(refreshDesignCatalog).not.toHaveBeenCalled();
 	});
 });

@@ -26,8 +26,6 @@ interface ControlBarProps {
 	 * tick 重渲染的只有这一条工具栏。
 	 */
 	zoom: { get(): number; subscribe(listener: () => void): () => void };
-	/** 设计体系 Dialog 开着时高亮按钮。 */
-	designSystemsActive: boolean;
 	/** 待处理备注数，挂在备注工具按钮的右上角；0 不显示。 */
 	pendingNotes: number;
 	/** 备注气泡在不在画布上；开关紧贴备注工具，两者合成一组。 */
@@ -49,7 +47,7 @@ interface ControlBarProps {
 	onToolChange(tool: CanvasTool): void;
 	onZoomDelta(direction: 1 | -1): void;
 	onZoomReset(): void;
-	onDesignSystems(): void;
+	onFitAll(): void;
 }
 
 type DockSlot =
@@ -99,12 +97,10 @@ const icons = {
 			/>
 		</svg>
 	),
-	swatches: (
-		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-			<path d="M7 3h4v14a2 2 0 11-4 0V3z" strokeLinejoin="round" />
-			<path d="M11 8l3.5-3.5a1 1 0 011.4 0l2.1 2.1a1 1 0 010 1.4L11 15" strokeLinejoin="round" />
-			<path d="M13 21h7a1 1 0 001-1v-3a1 1 0 00-1-1h-3" strokeLinejoin="round" />
-			<circle cx="9" cy="17" r="0.5" fill="currentColor" />
+	fit: (
+		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+			<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" strokeLinecap="round" strokeLinejoin="round" />
+			<rect x="8" y="9" width="8" height="6" rx="1" />
 		</svg>
 	),
 	undo: (
@@ -145,14 +141,13 @@ const ZoomValue = memo(function ZoomValue({
 });
 
 /**
- * 画布底部居中固定的工具栏（选择 / 托手 / 画框 / 备注 / 设计体系 / 缩放）。
+ * 画布底部居中固定的工具栏（选择 / 托手 / 画框 / 备注 / 适应画布 / 缩放）。
  * 导出渲染图不在这里：它不依赖选中集，入口在顶栏。
  * 视觉与动效对齐 content-creation 画布的 dock：图标方块 + 光标处放大 + 峰值项浮标签。
  */
 export const ControlBar = memo(function ControlBar({
 	tool,
 	zoom: zoomSource,
-	designSystemsActive,
 	pendingNotes,
 	notesVisible,
 	onToggleNotes,
@@ -162,7 +157,7 @@ export const ControlBar = memo(function ControlBar({
 	onToolChange,
 	onZoomDelta,
 	onZoomReset,
-	onDesignSystems,
+	onFitAll,
 }: ControlBarProps) {
 	const { t } = useTranslation();
 	const dockRef = useRef<HTMLDivElement>(null);
@@ -241,11 +236,11 @@ export const ControlBar = memo(function ControlBar({
 			{ type: "notes-switch", key: "notes-switch" },
 			{
 				type: "item",
-				key: "design-systems",
-				label: t("controlbar.designSystems"),
-				active: designSystemsActive,
-				onClick: onDesignSystems,
-				content: icons.swatches,
+				key: "fit-all",
+				label: t("controlbar.fitAll"),
+				active: false,
+				onClick: onFitAll,
+				content: icons.fit,
 			},
 			{ type: "divider", key: "divider-zoom" },
 			{
@@ -279,9 +274,8 @@ export const ControlBar = memo(function ControlBar({
 	}, [
 		compact,
 		history,
-		designSystemsActive,
 		pendingNotes,
-		onDesignSystems,
+		onFitAll,
 		onToolChange,
 		onZoomDelta,
 		onZoomReset,

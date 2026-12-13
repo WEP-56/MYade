@@ -3,9 +3,10 @@ import { rememberSessionDesign } from "../src/vetd/design-target";
 import { normalize, rpc } from "./rpc";
 
 export type Projects = { cwd: string; projects: string[] };
-export type Session = { cwd: string; path: string; running: boolean; generation: number };
+export type Surface = "dock" | "gallery";
+export type Session = { surface: Surface; cwd: string; path: string; running: boolean; generation: number };
 export let projects: string[] = [];
-let state: Session = { cwd: "", path: "", running: false, generation: 0 };
+let state: Session = { surface: new URLSearchParams(location.search).get("surface") === "dock" ? "dock" : "gallery", cwd: "", path: "", running: false, generation: 0 };
 export const snapshot = () => state;
 const listeners = new Set<() => void>();
 export function subscribe(fn: () => void) {
@@ -24,6 +25,10 @@ export function loadProjects(data: Projects) {
 	const cwd = normalize(data.cwd || projects[0] || "");
 	if (cwd && !projects.includes(cwd)) projects.unshift(cwd);
 	update({ cwd, ...(cwd !== state.cwd ? { path: "", running: false } : {}), generation: state.generation + 1 });
+}
+// Moving the same native WebView does not release the canvas or its MCP binding.
+export function setSurface(value: unknown) {
+	if ((value === "dock" || value === "gallery") && value !== state.surface) update({ surface: value });
 }
 export function streaming(running: boolean) { update({ running }); }
 export const locale = new URLSearchParams(location.search).get("locale")?.startsWith("en") ? "en" : "zh";

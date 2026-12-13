@@ -21,6 +21,7 @@ type Trust = { name: string; resolve: (ok: boolean) => void };
 type Header = { left: ReactNode; right: ReactNode };
 function App() {
 	const state = useSyncExternalStore(subscribe, snapshot);
+	const dock = state.surface === "dock";
 	const [header, setHeader] = useState<Header | null>(null);
 	const [trust, setTrust] = useState<Trust | null>(null);
 	const [notice, setNotice] = useState("");
@@ -74,9 +75,9 @@ function App() {
 		setAbout(texts.join("\n\n"));
 	};
 	return <__PluginI18nContext.Provider value={catalogs}>
-		<div className="flex h-full min-w-0 flex-col">
-			{state.path ? <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
-				<button className={btn} onClick={() => attempt(select(state.cwd))}>‹ 设计库</button>
+		<div data-surface={state.surface} className="flex h-full min-w-0 flex-col">
+			{state.path ? <div className="myade-design-bar flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+				<button className={btn} onClick={() => attempt(select(state.cwd))}>{dock ? "‹ 设计稿" : "‹ 设计库"}</button>
 				<div className="min-w-0 flex-1 truncate px-2 text-xs text-muted-foreground" title={state.path}>{state.path.split("/").pop()}</div>
 				<button className={btn} onClick={() => attempt(saveVersion("手动保存"))}>保存版本</button>
 				<button className={btn} onClick={() => attempt(attach("请参考当前设计，"))}>引用到对话 ↗</button>
@@ -95,10 +96,10 @@ function App() {
 						}}/><Mockup/>
 					</Suspense>
 				</__ActivityTabContext.Provider> :
-				<GalleryView key={state.generation + ":" + revision}/>}
-			{!state.path && archived && <button className={btn + " absolute bottom-2 right-36 z-30 bg-card/95 shadow-sm"}
+				<GalleryView dockCwd={dock ? state.cwd : undefined} key={state.surface + ":" + state.generation + ":" + revision}/>}
+			{!dock && !state.path && archived && <button className={btn + " absolute bottom-2 right-36 z-30 bg-card/95 shadow-sm"}
 				onClick={() => attempt(restore())}>显示已归档项目</button>}
-			{!state.path && <button className={btn + " absolute bottom-2 right-4 z-30 bg-card/95 shadow-sm"}
+			{!dock && !state.path && <button className={btn + " absolute bottom-2 right-4 z-30 bg-card/95 shadow-sm"}
 				onClick={() => attempt(licenses())} title="开源许可">Open Vetta · 许可</button>}
 			</div>
 			{notice && <button className="fixed bottom-6 left-1/2 z-[3100] max-w-[80%] -translate-x-1/2 rounded-xl border border-border bg-popover px-4 py-2 text-left text-sm shadow-lg" onClick={() => setNotice("")}>{notice}</button>}

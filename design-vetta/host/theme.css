@@ -26,3 +26,23 @@ html,body,#root { height:100%; overflow:hidden; }
 body { background: var(--background); color:var(--foreground); font:14px/1.45 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; }
 button:not(:disabled),select:not(:disabled) {cursor:pointer}
 * { scrollbar-width:thin; scrollbar-color:color-mix(in oklab,var(--foreground) 22%,transparent) transparent }
+
+/* The same WebView moves between its dock and the expanded design page. */
+.myade-recent { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+.myade-start { max-width: 450px; }
+.myade-design-bar button { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 420px) {
+	.myade-design-bar > div { padding: 0; }
+	.myade-design-bar button { padding-inline: 5px; }
+}
+@media (max-width: 560px) {
+	.myade-share { justify-content: center; width: 28px; padding: 0; }
+	.myade-share > span { display: none; }
+	.myade-share > svg { display: block; }
+	/* Keep the frames submenu under its parent, rather than off the dock. */
+	.myade-frame-export { top: 100%; right: auto; left: 0; padding: 4px 0 0; }
+}
+@media (max-width: 480px) {
+	.myade-canvas-title { max-width: calc(100% - 218px) !important; }
+	.myade-canvas-title select { font-size: 12px; }
+}

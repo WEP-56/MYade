@@ -188,7 +188,7 @@ export function ExportMenu({ selectedCount, totalCount, progress, onPick, onMake
 							{icons.chevronRight}
 						</button>
 						{framesOpen ? (
-							<div className="absolute right-full top-0 z-50 pr-1.5">
+							<div className="myade-frame-export absolute right-full top-0 z-50 pr-1.5">
 								<div
 									role="menu"
 									aria-label={t("canvas.export.frames")}
