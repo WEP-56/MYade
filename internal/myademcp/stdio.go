@@ -40,6 +40,17 @@ func tool(parent string) object {
 // Keep reading JSON-RPC lines for cancellation, pings and EOF even
 // while the user is reviewing a request.
 func serve(in io.Reader, out io.Writer, parent string, ask Handler) error {
+	return serveTools(in, out, parent, inventory{Ask: true}, ask, nil)
+}
+
+func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask Handler, design DesignHandler) error {
+	tools := make([]any, 0, 1+len(inv.Design))
+	if inv.Ask {
+		tools = append(tools, tool(parent))
+	}
+	for _, t := range inv.Design {
+		tools = append(tools, t)
+	}
 	info := object{"name": "MYade", "version": "1.0.0"}
 	caps := object{"tools": object{}}
 	var writes sync.Mutex
@@ -112,17 +123,26 @@ func serve(in io.Reader, out io.Writer, parent string, ask Handler) error {
 		case "ping":
 			result(object{})
 		case "tools/list":
-			result(object{"tools": []object{tool(parent)}})
+			result(object{"tools": tools})
 		case "tools/call":
-			task, err := parse(r.Params.Arguments, parent)
-			if r.Params.Name != "ask_agent" || err != nil {
+			var task Request
+			var callDesign DesignCall
+			var valid bool
+			if r.Params.Name == "ask_agent" && inv.Ask && ask != nil {
+				var err error
+				task, err = parse(r.Params.Arguments, parent)
+				valid = err == nil
+			} else if design != nil {
+				callDesign, valid = inv.designCall(r.Params.Name, r.Params.Arguments)
+			}
+			if !valid {
 				fail(-32602, "Invalid tool or arguments")
 				continue
 			}
 			mu.Lock()
 			if active != nil {
 				mu.Unlock()
-				fail(-32000, "A consultation is already pending")
+				fail(-32000, "A MYade tool call is already pending")
 				continue
 			}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -130,21 +150,36 @@ func serve(in io.Reader, out io.Writer, parent string, ask Handler) error {
 			mu.Unlock()
 			wg.Go(func() {
 				defer cancel()
-				text, err := ask(ctx, task)
+				var body object
+				if callDesign.Name != "" {
+					raw, err := design(ctx, callDesign)
+					if err != nil {
+						body = textResult(err.Error(), true)
+					} else if json.Unmarshal(raw, &body) != nil || body["content"] == nil {
+						body = textResult("设计工具返回了无效结果", true)
+					}
+				} else {
+					text, err := ask(ctx, task)
+					if err != nil {
+						text = err.Error()
+					}
+					body = textResult(text, err != nil)
+				}
 				mu.Lock()
 				active = nil
 				mu.Unlock()
 				if ctx.Err() != nil {
 					return
 				}
-				if err != nil {
-					text = err.Error()
-				}
-				result(object{"content": []object{{"type": "text", "text": text}}, "isError": err != nil})
+				result(body)
 			})
 		default:
 			fail(-32601, "Method not found")
 		}
 	}
 	return scanner.Err()
+}
+
+func textResult(text string, failed bool) object {
+	return object{"content": []object{{"type": "text", "text": text}}, "isError": failed}
 }

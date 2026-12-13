@@ -24,11 +24,13 @@ import (
 )
 
 const (
-	Flag      = "--myade-mcp"
-	envPort   = "MYADE_SESSION_PORT"
-	envKey    = "MYADE_SESSION_KEY"
-	envParent = "MYADE_SESSION_PROVIDER"
-	MaxReply  = 24 << 10
+	Flag           = "--myade-mcp"
+	envPort        = "MYADE_SESSION_PORT"
+	envKey         = "MYADE_SESSION_KEY"
+	envParent      = "MYADE_SESSION_PROVIDER"
+	MaxReply       = 24 << 10
+	maxDesignReply = 8 << 20
+	linkTimeout    = 8 * time.Minute
 )
 
 type Request struct {
@@ -68,6 +70,16 @@ func (l *Link) Close() {
 // New allocates a random loopback port and capability for one native
 // session. Tools are still gated on an active turn and a human decision.
 func New(parent string, ask Handler) (*Link, error) {
+	return NewWithDesign(parent, ask, nil, nil)
+}
+
+// NewWithDesign freezes the advertised inventory for one native connection.
+// No project path, schema blob or renderer binding goes into the environment.
+func NewWithDesign(parent string, ask Handler, tools []DesignTool, design DesignHandler) (*Link, error) {
+	inv := inventory{Ask: ask != nil}
+	if design != nil {
+		inv.Design = DesignTools(tools)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -78,9 +90,42 @@ func New(parent string, ask Handler) (*Link, error) {
 	}
 	addr := listener.Addr().String()
 	key := rand.Text()
-	server := &http.Server{ReadTimeout: 5 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
+	server := &http.Server{ReadTimeout: 5 * time.Second, WriteTimeout: linkTimeout, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.Host != addr || r.URL.Path != "/ask" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
+		if r.Method != "POST" || r.Host != addr || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
+			http.NotFound(w, r)
+			return
+		}
+		switch {
+		case r.URL.Path == "/tools":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(inv)
+			return
+		case r.URL.Path == "/design" && len(inv.Design) > 0:
+			var q DesignCall
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+			if err != nil || json.Unmarshal(raw, &q) != nil {
+				http.Error(w, "设计参数无效", http.StatusBadRequest)
+				return
+			}
+			call, ok := inv.designCall(q.Name, q.Arguments)
+			if !ok {
+				http.Error(w, "设计工具或参数无效", http.StatusBadRequest)
+				return
+			}
+			result, err := design(r.Context(), call)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if len(result) > maxDesignReply || !json.Valid(result) {
+				http.Error(w, "设计结果不可用或过大", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(result)
+			return
+		case r.URL.Path != "/ask" || !inv.Ask:
 			http.NotFound(w, r)
 			return
 		}
@@ -116,27 +161,45 @@ func Run() error {
 	if err != nil || port < 1 || port > 65535 || key == "" || parent == "" {
 		return errors.New("未绑定 MYade 会话")
 	}
-	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return serve(os.Stdin, os.Stdout, parent, func(ctx context.Context, q Request) (string, error) {
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: linkTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	post := func(ctx context.Context, path string, q any, limit int) (json.RawMessage, error) {
 		const failure = "MYade 会话已断开或调用超时"
-		payload, _ := json.Marshal(q)
-		req, err := http.NewRequestWithContext(ctx, "POST", "http://127.0.0.1:"+strconv.Itoa(port)+"/ask", bytes.NewReader(payload))
+		payload, err := json.Marshal(q)
 		if err != nil {
-			return "", errors.New(failure)
+			return nil, errors.New(failure)
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", "http://127.0.0.1:"+strconv.Itoa(port)+path, bytes.NewReader(payload))
+		if err != nil {
+			return nil, errors.New(failure)
 		}
 		req.Header.Set("Authorization", "Bearer "+key)
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", errors.New(failure)
+			return nil, errors.New(failure)
 		}
 		defer resp.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxReply+1))
-		if err != nil || len(raw) > MaxReply {
-			return "", errors.New(failure)
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+		if err != nil || len(raw) > limit {
+			return nil, errors.New(failure)
 		}
 		if resp.StatusCode != 200 {
-			return "", errors.New(strings.TrimSpace(string(raw)))
+			return nil, errors.New(strings.TrimSpace(string(raw)))
 		}
-		return string(raw), nil
+		return raw, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var inv inventory
+	data, err := post(ctx, "/tools", nil, 1<<20)
+	if err != nil || json.Unmarshal(data, &inv) != nil {
+		return errors.New("无法获取 MYade 会话工具")
+	}
+	return serveTools(os.Stdin, os.Stdout, parent, inv, func(ctx context.Context, q Request) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		raw, err := post(ctx, "/ask", q, MaxReply)
+		return string(raw), err
+	}, func(ctx context.Context, q DesignCall) (json.RawMessage, error) {
+		return post(ctx, "/design", q, maxDesignReply)
 	})
 }

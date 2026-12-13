@@ -3,6 +3,7 @@ package agenthost
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -14,7 +15,10 @@ import (
 
 const approvalPrefix = "myade:consult:"
 
-type desktopBridge struct{ *myademcp.Link }
+type desktopBridge struct {
+	*myademcp.Link
+	selection designSelection
+}
 
 func (b *desktopBridge) close() {
 	if b != nil {
@@ -22,10 +26,16 @@ func (b *desktopBridge) close() {
 	}
 }
 
-func (h *Host) newBridge(e *entry, parent string) (*desktopBridge, error) {
-	b := &desktopBridge{}
-	link, err := myademcp.New(parent, func(ctx context.Context, q myademcp.Request) (string, error) {
-		return h.ask(ctx, e, b, q)
+func (h *Host) newBridge(e *entry, parent string, enabled bool, selection designSelection, tools []myademcp.DesignTool) (*desktopBridge, error) {
+	b := &desktopBridge{selection: selection}
+	var ask myademcp.Handler
+	if enabled {
+		ask = func(ctx context.Context, q myademcp.Request) (string, error) {
+			return h.ask(ctx, e, b, q)
+		}
+	}
+	link, err := myademcp.NewWithDesign(parent, ask, tools, func(ctx context.Context, q myademcp.DesignCall) (json.RawMessage, error) {
+		return h.callDesign(ctx, e, b, q)
 	})
 	if err != nil {
 		return nil, err
@@ -48,28 +58,46 @@ type consultation struct {
 func (h *Host) beginConsult(ctx context.Context, e *entry, b *desktopBridge, sink agent.Sink) func() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if sink == nil || !h.builtIn || h.closed || e.bridge != b || ctx.Err() != nil {
+	if sink == nil || h.closed || e.bridge != b || ctx.Err() != nil {
 		return func() {}
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	c := &consultation{ctx: ctx, cancel: cancel, sink: sink}
-	e.consult = c
+	newTurn := func() *consultation {
+		child, cancel := context.WithCancel(ctx)
+		return &consultation{ctx: child, cancel: cancel, sink: sink}
+	}
+	if h.builtIn {
+		e.consult = newTurn()
+	}
+	if h.design != nil && b.selection.binding != "" && b.selection.generation == h.designGeneration {
+		e.design = newTurn()
+	}
 	return func() {
 		h.mu.Lock()
-		e.consult = nil
-		cancel()
+		var waiting []chan struct{}
+		for _, c := range []*consultation{e.consult, e.design} {
+			if c != nil {
+				c.cancel()
+				if c.done != nil {
+					waiting = append(waiting, c.done)
+				}
+			}
+		}
+		e.consult, e.design = nil, nil
 		h.mu.Unlock()
-		if c.done != nil {
-			<-c.done
+		for _, done := range waiting {
+			<-done
 		}
 	}
 }
 
 // Host.mu held. Never forward late desktop answers to a native provider.
 func (h *Host) decide(e *entry, id, option string) error {
-	if e != nil && !e.stopping && e.consult != nil && h.builtIn && !h.closed {
+	if e != nil && !e.stopping && !h.closed {
 		c := e.consult
-		if c.id == id && c.answer != nil && c.ctx.Err() == nil && (option == "allow" || option == "deny") {
+		if strings.HasPrefix(id, designPrefix) {
+			c = e.design
+		}
+		if c != nil && c.id == id && c.answer != nil && c.ctx.Err() == nil && (option == "allow" || option == "deny") {
 			c.answer <- option == "allow"
 			c.answer = nil
 			return nil

@@ -10,11 +10,13 @@ import (
 )
 
 type mcpSettings struct {
-	managed         func(providerID, cwd string) ([]agent.MCPServer, error)
-	managedRevision func() [32]byte
-	checkBuiltIn    func(providerID, cwd string) error
-	builtIn         bool
-	generation      uint64
+	design           DesignMCP
+	designGeneration uint64
+	managed          func(providerID, cwd string) ([]agent.MCPServer, error)
+	managedRevision  func() [32]byte
+	checkBuiltIn     func(providerID, cwd string) error
+	builtIn          bool
+	generation       uint64
 }
 
 // SetManagedMCP installs the desktop's in-memory snapshot accessors at
@@ -45,8 +47,10 @@ func (h *Host) SetMYadeMCP(enabled bool) {
 			if e.consult != nil {
 				e.consult.cancel()
 			}
-			e.bridge.close()
-			e.bridge = nil
+			if e.bridge != nil && e.bridge.selection.binding == "" {
+				e.bridge.close()
+				e.bridge = nil
+			}
 		}
 	}
 }

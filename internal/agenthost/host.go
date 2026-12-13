@@ -26,6 +26,8 @@ type entry struct {
 	generation        uint64
 	bridge            *desktopBridge
 	consult           *consultation
+	design            *consultation
+	selection         designSelection
 	providerID, cwd   string
 	session           agent.Session
 	revision          agent.ConfigRevision
@@ -126,13 +128,14 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 
 func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provider, sink agent.Sink) error {
 	revision := h.InspectConfig(p.ID, r.Cwd)
+	selection, tools := h.designSnapshot(r.Cwd)
 	h.mu.Lock()
 	if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
 		h.mu.Unlock()
 		return context.Canceled
 	}
 	s, text, settings := e.session, r.Text, r.Settings
-	changed := (e.revision != (agent.ConfigRevision{}) && revision != e.revision) || e.generation != h.generation
+	changed := (e.revision != (agent.ConfigRevision{}) && revision != e.revision) || e.generation != h.generation || e.selection != selection
 	e.opening = e.providerID != r.Provider || s == nil || !s.Alive() || changed
 	open := e.opening
 	enabled, generation := h.builtIn, h.generation
@@ -141,14 +144,14 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	h.mu.Unlock()
 	if open {
 		var next *desktopBridge
-		if enabled {
+		if enabled || len(tools) > 0 {
 			if guard != nil {
 				if err := guard(p.ID, r.Cwd); err != nil {
 					return err
 				}
 			}
 			var err error
-			next, err = h.newBridge(e, p.ID)
+			next, err = h.newBridge(e, p.ID, enabled, selection, tools)
 			if err != nil {
 				return err
 			}
@@ -179,6 +182,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		}
 		e.bridge = next
 		e.generation = generation
+		e.selection = selection
 		// Record the pre-open snapshot: an edit during the handshake must
 		// still cause a reload on the following turn.
 		e.revision = revision
@@ -196,7 +200,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	canConsult := bridge != nil && sink != nil // A diff observer alone is not a human approval channel.
+	canUseDesktop := bridge != nil && sink != nil // A diff observer alone is not a human approval channel.
 	if r.Diff != nil {
 		var complete func()
 		sink, complete = h.observeChanges(ctx, r, sink)
@@ -205,7 +209,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			return err
 		}
 	}
-	if canConsult {
+	if canUseDesktop {
 		defer h.beginConsult(ctx, e, bridge, sink)()
 	}
 	if len(r.Attachments) != 0 {
