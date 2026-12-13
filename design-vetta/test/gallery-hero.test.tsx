@@ -2,19 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * 画廊 Hero：门面同时是两条主入口。这里钉住的是它的行为契约——
- * 数字只反映真实存在的东西（空库不吹「0 个项目」）、两个按钮各自回调、busy 时不可点。
+ * 数字只反映真实存在的东西（空库不吹「0 个项目」）、本地操作各自回调、busy 时不可点。
  */
 
 vi.mock("@vetta-org/plugin-sdk", () => {
 	const t = (key: string, vars?: Record<string, unknown>) => (vars ? `${key}|${JSON.stringify(vars)}` : key);
 	return { useTranslation: () => ({ t, locale: "zh" }) };
 });
-
-const systems = vi.hoisted(() => ({ current: [] as Array<{ id: string }> }));
-vi.mock("../src/design-systems/index", () => ({
-	useCatalogState: () => ({ systems: systems.current, status: "ready" }),
-	refreshDesignCatalog: vi.fn(),
-}));
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,7 +20,6 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-	systems.current = [{ id: "a" }, { id: "b" }];
 	host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
@@ -40,7 +33,6 @@ afterEach(() => {
 
 function mount(props: Partial<React.ComponentProps<typeof GalleryHero>> = {}) {
 	const onCreate = vi.fn();
-	const onBrowseStyles = vi.fn();
 	const onKeywordChange = vi.fn();
 	const onRefresh = vi.fn();
 	const onImport = vi.fn();
@@ -57,12 +49,11 @@ function mount(props: Partial<React.ComponentProps<typeof GalleryHero>> = {}) {
 				onRefresh={onRefresh}
 				onImport={onImport}
 				onCreate={onCreate}
-				onBrowseStyles={onBrowseStyles}
 				{...props}
 			/>,
 		);
 	});
-	return { onCreate, onBrowseStyles, onKeywordChange, onRefresh, onImport };
+	return { onCreate, onKeywordChange, onRefresh, onImport };
 }
 
 function buttonWith(text: string): HTMLButtonElement | undefined {
@@ -70,29 +61,27 @@ function buttonWith(text: string): HTMLButtonElement | undefined {
 }
 
 describe("画廊 Hero", () => {
-	it("有内容时给出项目 / 设计 / 风格三项真实统计", () => {
+	it("有内容时给出本地项目 / 设计真实统计", () => {
 		mount();
 		const stats = host.querySelectorAll("li");
 		expect([...stats].map((item) => item.textContent)).toEqual([
 			'gallery.hero.stat.projects|{"count":4}',
 			'gallery.hero.stat.designs|{"count":9}',
-			'gallery.hero.stat.styles|{"count":2}',
 		]);
 	});
 
-	it("空库时只留风格数，并换成引导性副标题", () => {
+	it("空库时不显示统计，并换成引导性副标题", () => {
 		mount({ empty: true, projectCount: 0, designCount: 0 });
-		expect([...host.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
-			'gallery.hero.stat.styles|{"count":2}',
-		]);
+		expect(host.querySelectorAll("li")).toHaveLength(0);
 		expect(host.textContent).toContain("gallery.hero.subtitle.empty");
 		expect(host.textContent).not.toContain("gallery.hero.subtitle|");
 	});
 
-	it("风格库还没拉到时不显示风格数", () => {
-		systems.current = [];
-		mount({ empty: true, projectCount: 0, designCount: 0 });
-		expect(host.querySelectorAll("li")).toHaveLength(0);
+	it("不提供远程风格入口，仍显示本地导入与新建", () => {
+		mount();
+		expect(buttonWith("gallery.hero.browseStyles")).toBeUndefined();
+		expect(buttonWith("gallery.action.import")).toBeDefined();
+		expect(buttonWith("gallery.hero.create")).toBeDefined();
 	});
 
 	it("Hero 自带首页工具栏：搜索、刷新、导入各自回调", () => {
@@ -122,12 +111,10 @@ describe("画廊 Hero", () => {
 		expect(onRefresh).not.toHaveBeenCalled();
 	});
 
-	it("两个按钮各自回调，busy 时新建不可点", () => {
-		const { onCreate, onBrowseStyles } = mount();
+	it("新建调用本地回调，busy 时新建不可点", () => {
+		const { onCreate } = mount();
 		act(() => buttonWith("gallery.hero.create")?.click());
-		act(() => buttonWith("gallery.hero.browseStyles")?.click());
 		expect(onCreate).toHaveBeenCalledOnce();
-		expect(onBrowseStyles).toHaveBeenCalledOnce();
 
 		const busy = mount({ busy: true });
 		expect(buttonWith("gallery.hero.create")?.disabled).toBe(true);

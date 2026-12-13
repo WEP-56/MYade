@@ -24,7 +24,8 @@ npm test -- --maxWorkers=5
 ## 移植边界
 
 - `host/main.tsx` 加载原版 GalleryView、CanvasTab、ExportMockupDialog 及发布版 Vetta SDK 的 React 上下文。新建在当前工作区直接创建同名 `.vetd/`，而不是创建另一个 Vetta 工作区。导入 `.vetdz` 或旧版同名 zip 包保留其设计源码和可用历史。归档仅从设计库隐藏项目。
-- `host/bridge.ts`、`host/session.ts` 和 `host/rpc.ts` 把插件文件、通知、会话及截图 API 转交给 MYade 宿主。所有目录监听合用一个可取消的等待请求。会话交接只填入草稿，不自动发送。用户确认信任后才构建外部设计；设计预览位于独立源。在线风格目录和图片检索受浏览器网络及 CORS 限制，未捆绑远程模板。
+- 右栏（`?surface=dock`）只列当前工作区顶层设计，独立页（`gallery`）管理所有本地工程。宿主通过 `$surface` 在两者间移动同一个编辑器。空工作区在原生界面确认后，`$new` 再次检查工作区、已有目录与当前画布，用原版脚手架创建 `design.vetd/`，并在 `active` 绑定成功后答复，不再弹出二次向导。
+- `host/bridge.ts`、`host/session.ts` 和 `host/rpc.ts` 把插件文件、通知、会话及截图 API 转交给 MYade 宿主。所有目录监听合用一个可取消的等待请求。会话交接只填入草稿，不自动发送。用户确认信任后才构建外部设计；设计预览位于独立源。打开或刷新设计库、画布均不请求在线风格目录。工具主动发起的图片检索仍受浏览器网络及 CORS 限制，未捆绑远程模板。
 - `vite.config.ts` 仅在生产画布中把原版引擎管理和历史执行模块替换为 `host/engine.ts`、`host/history.ts`。渲染器不能运行 shell。Vite 提供 frame HMR，`.history` 使用上游 Node runner，不写入项目的 Git 历史。
 - `host/tools.ts` 注册十个原版 `vetd_*` 处理器，由 MYade 会话 MCP 进行授权和调度。未开放 `vetd_install`，需自行审查第三方依赖。通过 `vetd_status` 的可选 `skill` 字段按需读取内置文档：`index` 枚举条目，`SKILL.md` 读取主指南，也可读取列表中的单篇参考资料。不会尝试读取本机任意文档。
 - 原版离屏位图依赖 MYade 的 Windows 原生截图回调。普通浏览器或没有该能力的宿主只能回退至有限数量的活动 iframe，不能据此验证 Windows 的图像质量。
