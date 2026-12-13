@@ -14,7 +14,7 @@ func (a *App) sidebar(t design.Tokens) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(minSideWidth), s.Background(t.PaneSide), s.Radius(design.RadiusPane), s.Shadow(t.ShadowPane), s.Overflow(s.Clip)).Unselectable().Children(func() {
 		ui.Column().Style(s.Padding(12, 12, 7), s.Gap(12), s.NoShrink(true)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				newDraft := func() bool { return !a.usageOpen.Get() && a.activeConv.Get() == "" }
+				newDraft := func() bool { return !a.libraryOpen() && a.activeConv.Get() == "" }
 				ui.ButtonBase().Label("新建会话").Style(
 					treeRowStyle(t, 36, 10), s.Justify(s.Start), s.Gap(8),
 					s.When(newDraft, s.Background(t.AccentSoft), s.TextColor(t.Accent)),
@@ -24,6 +24,8 @@ func (a *App) sidebar(t design.Tokens) {
 					keycap(t, "Ctrl N")
 				})
 				a.usageButton(t)
+				a.extensionButton(t, "MCP", icons.Braces)
+				a.extensionButton(t, "Skills", icons.Layers)
 			})
 			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.PaddingLeft(5)).Children(func() {
 				ui.Text("项目").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(t.TextSecondary))
@@ -88,7 +90,7 @@ func (a *App) watchReadConversation(c *ui.Context) {
 	active, hidden := c.WindowActive(), c.WindowHidden()
 	ui.Watch(func() string {
 		id := a.activeConv.Get()
-		if id == "" || !a.unread.Has(id) || !active.Get() || hidden.Get() || a.usageOpen.Get() ||
+		if id == "" || !a.unread.Has(id) || !active.Get() || hidden.Get() || a.libraryOpen() ||
 			a.settingsOpen.Get() || a.hubOpen.Get() || a.commandOpen.Get() || a.fullAccessOpen.Get() ||
 			a.addProjectOpen.Get() || a.renameOpen.Get() || a.removal.Get() != (removalTarget{}) || a.editTarget.Get() != (editTarget{}) {
 			return ""
@@ -114,7 +116,7 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 		return ""
 	}
 	ui.Row().Style(s.Height(31), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Align(s.Center), s.Gap(1), s.PaddingRight(3), s.Background(func() s.Color {
-		if !a.usageOpen.Get() && a.activeConv.Get() == id {
+		if !a.libraryOpen() && a.activeConv.Get() == id {
 			return t.AccentSoft
 		}
 		return s.Transparent
@@ -237,7 +239,7 @@ func (a *App) setProjectExpanded(id string, v bool) {
 }
 func (a *App) toggleProject(id string) { p := a.projectByID(id); a.setProjectExpanded(id, !p.Expanded) }
 func (a *App) selectConversation(id string) {
-	a.usageOpen.Set(false)
+	a.closeLibrary()
 	if id == a.activeConv.Peek() {
 		return
 	}

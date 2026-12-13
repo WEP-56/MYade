@@ -16,6 +16,7 @@ import (
 func (a *App) usageButton(t design.Tokens) {
 	ui.ButtonBase().Label("用量统计").Style(treeRowStyle(t, 36, 10), s.Justify(s.Start), s.Gap(8), s.When(a.usageOpen.Get, s.Background(t.AccentSoft), s.TextColor(t.Accent))).OnClick(func() {
 		a.usageOpen.Set(!a.usageOpen.Peek())
+		a.extensionTab.Set("")
 	}).Children(func() {
 		ui.Row().Style(s.Height(15), s.Width(15), s.Align(s.End), s.Gap(2)).Children(func() {
 			for _, h := range []float32{8, 15, 11} {
