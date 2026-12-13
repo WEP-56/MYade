@@ -30,9 +30,12 @@ func TestChatToolbarActions(t *testing.T) {
 	}
 	v.click(t, "会话操作")
 	v.click(t, "取消置顶")
-	v.click(t, "扩展与权限设置")
-	if !a.settingsOpen.Peek() || a.settingsTab.Peek() != "extensions" {
-		t.Fatal("wrong settings")
+	if v.HasText("扩展与权限设置") {
+		t.Fatal("placeholder remains in the chat toolbar")
+	}
+	v.click(t, "打开设置")
+	if !a.settingsOpen.Peek() || v.HasText("扩展与权限") || !v.HasText("重新运行设置引导") {
+		t.Fatal("placeholder remains or the Appearance guide entry was lost")
 	}
 	v.click(t, "关闭设置")
 	v.click(t, "会话操作")

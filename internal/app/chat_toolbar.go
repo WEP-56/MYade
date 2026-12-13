@@ -35,10 +35,6 @@ func (a *App) chatToolbar(t design.Tokens) {
 			}
 		})
 		a.nativeHistoryButton(t)
-		iconButton(t, BtnGhost, BtnIconSM, icons.Sliders, 15, "扩展与权限设置", "扩展与权限", func() {
-			a.settingsTab.Set("extensions")
-			a.settingsOpen.Set(true)
-		})
 		ui.Show(func() bool { return !a.workspaceOpen.Get() }, func() {
 			ui.Box().Style(s.Width(1), s.Height(14), s.MarginX(5), s.Background(t.SurfaceHover))
 			iconButton(t, BtnGhost, BtnIconSM, icons.PanelRight, 15, "展开右侧面板", "展开右侧面板 (Ctrl+.)", a.toggleWorkspace)

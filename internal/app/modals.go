@@ -97,7 +97,7 @@ func (a *App) settingsDialog(t design.Tokens) {
 						ui.Text("把 MYade 捏成你最顺手的样子").Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
 					})
 					ui.DynamicOn(a.settingsTab.Get, func(selected string) {
-						for _, id := range []string{"appearance", "desktop", "agents", "archive", "extensions", "shortcuts"} {
+						for _, id := range []string{"appearance", "desktop", "agents", "archive", "shortcuts"} {
 							if id == "desktop" && a.desktop == nil {
 								continue
 							}
@@ -146,8 +146,6 @@ func (a *App) settingsDialog(t design.Tokens) {
 							a.settingsAgents(t)
 						case "archive":
 							a.settingsArchive(t)
-						case "extensions":
-							a.settingsExtensions(t)
 						case "shortcuts":
 							a.settingsShortcuts(t)
 						default:
@@ -168,8 +166,6 @@ func settingsTabIcon(id string) *ui.SVG {
 		return icons.Radar
 	case "archive":
 		return icons.Archive
-	case "extensions":
-		return icons.Sliders
 	case "shortcuts":
 		return icons.Keyboard
 	default:
@@ -185,8 +181,6 @@ func settingsTabLabel(id string) string {
 		return "Agent 管理"
 	case "archive":
 		return "归档"
-	case "extensions":
-		return "扩展与权限"
 	case "shortcuts":
 		return "快捷键"
 	}
@@ -381,31 +375,6 @@ func (a *App) settingsAgents(t design.Tokens) {
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		ui.Text("本机 Agent 管理").Style(s.FontSize(15), s.FontWeight(s.Semibold))
 		a.agentInstallations(t)
-	})
-}
-
-func (a *App) settingsExtensions(t design.Tokens) {
-	ui.Column().Style(s.Gap(10)).Children(func() {
-		ui.Text("扩展与权限").Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		for _, row := range []struct{ label, key string }{{"画布桥接", "canvas"}, {"自动附加选区", "selection"}, {"启动时扫描 Agent", "scan"}, {"最小化到托盘", "tray"}} {
-			if row.key == "scan" && a.host != nil {
-				continue
-			}
-			button(t, BtnGhost, BtnSM, func() {
-				e := a.extensions.Peek()
-				switch row.key {
-				case "canvas":
-					e.CanvasBridge = !e.CanvasBridge
-				case "selection":
-					e.AutoAttachSelection = !e.AutoAttachSelection
-				case "scan":
-					e.AutoScanOnLaunch = !e.AutoScanOnLaunch
-				case "tray":
-					e.MinimizeToTray = !e.MinimizeToTray
-				}
-				a.extensions.Set(e)
-			}, func() { ui.Text(row.label).Style(s.FontSize(12)) })
-		}
 	})
 }
 
