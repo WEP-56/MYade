@@ -68,6 +68,7 @@ type Event struct {
 	Notice            string
 	EditorText        *string
 	Activity          *Activity
+	Media             *Media
 	Catalog           *Catalog
 	Text              string
 	Method            string
