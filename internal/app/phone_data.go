@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"myade/internal/data"
+	"myade/internal/phone"
 	"slices"
 	"strings"
 )
@@ -48,7 +49,10 @@ type mobileMessage struct {
 	Text string `json:"text"`
 }
 type mobileDetail struct {
-	Messages []mobileMessage `json:"messages"`
+	SendReason string          `json:"sendReason,omitempty"`
+	SendReady  bool            `json:"sendReady"`
+	Pending    []mobilePending `json:"pending"`
+	Messages   []mobileMessage `json:"messages"`
 }
 
 // Read only original visible bubbles and the final settled response. Never
@@ -80,10 +84,36 @@ func mobileMessages(c *data.Conversation) mobileDetail {
 		}
 	}
 	slices.Reverse(messages)
-	return mobileDetail{messages}
+	return mobileDetail{Messages: messages, Pending: []mobilePending{}}
 }
 
-func (a *App) mobileRead(id string) (any, bool) {
+func (a *App) mobileRead(id string) (any, bool) { return a.mobileReadWith(id, phone.Access{}) }
+func (a *App) mobileReadWith(id string, scope phone.Access) (any, bool) {
+	if id != "" {
+		c := a.mobileTarget(id)
+		if c == nil {
+			return nil, false
+		}
+		detail := mobileMessages(c)
+		detail.SendReady = scope.SendEnabled && a.mobileReady(c)
+		if scope.SendEnabled && !detail.SendReady {
+			if !a.mobileSendAllowed(c) {
+				detail.SendReason = "当前会话权限仅支持在电脑端发送"
+			} else {
+				detail.SendReason = a.campSendReason(a.campTargetFor(c.ID))
+				if detail.SendReason == "" {
+					detail.SendReason = "请先在电脑端继续此会话"
+				}
+			}
+		}
+		if scope.ResolveEnabled {
+			for _, r := range a.mobileRequests(c) {
+				detail.Pending = append(detail.Pending, r.mobilePending)
+			}
+		}
+		return detail, true
+	}
+
 	out := mobileIndex{[]mobileEntry{}, []mobileEntry{}, []mobileChat{}}
 	projects := map[string]string{}
 	for _, p := range a.projectList() {
@@ -100,10 +130,8 @@ func (a *App) mobileRead(id string) (any, bool) {
 		out.Agents = append(out.Agents, mobileEntry{ag.ID, ag.Name})
 	}
 	tasks := map[string]campTask{}
-	if id == "" {
-		for _, task := range a.campTasks(campIdle{}) {
-			tasks[task.id] = task
-		}
+	for _, task := range a.campTasks(campIdle{}) {
+		tasks[task.id] = task
 	}
 	for i := range a.convList() {
 		c := &a.convs[i]
@@ -111,10 +139,7 @@ func (a *App) mobileRead(id string) (any, bool) {
 		if !visible || c.Archived || c.ID == "" || !enabled[c.AgentID] {
 			continue
 		}
-		cid := mobileID("chat", c.ID)
-		if id != "" && cid == id {
-			return mobileMessages(c), true
-		}
+		cid := mobileChatID(c)
 		row := mobileChat{ID: cid, Project: project, Agent: c.AgentID, Title: mobileText(c.Title, 120), State: "idle"}
 		if row.Title == "" {
 			row.Title = "未命名会话"
@@ -129,5 +154,5 @@ func (a *App) mobileRead(id string) (any, bool) {
 			break
 		}
 	}
-	return out, id == ""
+	return out, true
 }

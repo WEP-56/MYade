@@ -48,6 +48,14 @@ func (f *previewLink) Revoke(id string, remove bool) error {
 	return nil
 }
 func (f *previewLink) Close() {}
+func (f *previewLink) SetAccess(id string, access phone.Access) error {
+	for i := range f.v.Devices {
+		if f.v.Devices[i].ID == id {
+			f.v.Devices[i].Access = access
+		}
+	}
+	return nil
+}
 
 func TestPhoneDesktopUI(t *testing.T) {
 	v := newLiveTestUI(t, t.TempDir())
@@ -85,6 +93,30 @@ func TestPhoneDesktopUI(t *testing.T) {
 	v.Resize(1200, 820)
 	v.Advance(300 * time.Millisecond)
 	v.capture(t, "mobile-settings")
+	click("发送消息：Pixel 9")
+	if f.v.Devices[0].SendEnabled {
+		t.Fatal("premature send grant")
+	}
+	click("取消设备操作")
+	if f.v.Devices[0].SendEnabled {
+		t.Fatal("canceled grant")
+	}
+	click("发送消息：Pixel 9")
+	click("确认允许发送消息")
+	if !f.v.Devices[0].SendEnabled || f.v.Devices[0].ResolveEnabled {
+		t.Fatal("send grant mismatch")
+	}
+	click("审批与回答：Pixel 9")
+	v.capture(t, "mobile-resolve-consent")
+	click("确认允许审批与回答")
+	if !f.v.Devices[0].ResolveEnabled {
+		t.Fatal("missing resolve permission")
+	}
+	v.capture(t, "mobile-enabled")
+	click("发送消息：Pixel 9")
+	if f.v.Devices[0].SendEnabled || !f.v.Devices[0].ResolveEnabled {
+		t.Fatal("permission separation")
+	}
 	click("撤销信任：Pixel 9")
 	click("确认撤销信任")
 	if f.v.Devices[0].Trusted {

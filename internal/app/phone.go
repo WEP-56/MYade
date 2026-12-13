@@ -19,6 +19,7 @@ type phoneLink interface {
 	Cancel()
 	Decide(string, bool, bool) error
 	Revoke(string, bool) error
+	SetAccess(string, phone.Access) error
 	Close()
 }
 
@@ -68,7 +69,7 @@ func (a *App) bindPhone(c *ui.Context) {
 				ch <- response{}
 				return
 			}
-			b, ok := a.mobileRead(id)
+			b, ok := a.mobileReadWith(id, phone.Scope(ctx))
 			ch <- response{b, ok}
 		})
 		select {
@@ -83,6 +84,16 @@ func (a *App) bindPhone(c *ui.Context) {
 		p.issue.Set(err.Error())
 		return
 	}
+	link.Handle(func(ctx context.Context, run func() int) int {
+		result := make(chan int, 1)
+		post(func() { result <- run() })
+		select {
+		case n := <-result:
+			return n
+		case <-ctx.Done():
+			return 503
+		}
+	}, a.mobileApply)
 	p.link = link
 	p.sync()
 }
@@ -129,12 +140,48 @@ func (a *App) performPhoneAction(action phoneAction) {
 	if action != p.action.Peek() || p.link == nil {
 		return
 	}
+	if action.Verb == enablePhoneSend || action.Verb == enablePhoneResolve {
+		p.action.Set(phoneAction{})
+		a.setPhoneAccess(action.ID, action.Verb, true)
+		return
+	}
 	if err := p.link.Revoke(action.ID, action.Verb == "删除记录"); err != nil {
 		a.pushToast(err.Error(), "error")
 	} else {
 		a.pushToast("已"+action.Verb, "neutral")
 	}
 	p.action.Set(phoneAction{})
+	p.sync()
+}
+
+const (
+	enablePhoneSend    = "允许发送消息"
+	enablePhoneResolve = "允许审批与回答"
+)
+
+func (a *App) setPhoneAccess(id, op string, enable bool) {
+	p := a.phone
+	if p.link == nil {
+		return
+	}
+	for _, device := range p.link.View().Devices {
+		if id != device.ID || !device.Authorized {
+			continue
+		}
+		scope := device.Access
+		switch op {
+		case enablePhoneSend:
+			scope.SendEnabled = enable
+		case enablePhoneResolve:
+			scope.ResolveEnabled = enable
+		default:
+			return
+		}
+		if err := p.link.SetAccess(id, scope); err != nil {
+			a.pushToast(err.Error(), "warn")
+		}
+		break
+	}
 	p.sync()
 }
 

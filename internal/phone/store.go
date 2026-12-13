@@ -1,5 +1,5 @@
 // Package phone pairs an explicitly approved Android client with this computer.
-// It accepts only a device heartbeat and a narrow read-only mobile projection.
+// Replies and one-off decisions require separate per-device desktop grants.
 // The desktop is the sole authority for issuing and forgetting credentials.
 package phone
 
@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -27,8 +28,10 @@ type persisted struct {
 }
 
 type record struct {
-	ID, Name string
-	Paired   time.Time
+	Access
+	generation uint64
+	ID, Name   string
+	Paired     time.Time
 	// Base64url SHA-256, never the bearer credential. Empty for history-only rows.
 	Trust   string `json:",omitempty"`
 	session string
@@ -88,7 +91,14 @@ func load(path string) (persisted, error) {
 }
 
 func (s *Service) saveLocked() error {
-	b, err := json.Marshal(&s.data)
+	state := s.data
+	state.Devices = slices.Clone(state.Devices)
+	for i := range state.Devices {
+		if state.Devices[i].Trust == "" {
+			state.Devices[i].Access = Access{}
+		}
+	}
+	b, err := json.Marshal(&state)
 	if err != nil {
 		return err
 	}

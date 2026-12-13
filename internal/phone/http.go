@@ -19,7 +19,7 @@ func reply(w http.ResponseWriter, body any) {
 }
 
 // No cookies, browser origins, wildcard CORS, unencrypted HTTP, URL
-// credentials, files, approval RPCs or arbitrary method forwarding.
+// credentials, files, direct agent RPCs or arbitrary method forwarding.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -32,7 +32,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /v1/pair":
 		s.pair(w, r, remote.Addr().String())
 		return
-	case "POST /v1/ping", "POST /v1/disconnect", "GET /v1/snapshot", "GET /v1/chat":
+	case "POST /v1/ping", "POST /v1/disconnect", "GET /v1/snapshot", "GET /v1/chat", "POST /v1/chat/send", "POST /v1/chat/resolve":
 	default:
 		w.WriteHeader(404)
 		return
@@ -64,13 +64,18 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	wasOnline := time.Since(d.seen) < onlineWindow
 	d.seen = time.Now()
-	info := result{Desktop: s.desktop, Version: s.version, Remember: d.Trust != ""}
+	generation := d.generation
+	info := result{Access: d.Access, Desktop: s.desktop, Version: s.version, Remember: d.Trust != ""}
 	if !wasOnline {
 		s.reconcileLocked()
 	}
 	s.mu.Unlock()
 	if !wasOnline {
 		s.changed()
+	}
+	if r.URL.Path == "/v1/chat/send" || r.URL.Path == "/v1/chat/resolve" {
+		s.writeAction(w, r, hash, generation, info.Access)
+		return
 	}
 	if r.URL.Path == "/v1/ping" {
 		reply(w, info)
@@ -86,17 +91,23 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
-	body, found := s.read(ctx, id)
+	body, found := s.read(context.WithValue(ctx, accessKey{}, info.Access), id)
 	if ctx.Err() != nil {
 		w.WriteHeader(503)
 		return
 	}
 	// A revoke can race the desktop snapshot. Check again after the UI hand-off.
 	s.mu.Lock()
-	valid := s.findLocked(hash) != nil
+	current := s.findLocked(hash)
+	revoked := current == nil
+	valid := !revoked && current.generation == generation && current.Access == info.Access
 	s.mu.Unlock()
-	if !valid {
+	if revoked {
 		w.WriteHeader(401)
+		return
+	}
+	if !valid {
+		w.WriteHeader(409)
 		return
 	}
 	if !found {

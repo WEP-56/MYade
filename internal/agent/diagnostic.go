@@ -18,3 +18,10 @@ func diagnostic(text string) string {
 	}
 	return text
 }
+
+// MobileLiteral reports whether a visible request can be shown verbatim
+// without surfacing a credential or a previously masked field. Do not send a
+// redacted or abbreviated prompt and then ask for blind approval.
+func MobileLiteral(text string) bool {
+	return !credential.MatchString(text) && !userinfo.MatchString(text)
+}

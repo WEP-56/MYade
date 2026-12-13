@@ -47,7 +47,7 @@ func (a *App) settingsPhone(t design.Tokens) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
 					ui.Text("手机连接").Style(s.FontWeight(s.Semibold), s.FontSize(14))
-					ui.Text("同一局域网内直连，手机只读查看项目、任务状态和最近对话。").Style(s.FontSize(12), s.TextColor(t.TextSecondary))
+					ui.Text("局域网直连，默认只读。可为每台设备单独开启操作权限。").Style(s.FontSize(12), s.TextColor(t.TextSecondary))
 				})
 				button(t, BtnPrimary, BtnSM, p.start, func() { treeIcon(icons.Plus, 14); ui.Text("连接手机") }).Label("连接手机")
 			})
@@ -96,6 +96,27 @@ func (a *App) settingsPhone(t design.Tokens) {
 							}
 							iconButton(t, BtnGhost, BtnIconSM, icons.Trash2, 14, "删除记录："+d.Name, "删除记录并撤销授权", func() { p.action.Set(phoneAction{d.ID, d.Name, "删除记录"}) })
 						})
+						if d.Authorized {
+							ui.Row().Style(s.Width(s.Fill), s.PaddingLeft(25), s.Align(s.Center), s.Gap(9)).Children(func() {
+								for _, op := range []struct {
+									verb, label string
+									on          bool
+								}{{enablePhoneSend, "发送消息", d.SendEnabled}, {enablePhoneResolve, "审批与回答", d.ResolveEnabled}} {
+									check := ui.NewSignal(op.on)
+									ui.Switch(check, "").Label(op.label + "：" + d.Name).OnChange(func() {
+										// Grant only after explicit confirmation. Revoking it needs
+										// no second click and affects the next queued request too.
+										if check.Peek() {
+											check.Set(false)
+											p.action.Set(phoneAction{d.ID, d.Name, op.verb})
+										} else {
+											a.setPhoneAccess(d.ID, op.verb, false)
+										}
+									})
+									ui.Text(op.label).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MarginRight(12))
+								}
+							})
+						}
 					}
 					if !any {
 						ui.Text(empty).Style(s.FontSize(12), s.TextColor(t.TextMuted))
@@ -142,13 +163,22 @@ func (a *App) phoneDialogs(t design.Tokens) {
 			ui.Text(action.Verb+"？").Style(s.FontSize(17), s.FontWeight(s.Semibold))
 			ui.Text(action.Name).Style(s.FontSize(13), s.SingleLine(true))
 			hint := "立即撤销手机授权，下次连接需重新配对。"
+			style := BtnDanger
+			switch action.Verb {
+			case enablePhoneSend:
+				hint = "这台手机可向可见的空闲会话发送文字并启动任务。仅限支持请求批准或规划模式的会话。完全访问、自动审批或自动编辑仍需在电脑端发送。"
+				style = BtnPrimary
+			case enablePhoneResolve:
+				hint = "这台手机可以查看待审批操作的详细内容、回答问题，并逐项允许或拒绝本次操作。允许后可能执行命令或修改文件，不会授予永久权限。"
+				style = BtnPrimary
+			}
 			if action.Verb == "删除记录" {
 				hint = "同时撤销授权并删除本条配对记录，不影响会话。"
 			}
 			ui.Text(hint).Style(s.TextColor(t.TextSecondary), s.FontSize(12))
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				button(t, BtnGhost, BtnSM, func() { p.action.Set(phoneAction{}) }, func() { ui.Text("取消") }).Label("取消设备操作")
-				button(t, BtnDanger, BtnSM, func() { a.performPhoneAction(action) }, func() { ui.Text(action.Verb) }).Label("确认" + action.Verb)
+				button(t, style, BtnSM, func() { a.performPhoneAction(action) }, func() { ui.Text(action.Verb) }).Label("确认" + action.Verb)
 			})
 		})
 	})
@@ -161,7 +191,7 @@ func (p *phonePane) confirm(t design.Tokens, r phone.Request) {
 		ui.Text(r.Check[:3]+"  "+r.Check[3:]).Style(s.FontSize(26), s.TextColor(t.Accent), s.FontWeight(s.Bold))
 		ui.Text("请核对手机上的 6 位数字和设备名，不一致请拒绝。").Style(s.FontSize(11.5), s.TextColor(t.TextSecondary))
 	})
-	ui.Text("手机可只读查看项目名、会话标题、任务状态和最近对话正文。请只授权你自己的设备。").Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(t.TextSecondary))
+	ui.Text("默认只读：手机可查看项目名、会话标题、任务状态和最近对话正文。其他权限请在设置 → 连接中单独开启。").Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(t.TextSecondary))
 	ui.Checkbox(remember, "保持并记住连接").Label("保持并记住连接")
 	ui.Text("同一局域网且电脑地址不变时自动重连。可在设置 → 连接中撤销。").Style(s.FontSize(11.5), s.TextColor(t.TextMuted))
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {

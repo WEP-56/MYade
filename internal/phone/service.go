@@ -30,6 +30,7 @@ const (
 )
 
 type Device struct {
+	Access
 	ID, Name                    string
 	Paired                      time.Time
 	Trusted, Online, Authorized bool
@@ -50,6 +51,7 @@ type pending struct {
 	reply chan result
 }
 type result struct {
+	Access
 	Token    string `json:"token,omitempty"`
 	Remember bool   `json:"remember"`
 	Desktop  string `json:"desktop"`
@@ -57,6 +59,7 @@ type result struct {
 }
 
 type Service struct {
+	control                controls
 	mu                     sync.Mutex
 	path, desktop, version string
 	data                   persisted
@@ -110,7 +113,7 @@ func (s *Service) View() View {
 		v.Pending = s.pending.Request
 	}
 	for _, d := range s.data.Devices {
-		v.Devices = append(v.Devices, Device{ID: d.ID, Name: d.Name, Paired: d.Paired, Trusted: d.Trust != "", Authorized: d.Trust != "" || d.session != "", Online: time.Since(d.seen) < onlineWindow})
+		v.Devices = append(v.Devices, Device{Access: d.Access, ID: d.ID, Name: d.Name, Paired: d.Paired, Trusted: d.Trust != "", Authorized: d.Trust != "" || d.session != "", Online: time.Since(d.seen) < onlineWindow})
 	}
 	return v
 }
@@ -277,7 +280,7 @@ func (s *Service) Decide(id string, approve, remember bool) error {
 		s.rejectLocked()
 		return errors.New("无法保存配对记录，未授权")
 	}
-	p.reply <- result{token, remember, s.desktop, s.version}
+	p.reply <- result{Token: token, Remember: remember, Desktop: s.desktop, Version: s.version}
 	s.pending = nil
 	return nil
 }
@@ -298,6 +301,8 @@ func (s *Service) revokeLocked(id string, remove bool) error {
 		s.data.Devices = slices.Delete(s.data.Devices, i, i+1)
 	} else {
 		d := &s.data.Devices[i]
+		d.Access = Access{}
+		d.generation++
 		d.Trust = ""
 		d.session = ""
 		d.seen = time.Time{}
@@ -347,6 +352,8 @@ func (s *Service) reconcileLocked() {
 		if d.session != "" {
 			if !d.seen.Add(temporaryWindow).After(now) {
 				d.session = ""
+				d.Access = Access{}
+				d.generation++
 			} else {
 				at(d.seen.Add(temporaryWindow))
 			}
