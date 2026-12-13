@@ -296,12 +296,16 @@ func (d *designSession) load() error {
 	q.Set("theme", theme)
 	entry.RawQuery = q.Encode()
 	dest := entry.String()
+	// Never destroy the native surface in one of its own callbacks.
+	post := d.app.post
 	failed := func() {
-		if d.view.Peek() != view || d.app.closed {
-			return
-		}
-		d.problem.Set("设计面板连接已中断，请重新打开。")
-		d.release()
+		post(func() {
+			if d.view.Peek() != view || d.app.closed {
+				return
+			}
+			d.problem.Set("设计面板连接已中断，请重新打开。")
+			d.release()
+		})
 	}
 	// The local shell is the only top-level document. The Vite preview
 	// runs inside it on a separate origin; never promote it to the shell.
@@ -334,6 +338,14 @@ func (d *designSession) attach(path, text string) error {
 		return errors.New("未添加到会话，请检查当前设计或缩小选区")
 	}
 	path = filepath.Clean(path)
+	if d.host != nil {
+		// A selection from a stale design must not land in the next draft.
+		active := d.host.Active()
+		rel, err := filepath.Rel(active, path)
+		if active == "" || err != nil || !filepath.IsLocal(rel) {
+			return errors.New("设计已切换，请重新选择引用")
+		}
+	}
 	label := filepath.Base(path)
 	if strings.EqualFold(filepath.Ext(path), ".vetd") {
 		path = filepath.Join(path, "design.json")
@@ -341,10 +353,12 @@ func (d *designSession) attach(path, text string) error {
 	if _, err := workspace.ReferenceInfo(p.Path, path); err != nil {
 		return err
 	}
+	note := "已添加到草稿，未发送"
 	if a.activeProjectID() != p.ID {
 		// Preserve the previous composer. A cross-project gallery pick must
 		// never leak a path or selection to an unrelated conversation.
 		a.startNewSession(p.ID)
+		note = "已添加到「" + p.Name + "」的草稿，未发送"
 	}
 	if c := a.activeConversation(); c != nil && c.Archived {
 		return errors.New("请先恢复归档会话")
@@ -361,7 +375,7 @@ func (d *designSession) attach(path, text string) error {
 		a.draft.Set(draft + text)
 	}
 	a.closeLibrary()
-	a.pushToast("已添加到草稿，未发送", "neutral")
+	a.pushToast(note, "neutral")
 	return nil
 }
 

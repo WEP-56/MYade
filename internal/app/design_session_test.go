@@ -71,6 +71,9 @@ func TestDesignNavigation(t *testing.T) {
 		t.Fatal("wrong project revoked")
 	}
 	v.click(t, "打开设计")
+	if d.project.Peek() != first {
+		t.Fatal("MCP entry opened a different workspace")
+	}
 	v.click(t, "Skills")
 	v.click(t, "设计")
 	v.Key(ui.Ctrl, ui.KeyN)
@@ -141,6 +144,39 @@ func TestDesignReferences(t *testing.T) {
 	v.Frame()
 	if d.visible || !a.workspaceOpen.Peek() || a.panelProject().selected.Peek() != "画板 v1.vetd/design.json" {
 		t.Fatal("an individual design source file is still an ordinary file")
+	}
+}
+
+func TestDesignCrossWorkspaceDraft(t *testing.T) {
+	v := extensionTestUI(t)
+	a, d := v.app, v.app.designs
+	first := a.activeProjectID()
+	a.draft.Set("first project draft")
+	root := t.TempDir()
+	second, err := a.importProject("另一个工作区", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "card.vetd")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "design.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v.Frame()
+	v.click(t, "设计")
+	v.click(t, "选择工作区")
+	v.click(t, "选择：另一个工作区")
+	a.post(func() { err = d.attach(path, "#card") })
+	v.Frame()
+	if err != nil || a.activeProjectID() != second.ID || a.draft.Peek() != "#card" || len(a.attachments) != 1 || len(v.host.starts) != 0 {
+		t.Fatalf("wrong destination for cross-project selection: %v", err)
+	}
+	a.post(func() { a.startNewSession(first) })
+	v.Frame()
+	if a.draft.Peek() != "first project draft" || len(a.attachments) != 0 {
+		t.Fatal("design leaked into another project's draft")
 	}
 }
 

@@ -79,7 +79,10 @@ func (l *extensionLibrary) designToolsRow() {
 			}
 			l.row(icons.Frame, "设计画布", "仅限当前工作区打开的设计。独立于 subagent，修改前需确认。", status, nil, func() {
 				button(l.t, BtnSoft, BtnXS, func() { d.grant.Set(id) }, func() { ui.Text(action) }).Label(action + "设计 MCP").Disabled(func() bool { return l.busy.Get() || id == "" })
-				button(l.t, BtnGhost, BtnXS, func() { l.app.extensionTab.Set(designTab) }, func() { ui.Text("打开设计") }).Label("打开设计")
+				button(l.t, BtnGhost, BtnXS, func() {
+					d.selectProject(id)
+					l.app.extensionTab.Set(designTab)
+				}, func() { ui.Text("打开设计") }).Label("打开设计")
 			})
 		})
 	})
