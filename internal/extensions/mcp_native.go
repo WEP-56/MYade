@@ -126,13 +126,19 @@ func (n *mcpNative) add(f mcpFile, table mcpObject) {
 		// Reserve disabled and partially valid names: providers can deep-merge
 		// per-name settings with a launch override even if disabled.
 		n.names[f.provider][strings.ToLower(name)] = true
-		e, err := mcpParseServer(name, table[name])
+		e, err := mcpParseServer(name, mcpConnection(f.provider, table[name]))
 		if errors.Is(err, mcpDisabled) {
 			continue
 		}
 		if err != nil {
-			invalid++
-			continue
+			if e.Type == "stdio" && mcpName.MatchString(name) && strings.ContainsAny(e.Command, "\r\n") {
+				// Never execute or guess a replacement for a damaged path.
+				e = MCPEntry{Name: name, Type: "stdio", Issue: "命令含换行符，请检查原生配置中的路径转义"}
+				n.warnings = append(n.warnings, f.path+"："+name+" · "+e.Issue)
+			} else {
+				invalid++
+				continue
+			}
 		}
 		e.Native, e.Source, e.Project, e.Agents = true, f.path, f.project, []string{f.provider}
 		n.entries = append(n.entries, mcpPreview(e))
@@ -140,6 +146,36 @@ func (n *mcpNative) add(f mcpFile, table mcpObject) {
 	if invalid != 0 {
 		n.warnings = append(n.warnings, fmt.Sprintf("%s：%d 项格式或原生选项不兼容，已跳过", f.path, invalid))
 	}
+}
+
+// Only copy connection details. The destination controls startup time,
+// tool exposure and approvals. Keep rejecting unknown or restrictive options.
+func mcpConnection(provider string, raw any) any {
+	v, ok := raw.(mcpObject)
+	if !ok {
+		return raw
+	}
+	spec := maps.Clone(v)
+	switch provider {
+	case "codex":
+		delete(spec, "startup_timeout_sec")
+		delete(spec, "tool_timeout_sec")
+		tools, ok := spec["tools"].(mcpObject)
+		if ok {
+			for _, item := range tools {
+				opts, ok := item.(mcpObject)
+				if _, mode := opts["approval_mode"].(string); !ok || !mode || len(opts) != 1 {
+					return spec
+				}
+			}
+			delete(spec, "tools")
+		}
+	case "pi":
+		if _, ok := spec["exposure"].(string); ok {
+			delete(spec, "exposure")
+		}
+	}
+	return spec
 }
 
 func (n *mcpNative) warn(f mcpFile, msg string) {

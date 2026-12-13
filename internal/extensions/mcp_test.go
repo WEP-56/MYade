@@ -296,3 +296,51 @@ func TestMCPPasteRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPNativeProviderOptionsAndRouting(t *testing.T) {
+	home, dir, cwd := mcpFixture(t)
+	t.Setenv("MYADE_OPTIONAL_VALUE", "runtime-only")
+	mcpFixtureWrite(t, home, ".codex/config.toml", `
+[mcp_servers.local]
+command="fixture"
+env_vars=["MYADE_OPTIONAL_VALUE","MYADE_ABSENT_F5EC0"]
+startup_timeout_sec=30
+[mcp_servers.browser]
+command="browser"
+[mcp_servers.browser.tools.inspect]
+approval_mode="approve"
+`)
+	mcpFixtureWrite(t, home, ".pi/agent/mcp.json", `{"mcpServers":{
+ "office":{"command":"office","exposure":"direct"},
+ "broken":{"command":"C:\\fixture\runtime\node.exe","exposure":"direct"}
+ }}`)
+	entries, warnings := ListMCP(dir, cwd)
+	if len(entries) != 4 || len(warnings) != 1 || !strings.Contains(warnings[0], "broken") {
+		t.Fatalf("found %d warnings %v", len(entries), warnings)
+	}
+	for _, e := range entries {
+		e.Agents = []string{"claude-code"}
+		if e.Name == "broken" {
+			if e.Issue == "" || e.Command != "" || SaveMCP(dir, e) == nil {
+				t.Fatal("damaged command importable")
+			}
+			continue
+		}
+		if err := SaveMCP(dir, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, err := ActiveMCP(dir, cwd, "claude-code")
+	if err != nil || len(active) != 3 {
+		t.Fatal(len(active), err)
+	}
+	for _, e := range active {
+		if e.Name == "local" && (len(e.Env) != 1 || e.Env["MYADE_OPTIONAL_VALUE"] != "runtime-only") {
+			t.Fatal("optional env forwarding failed")
+		}
+	}
+	b, err := os.ReadFile(MCPPath(dir))
+	if err != nil || strings.Contains(string(b), "runtime-only") {
+		t.Fatal("runtime value persisted")
+	}
+}

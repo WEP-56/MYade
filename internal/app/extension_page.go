@@ -96,6 +96,9 @@ func (a *App) extensionPage(t design.Tokens, tab string) {
 						usageOption(t, usageAgent(ag.ID), func() bool { return l.provider.Get() == ag.ID }, func() { l.provider.Set(ag.ID) })
 					}
 				})
+				if tab == "MCP" {
+					extNote(t, "勾选即保存，下次连接时生效。仅同步可信服务，命令参数、环境变量和请求头会一并复制。审批和工具可见性由目标 Agent 决定。")
+				}
 				ui.Show(l.busy.Get, func() { ui.Text("正在读取或同步配置…").Style(formLabel(t)) })
 				ui.Show(func() bool { return l.problem.Get() != "" }, func() {
 					ui.Text(l.problem).Selectable().Style(s.FontSize(12), s.TextColor(t.StatusDanger), s.MinWidth(0))
@@ -173,7 +176,7 @@ func (l *extensionLibrary) refresh(change func() error, success string) {
 			if err != nil {
 				l.problem.Set(err.Error())
 			} else {
-				if change != nil {
+				if change != nil && (pending != nil || l.tab != "MCP") {
 					// A failed write leaves the reviewed selection and input
 					// in place. Never dismiss an unrelated dialog opened later.
 					if l.dialog.Peek() == pending {

@@ -10,7 +10,7 @@ import (
 	"myade/internal/extensions"
 )
 
-func TestMCPMatrixReviewedRouting(t *testing.T) {
+func TestMCPMatrixDirectRouting(t *testing.T) {
 	v := extensionTestUI(t)
 	v.Resize(960, 760)
 	config := filepath.Join(v.root, ".mcp.json")
@@ -29,20 +29,13 @@ func TestMCPMatrixReviewedRouting(t *testing.T) {
 	}
 	check("Claude Code", true, true)
 	check("Codex", false, false)
-	v.click(t, "sample · Codex")
-	if strings.Contains(strings.Join(v.Texts(), ""), "private-") {
-		t.Fatal("review exposed hidden command arguments or credentials")
-	}
-	v.click(t, "取消配置")
-	check("Codex", false, false)
-	if _, err := os.Stat(extensions.MCPPath(v.root)); !os.IsNotExist(err) {
-		t.Fatal("preview wrote a file")
-	}
 	toggle := func(agent string) {
 		t.Helper()
 		v.click(t, "sample · "+agent)
-		v.click(t, "确认保存")
-		extensionWait(t, v, "已保存 1 项配置")
+		extensionWait(t, v, "已保存 sample")
+		if strings.Contains(strings.Join(v.Texts(), ""), "private-") {
+			t.Fatal("toggle exposed hidden parameters")
+		}
 	}
 	toggle("Codex")
 	check("Claude Code", true, true)

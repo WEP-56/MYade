@@ -28,12 +28,14 @@ type MCPEntry struct {
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
+	EnvVars []string          `json:"env_vars,omitempty"`
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 
 	Agents  []string `json:"-"`
 	Project string   `json:"-"`
 	Native  bool     `json:"-"`
+	Issue   string   `json:"-"`
 	Source  string   `json:"-"`
 	private *MCPEntry
 }
@@ -86,6 +88,16 @@ func mcpCheck(e MCPEntry) error {
 			return errors.New("目标 Agent 不支持此 MCP 传输方式")
 		}
 	}
+	if len(e.EnvVars) > 0 && e.Type != "stdio" {
+		return mcpMalformed
+	}
+	seenVars := map[string]bool{}
+	for _, k := range e.EnvVars {
+		if _, explicit := e.Env[k]; explicit || seenVars[k] || !mcpEnvKey.MatchString(k) {
+			return mcpMalformed
+		}
+		seenVars[k] = true
+	}
 	switch e.Type {
 	case "stdio":
 		if strings.TrimSpace(e.Command) == "" || strings.ContainsAny(e.Command, "\r\n\x00") || e.URL != "" || len(e.Headers) > 0 {
@@ -124,6 +136,9 @@ func mcpCheck(e MCPEntry) error {
 // would silently select a different executable in each one. Keep this check
 // out of paste/discovery: the user chooses the scope after reviewing a draft.
 func mcpCheckManaged(e MCPEntry) error {
+	if e.Issue != "" {
+		return errors.New(e.Issue)
+	}
 	if err := mcpCheck(e); err != nil {
 		return err
 	}
@@ -144,6 +159,7 @@ func mcpPreview(e MCPEntry) MCPEntry {
 	view := e
 	view.private = &e
 	view.Args, view.Env, view.Headers = nil, nil, nil
+	view.EnvVars = nil
 	if u, err := url.Parse(view.URL); err == nil && u.Host != "" {
 		view.URL = u.Scheme + "://" + u.Host
 	} else {
@@ -159,6 +175,7 @@ func MCPForEdit(e MCPEntry) MCPEntry {
 		e = entry
 	}
 	e.Args = slices.Clone(e.Args)
+	e.EnvVars = slices.Clone(e.EnvVars)
 	e.Agents = slices.Clone(e.Agents)
 	e.Env = maps.Clone(e.Env)
 	e.Headers = maps.Clone(e.Headers)
@@ -380,7 +397,7 @@ func DeleteMCP(dir, name, project string) error {
 
 // Expand explicit references only for the selected session. Neither discovery
 // nor saving dereferences variables; remote URLs/commands are always literal.
-func mcpExpand(e MCPEntry) error {
+func mcpExpand(e *MCPEntry) error {
 	var missing bool
 	for _, values := range []map[string]string{e.Env, e.Headers} {
 		for k, v := range values {
@@ -396,7 +413,18 @@ func mcpExpand(e MCPEntry) error {
 	if missing {
 		return fmt.Errorf("MCP「%s」引用了未设置的环境变量", e.Name)
 	}
-	return mcpCheck(e)
+	// Codex env_vars forwards available variables, unlike required ${...}
+	// references. Never persist their resolved values.
+	for _, k := range e.EnvVars {
+		if value, ok := os.LookupEnv(k); ok {
+			if e.Env == nil {
+				e.Env = map[string]string{}
+			}
+			e.Env[k] = value
+		}
+	}
+	e.EnvVars = nil
+	return mcpCheck(*e)
 }
 
 // ActiveMCP is called on session creation, not during catalog/CLI discovery.
@@ -424,7 +452,8 @@ func ActiveMCP(dir, cwd, agentID string) ([]MCPEntry, error) {
 		return nil, nil
 	}
 	native := mcpDiscover(cwd, agentID)
-	for _, e := range active {
+	for i := range active {
+		e := &active[i]
 		if err := native.checkTarget(agentID, e.Name); err != nil {
 			return nil, err
 		}

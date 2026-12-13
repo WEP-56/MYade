@@ -113,12 +113,6 @@ func (l *extensionLibrary) mcpEditor(initial string, editing *extensions.MCPEntr
 }
 
 func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *extensions.MCPEntry) {
-	l.mcpReviewTarget(values, editing, "")
-}
-
-// The matrix only changes the initial draft. All paths still require the
-// same explicit confirmation, target validation and atomic save.
-func (l *extensionLibrary) mcpReviewTarget(values []extensions.MCPEntry, editing *extensions.MCPEntry, toggle string) {
 	t := l.t
 	first := values[0]
 	heading := fmt.Sprintf("预览 %d 项 MCP 配置", len(values))
@@ -133,9 +127,6 @@ func (l *extensionLibrary) mcpReviewTarget(values []extensions.MCPEntry, editing
 					selected.Add(id)
 				}
 			}
-		}
-		if toggle != "" {
-			selected.Toggle(toggle)
 		}
 		scope := ui.NewSignal(first.Project)
 		if first.Native {

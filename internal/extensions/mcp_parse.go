@@ -275,15 +275,7 @@ func mcpParseServer(name string, raw any) (MCPEntry, error) {
 		if err != nil {
 			return e, err
 		}
-		if e.Env == nil {
-			e.Env = map[string]string{}
-		}
-		for _, k := range names {
-			if _, found := e.Env[k]; found {
-				return e, mcpMalformed
-			}
-			e.Env[k] = "${" + k + "}"
-		}
+		e.EnvVars = names
 	}
 	return e, mcpCheck(e)
 }

@@ -96,18 +96,30 @@ func (l *extensionLibrary) mcpMatrixRows(query, id string) []matrixRow {
 		if sources != "" {
 			detail += " · " + sources
 		}
-		var editing *extensions.MCPEntry
-		if !e.Native {
-			editing = &e
+		if e.Issue != "" {
+			label += " · 配置异常"
+			detail = e.Issue + " · " + sources
 		}
 		row := matrixRow{Name: e.Name, Scope: label, Detail: detail, Cells: map[string]matrixCell{},
 			Actions: func() { l.mcpMatrixActions(e, scope) }}
 		for _, ag := range data.Agents {
 			enabled := !e.Native && slices.Contains(e.Agents, ag.ID)
 			native := slices.Contains(g.nativeIDs, ag.ID)
-			toggle := func() { l.mcpReviewTarget([]extensions.MCPEntry{e}, editing, ag.ID) }
+			toggle := func() {
+				next := e
+				if e.Native {
+					next.Agents = []string{ag.ID}
+				} else if i := slices.Index(e.Agents, ag.ID); i >= 0 {
+					next.Agents = slices.Delete(slices.Clone(e.Agents), i, i+1)
+				} else {
+					next.Agents = append(slices.Clone(e.Agents), ag.ID)
+				}
+				l.save(func() error { return extensions.SaveMCP(l.dir, next) }, "已保存 "+e.Name+" · 下次建立连接时应用")
+			}
 			cell := matrixCell{Checked: enabled || native}
 			switch {
+			case e.Issue != "":
+				cell.Hint = e.Issue
 			case enabled:
 				cell.Hint, cell.Click = "取消 MYade 同步", toggle
 				if slices.Contains(blocked, ag.ID) {
@@ -132,6 +144,9 @@ func (l *extensionLibrary) mcpMatrixRows(query, id string) []matrixRow {
 }
 
 func (l *extensionLibrary) mcpMatrixActions(e extensions.MCPEntry, scope string) {
+	if e.Issue != "" {
+		return
+	}
 	t := l.t
 	if e.Native {
 		iconButton(t, BtnGhost, BtnIconSM, icons.Download, 14, "导入 MCP："+e.Name, "查看并导入原生配置", func() {
