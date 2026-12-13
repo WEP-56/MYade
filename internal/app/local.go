@@ -15,11 +15,14 @@ import (
 
 // Local display history is independent of provider-native sessions and credentials.
 type localSnapshot struct {
+	draftPaths    []string            // in-memory only, for explicit reattachments of cached outputs
 	Version       int                 `json:"version"`
 	Projects      []data.Project      `json:"projects"`
 	Conversations []data.Conversation `json:"conversations"`
 }
 type localStore struct {
+	media             *mediastore.Store
+	generated         map[string]data.Attachment
 	path, preferences string
 	pending           chan localBatch
 	done              chan struct{}
@@ -53,6 +56,9 @@ func (l *localStore) run() {
 	for batch := range l.pending {
 		if batch.history != nil {
 			l.err = writeLocal(l.path, batch.history)
+			if l.err == nil {
+				l.collectMedia(batch.history)
+			}
 		}
 		if batch.ui != nil {
 			l.prefErr = writeLocal(l.preferences, batch.ui)
@@ -115,6 +121,9 @@ func (a *App) attachLocal(path string) error {
 	l := &localStore{path: path, preferences: filepath.Join(filepath.Dir(path), "ui-state.json"), pending: make(chan localBatch, 1), done: make(chan struct{})}
 	a.local = l
 	a.media = mediastore.New(filepath.Dir(path))
+	l.media = a.media
+	l.generated = map[string]data.Attachment{}
+	l.collectMedia(&localSnapshot{Conversations: a.convs})
 	go l.run()
 	if err := a.loadPreferences(l.preferences); err != nil {
 		l.preferences = "" // Never overwrite an unknown version, even on quit.
@@ -133,6 +142,23 @@ func (a *App) saveLocal() {
 		// cloned before append can reuse its backing array.
 		c := &state.Conversations[i]
 		c.Messages = a.committedMessages(c)
+	}
+	// The history includes edit tails and every branch, including archives.
+	// Also protect generated files deliberately reattached to a draft/queue.
+	mark := func(files []data.Attachment) {
+		for _, att := range files {
+			state.draftPaths = append(state.draftPaths, att.Path)
+		}
+	}
+	mark(a.attachments)
+	for _, files := range a.attachmentDrafts {
+		mark(files)
+	}
+	for _, q := range a.queued {
+		mark(q.Files)
+	}
+	for _, edit := range a.edits {
+		mark(edit.files)
 	}
 	l.enqueue(localBatch{history: &state})
 }
@@ -164,6 +190,7 @@ func (a *App) Close() error {
 	a.local = nil
 	close(l.pending)
 	<-l.done
+	a.media.Close()
 	return errors.Join(l.err, l.prefErr)
 }
 func writeLocal(path string, state any) error {

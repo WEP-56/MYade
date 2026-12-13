@@ -31,12 +31,13 @@ var (
 // Store belongs to one desktop. The directory is independent of the active
 // workspace and the source agent, so reopening or forking keeps the same bytes.
 type Store struct {
-	dir    string
-	mu     sync.Mutex
-	closed bool
+	dir     string
+	mu      sync.Mutex
+	closed  bool
+	pending map[string]data.Attachment // written but not yet part of a durable history snapshot
 }
 
-func New(dir string) *Store { return &Store{dir: dir} }
+func New(dir string) *Store { return &Store{dir: dir, pending: make(map[string]data.Attachment)} }
 
 // Open only regular files directly inside an authorized directory. Reject
 // symlinks at every component below the trusted base, including the file.
@@ -278,7 +279,20 @@ func (s *Store) save(raw []byte, mime string, index int) (*data.Attachment, erro
 		_ = root.Remove(name)
 		return nil, errors.New("无法写入媒体附件，请检查可用空间")
 	}
+	s.pending[a.Path] = *a
 	return a, nil
+}
+
+// A history snapshot can be coalesced out, or the desktop may close before
+// delivery. Never clean a newly written file based on an older snapshot.
+func (s *Store) Published(refs map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path := range s.pending {
+		if refs[path] {
+			delete(s.pending, path)
+		}
+	}
 }
 
 func (s *Store) Close() {
@@ -287,7 +301,12 @@ func (s *Store) Close() {
 	}
 	s.mu.Lock()
 	s.closed = true
+	pending := s.pending
+	s.pending = nil
 	s.mu.Unlock()
+	for _, a := range pending {
+		s.Remove(a)
+	}
 }
 
 // Turn is a small, bounded admission gate. Raw bytes are consumed on the host
