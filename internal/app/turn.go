@@ -288,21 +288,32 @@ func (a *App) importProject(name, path string) (data.Project, error) {
 			}
 		}
 		if equal {
-			if p.Hidden {
-				// Reconnect the same project ID, including its existing sessions.
-				p.Hidden, p.Expanded, p.Path = false, true, path
-				a.projects[i] = p
-				a.bump(a.projRev)
-				a.saveLocal()
+			if !p.Hidden {
+				return p, nil
 			}
-			return p, nil
+			return a.addValidatedProject(name, path, i, true), nil
 		}
 	}
-	p := data.Project{ID: a.uid("project"), Name: name, Path: path, Expanded: true}
-	a.projects = append(a.projects, p)
-	a.bump(a.projRev)
-	a.saveLocal()
-	return p, nil
+	return a.addValidatedProject(name, path, -1, true), nil
+}
+
+// The ordinary picker and the onboarding batch share ID/reconnection
+// semantics. The latter publishes and persists only one final snapshot.
+func (a *App) addValidatedProject(name, path string, restore int, publish bool) data.Project {
+	var p data.Project
+	if restore >= 0 {
+		p = a.projects[restore]
+		p.Hidden, p.Expanded, p.Path = false, true, path
+		a.projects[restore] = p
+	} else {
+		p = data.Project{ID: a.uid("project"), Name: name, Path: path, Expanded: true}
+		a.projects = append(a.projects, p)
+	}
+	if publish {
+		a.bump(a.projRev)
+		a.saveLocal()
+	}
+	return p
 }
 func (a *App) openRename(kind, id string) {
 	var name string
