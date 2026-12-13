@@ -145,6 +145,10 @@ func forkTurn(source *data.Turn) *data.Turn {
 	for i := range turn.Entries {
 		e := &turn.Entries[i]
 		e.Choices = slices.Clone(e.Choices)
+		if e.Media != nil {
+			media := *e.Media
+			e.Media = &media
+		}
 		if e.Card != nil {
 			card := *e.Card
 			card.Items = slices.Clone(card.Items)

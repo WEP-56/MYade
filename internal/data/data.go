@@ -78,8 +78,9 @@ type PermissionRequest struct {
 type Attachment struct {
 	Restored bool `json:"-"` // Restoring a draft must not automatically decode a local image.
 	ID       string
-	Kind     string // canvas | file | image | reference (workspace path only) | element | terminal
+	Kind     string // canvas | file | image | video (output) | reference (workspace path only) | element | terminal
 	Size     int64  `json:",omitempty"`
+	MIME     string `json:",omitempty"`
 	Path     string
 	Label    string
 	Meta     string

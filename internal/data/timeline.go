@@ -33,6 +33,7 @@ const (
 type EntryKind string
 
 const (
+	EntryMedia    EntryKind = "media"
 	EntryText     EntryKind = "text"
 	EntryActivity EntryKind = "activity"
 	EntryNotice   EntryKind = "notice"
@@ -84,6 +85,7 @@ const (
 // Display text is never a command or a navigation destination. JumpTo is an
 // entry ID within this turn, and request choices carry opaque IDs.
 type TimelineEntry struct {
+	Media          *Attachment `json:",omitempty"` // Output only; never a prompt attachment.
 	Card           *CardDetail `json:",omitempty"`
 	PreviewTarget  string      `json:",omitempty"`
 	StartedAt      time.Time   `json:"-"`
