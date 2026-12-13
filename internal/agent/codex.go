@@ -123,6 +123,9 @@ func (codexDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
 }
 
 func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
+	if c.consult && c.NativeID != "" {
+		return nil, errCodexMismatch
+	}
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	s, err := connectCodex(ctx, c)
@@ -153,10 +156,7 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		args["config"] = overrides
 	}
 	var opened struct {
-		Thread struct {
-			ID        string
-			Ephemeral bool
-		}
+		Thread         codexThreadInfo
 		ApprovalPolicy json.RawMessage
 		Sandbox        struct {
 			Type          string
@@ -164,7 +164,25 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		}
 		Model string
 	}
-	if err = s.rpc.call(ctx, "thread/start", args, &opened); err != nil {
+	if c.NativeID != "" {
+		// As in Paseo, resume by ID only. Never pass a rollout path or replay
+		// history as input, and never replace a failed resume with thread/start.
+		if _, err = s.threadMetadata(ctx, c, true); err != nil {
+			return nil, err
+		}
+		args["threadId"], args["excludeTurns"] = c.NativeID, true
+		// Restored usage can arrive before the resume response. Without
+		// a baseline, don't charge a whole thread to the next local turn.
+		s.turnMu.Lock()
+		s.thread, s.meter.missing = c.NativeID, true
+		s.turnMu.Unlock()
+		if err = s.rpc.call(ctx, "thread/resume", args, &opened); err != nil {
+			return nil, codexThreadError(err)
+		}
+		if err = opened.Thread.verify(c, true); err != nil {
+			return nil, err
+		}
+	} else if err = s.rpc.call(ctx, "thread/start", args, &opened); err != nil {
 		return nil, fmt.Errorf("Codex thread/start: %w", err)
 	}
 	if opened.Thread.ID == "" {
@@ -359,7 +377,7 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 		s.threadModel = settings.Model
 	}
 	s.turnMu.Unlock()
-	s.emit(Event{SteerReady: true})
+	s.emit(Event{SteerReady: true, NativeTurnID: started.Turn.ID})
 	for {
 		select {
 		case <-s.rpc.done:
@@ -439,6 +457,12 @@ func (s *codexSession) handle(m wire) {
 	}
 	s.turnMu.Lock()
 	t := s.turn
+	if t == nil && m.Method == "thread/tokenUsage/updated" && p.ThreadID != "" && p.ThreadID == s.thread {
+		u := p.TokenUsage.Total
+		s.meter.read(tokenReading(u.TotalTokens, u.InputTokens, u.OutputTokens))
+		s.turnMu.Unlock()
+		return
+	}
 	if t == nil || p.ThreadID == "" || p.ThreadID != s.thread || (p.TurnID != "" && t.id != "" && t.id != p.TurnID) {
 		s.turnMu.Unlock()
 		s.rpc.unsupported(m)
