@@ -47,12 +47,14 @@ func (h *Host) newBridge(e *entry, parent string, enabled bool, selection design
 // A bridge belongs to the connection, but approval and the one-call
 // budget are tied to one specific foreground turn. Host.mu protects them.
 type consultation struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	sink   agent.Sink
-	id     string
-	answer chan bool
-	done   chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+	sink    agent.Sink
+	id      string
+	target  string
+	started bool
+	answer  chan bool
+	done    chan struct{}
 }
 
 func (h *Host) beginConsult(ctx context.Context, e *entry, b *desktopBridge, sink agent.Sink) func() {
@@ -113,6 +115,10 @@ func (h *Host) ask(client context.Context, e *entry, b *desktopBridge, q myademc
 		h.mu.Unlock()
 		return "", errors.New("当前不可委派，每轮最多咨询一次")
 	}
+	if h.disabled[e.providerID] || h.disabled[q.Agent] {
+		h.mu.Unlock()
+		return "", errAgentDisabled
+	}
 	target, ok := agent.Lookup(q.Agent)
 	if !ok || (target.ID != agent.Codex && target.ID != agent.Claude) {
 		h.mu.Unlock()
@@ -121,6 +127,7 @@ func (h *Host) ask(client context.Context, e *entry, b *desktopBridge, q myademc
 	cwd := e.cwd
 	id := approvalPrefix + rand.Text()
 	answer := make(chan bool, 1)
+	c.target = target.ID
 	c.id, c.answer, c.done = id, answer, make(chan struct{})
 	h.mu.Unlock()
 	defer close(c.done)
@@ -145,7 +152,13 @@ func (h *Host) ask(client context.Context, e *entry, b *desktopBridge, q myademc
 			return "", errors.New("用户拒绝了本次协作")
 		}
 	}
-	if ctx.Err() != nil || client.Err() != nil {
+	// A switch may change while the approval dialog is open. Serialize the
+	// final grant with SetDisabledAgents, not with the potentially slow worker.
+	h.mu.Lock()
+	blocked := h.disabled[e.providerID] || h.disabled[target.ID] || c.ctx.Err() != nil
+	c.started = !blocked
+	h.mu.Unlock()
+	if blocked || ctx.Err() != nil || client.Err() != nil {
 		return "", errors.New("协作已取消")
 	}
 	workerCtx, stopWorker := context.WithTimeout(ctx, 90*time.Second)

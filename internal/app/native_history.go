@@ -58,7 +58,7 @@ func (a *App) releaseIdleCodex(c *data.Conversation) {
 // Unbound legacy sessions are never guessed or linked by transcript text.
 func (a *App) historySource() *data.Conversation {
 	c := a.activeConversation()
-	if a.closed || a.host == nil || a.readNativeHistory == nil || c == nil || c.Archived || c.BranchPending ||
+	if a.closed || a.host == nil || a.readNativeHistory == nil || c == nil || c.Archived || !a.agentEnabled(c.AgentID) || c.BranchPending ||
 		c.Native.Provider != c.AgentID || c.Native.ID == "" || c.Native.Cwd == "" ||
 		a.projectByID(c.ProjectID).Path != c.Native.Cwd || a.edits[c.ID] != nil ||
 		a.handoffPending() || runningTurnFor(c) != nil || lastMessage(c) == nil {

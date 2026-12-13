@@ -23,7 +23,7 @@ func (a *App) canRetry(id string) bool {
 	c := a.activeConversation()
 	m := lastMessage(c)
 	return a.host != nil && a.editMessage.Get() == "" && m != nil && m.ID == id && m.Role == "user" && !c.Archived &&
-		!a.handoffPending() && m.AgentID == c.AgentID && (m.Content != "" || len(m.Attachments) > 0) && m.Turn != nil && m.Turn.State == data.TurnFailed
+		a.agentEnabled(c.AgentID) && !a.handoffPending() && m.AgentID == c.AgentID && (m.Content != "" || len(m.Attachments) > 0) && m.Turn != nil && m.Turn.State == data.TurnFailed
 }
 
 func (a *App) retryFailed(id string) {

@@ -84,6 +84,20 @@ func (a *App) composer(t design.Tokens) {
 				})
 			}, func() {
 				if a.host != nil {
+					ui.Show(a.composerUnavailable, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(2, 6)).Children(func() {
+							ui.Text(func() string {
+								if a.runningTurn() != nil {
+									return "此 Agent 已停用，本轮仍会完成"
+								}
+								if len(a.enabledAgents()) == 0 {
+									return "启用 Agent 后即可发送消息"
+								}
+								return "此 Agent 已停用，请切换或重新启用"
+							}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.TextColor(t.TextSecondary))
+							button(t, BtnSoft, BtnXS, a.openAgentSettings, func() { ui.Text("管理 Agent") }).Label("管理 Agent")
+						})
+					})
 					ui.Show(a.handoffPending, func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Background(t.AccentSoft), s.Radius(7)).Children(func() {
 							ui.Text(func() string {
@@ -100,6 +114,9 @@ func (a *App) composer(t design.Tokens) {
 								}
 								if a.waitingForModels() {
 									return "正在读取 " + target + " 的模型…"
+								}
+								if a.composerUnavailable() {
+									return "待交接给 " + target + "，暂不能发送"
 								}
 								return "发送时交给 " + target + "，并附上近期对话和工具摘要"
 							}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.TextColor(t.Accent))
@@ -120,6 +137,9 @@ func (a *App) composer(t design.Tokens) {
 				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
 				editor.ObserveInput(observeCaret)
 				editor.Placeholder(func() string {
+					if a.composerUnavailable() {
+						return "可以先写草稿…"
+					}
 					if a.runningTurn() != nil {
 						if a.pendingPrompt() != nil {
 							return "可继续写草稿，待发消息不会被覆盖…"

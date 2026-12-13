@@ -33,6 +33,7 @@ type uiSnapshot struct {
 	CanvasBridge, AutoAttachSelection bool
 	BuiltInMCP                        bool            `json:",omitempty"`
 	DesignMCP                         map[string]bool `json:",omitempty"`
+	DisabledAgents                    map[string]bool `json:",omitempty"`
 	Project, Agent, Model, Effort     string
 	OpenPanes                         map[string]bool
 	Drafts                            map[string]localDraft
@@ -75,8 +76,9 @@ func (a *App) preferencesSnapshot() *uiSnapshot {
 		Version: 1, Appearance: a.appearance.Peek(), FloatingPreview: a.floatingPreview.Peek(),
 		LeftOpen: a.leftOpen.Peek(), LeftWidth: a.leftWidth.Peek(), WorkspaceWidth: a.workspaceWidth.Peek(),
 		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection, BuiltInMCP: ext.BuiltInMCP,
-		DesignMCP: maps.Clone(a.designs.enabled.Peek()),
-		Project:   a.draftProject.Peek(), Agent: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(),
+		DesignMCP:      maps.Clone(a.designs.enabled.Peek()),
+		DisabledAgents: a.disabledAgents(),
+		Project:        a.draftProject.Peek(), Agent: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(),
 		OpenPanes: maps.Clone(a.openPanes), Drafts: a.savedDrafts(),
 	}
 	p.OpenPanes[a.composerKey()] = a.workspaceOpen.Peek()
@@ -218,6 +220,7 @@ func (a *App) loadPreferences(file string) error {
 		}
 	}
 	a.designs.enabled.Set(p.DesignMCP)
+	a.applyDisabledAgents(p.DisabledAgents)
 	if ag := a.agent(p.Agent); ag != nil && ag.Enabled {
 		a.draftAgent.Set(ag.ID)
 		if p.Model != "" {

@@ -175,6 +175,16 @@ func (a *App) Close() error {
 	if a.startupCancel != nil {
 		a.startupCancel()
 	}
+	for _, probe := range a.probes {
+		if probe.cancel != nil {
+			probe.cancel()
+		}
+	}
+	for _, check := range a.installations {
+		if check != nil && check.cancel != nil {
+			check.cancel()
+		}
+	}
 	if a.host != nil {
 		a.host.Close()
 		for i := range a.convs {

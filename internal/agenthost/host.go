@@ -32,6 +32,7 @@ type Host struct {
 	captures   map[*turnCapture]bool // active captures; false after overlapping work
 	mu         sync.Mutex
 	entries    map[string]*entry
+	disabled   map[string]bool
 	closed     bool
 	open       func(context.Context, agent.Provider, string) (agent.Session, error)
 	openWorker func(context.Context, string, string) (agent.Session, error)
@@ -113,6 +114,9 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 	if h.closed {
 		return errors.New("Agent 宿主已关闭")
 	}
+	if h.disabled[r.Provider] {
+		return errAgentDisabled
+	}
 	source := r.From
 	if source == "" {
 		source = r.Provider
@@ -146,8 +150,12 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 		err := h.run(ctx, r, e, p, sink)
 		h.mu.Lock()
 		e.cancel = nil
+		s := h.releaseDisabled(r.ID, e)
 		h.mu.Unlock()
 		cancel()
+		if s != nil {
+			s.Close()
+		}
 		if finish != nil {
 			finish(err)
 		}
@@ -381,7 +389,9 @@ func (h *Host) PrepareSteer(id, text string) func() error {
 	defer h.mu.Unlock()
 	var session agent.SteerableSession
 	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping && !e.opening {
-		session, _ = e.session.(agent.SteerableSession)
+		if !h.disabled[e.providerID] {
+			session, _ = e.session.(agent.SteerableSession)
+		}
 	}
 	if session == nil {
 		return func() error { return errors.New("当前回合无法接收补充消息，请稍后重试") }
@@ -436,6 +446,9 @@ func (h *Host) Close() {
 
 // InspectConfig only stats the provider's known configuration paths.
 func (h *Host) InspectConfig(id, cwd string) agent.ConfigRevision {
+	if h.unavailable(id) {
+		return agent.ConfigRevision{}
+	}
 	return h.mcpRevision(agent.InspectConfig(id, cwd))
 }
 
@@ -445,7 +458,7 @@ func (h *Host) InspectConfig(id, cwd string) agent.ConfigRevision {
 func (h *Host) ReadSessionCommands(ctx context.Context, id string) []agent.Command {
 	h.mu.Lock()
 	e := h.entries[id]
-	if e == nil || e.opening || e.cancel != nil || e.session == nil || !e.session.Alive() {
+	if e == nil || h.disabled[e.providerID] || e.opening || e.cancel != nil || e.session == nil || !e.session.Alive() {
 		h.mu.Unlock()
 		return nil
 	}
@@ -461,6 +474,9 @@ func (h *Host) ReadSessionCommands(ctx context.Context, id string) []agent.Comma
 
 // ReadCatalog is a short-lived metadata request, independent of chat sessions.
 func (h *Host) ReadCatalog(ctx context.Context, id string) (agent.Catalog, error) {
+	if h.unavailable(id) {
+		return agent.Catalog{}, errAgentDisabled
+	}
 	p, ok := agent.Lookup(id)
 	if !ok {
 		return agent.Catalog{}, errors.New("未注册的 Agent")
@@ -504,5 +520,8 @@ func (h *Host) Providers() []ProviderInfo {
 func (h *Host) Resolve(id string) (string, error) { return agent.Resolve(id) }
 
 func (h *Host) Inspect(ctx context.Context, id string) agent.Installation {
+	if h.unavailable(id) {
+		return agent.Installation{Problem: errAgentDisabled.Error()}
+	}
 	return agent.Inspect(ctx, id)
 }

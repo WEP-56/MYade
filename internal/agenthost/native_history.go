@@ -16,6 +16,9 @@ var errHistoryUnavailable = errors.New("无法确认原生历史记录")
 // ReadNativeHistory runs on the selection worker. Like Paseo's history-only
 // resume, this never touches the interactive writer or registers tools.
 func (h *Host) ReadNativeHistory(ctx context.Context, b data.NativeBinding) ([]agent.NativeTurn, error) {
+	if h.unavailable(b.Provider) {
+		return nil, errAgentDisabled
+	}
 	read := agent.HistoryReader(b.Provider)
 	if read == nil || strings.TrimSpace(b.ID) == "" || strings.TrimSpace(b.TurnID) == "" {
 		return nil, errHistoryUnavailable

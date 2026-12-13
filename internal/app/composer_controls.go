@@ -57,6 +57,13 @@ func (a *App) settingsMenu(open *ui.Signal[bool]) *ui.MenuParts {
 }
 
 func (a *App) chooseAgent(id string) {
+	// Cancelling a handoff may return to a disabled provider's history.
+	// Do not enable it implicitly or open a new connection.
+	if !a.agentEnabled(id) {
+		if c := a.activeConversation(); c == nil || id != c.AgentID {
+			return
+		}
+	}
 	if a.settingsLocked() || a.currentComposerConfig().agent == id {
 		return
 	}
@@ -81,6 +88,9 @@ func (a *App) composerHasPermissions() bool {
 }
 
 func (a *App) composerPermissions() []choice {
+	if a.composerUnavailable() {
+		return nil
+	}
 	if a.host == nil {
 		return permissionChoices
 	}
@@ -149,6 +159,9 @@ func (a *App) setComposerPermission(mode data.PermissionMode) {
 }
 
 func (a *App) composerModelChoices() []choice {
+	if a.composerUnavailable() {
+		return nil
+	}
 	if a.host != nil {
 		return a.liveModelChoices()
 	}
@@ -156,6 +169,9 @@ func (a *App) composerModelChoices() []choice {
 }
 
 func (a *App) composerEffortChoices() []choice {
+	if a.composerUnavailable() {
+		return nil
+	}
 	if a.host != nil {
 		return a.liveEffortChoices()
 	}
@@ -295,6 +311,9 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 	}
 	agentID := ui.NewMemo(func() string { return a.currentComposerConfig().agent })
 	menu.Trigger.Style(pickerStyle(t), s.MinWidth(0), s.Justify(s.Start), s.Background(t.Sunken), s.Radius(999)).Label("选择 Agent、模型与思考强度").Tooltip(func() string {
+		if a.composerUnavailable() {
+			return "请选择其他 Agent，或在设置中启用"
+		}
 		cfg := a.currentComposerConfig()
 		ag := a.agent(cfg.agent)
 		if ag == nil {
@@ -314,6 +333,12 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 		})
 		ui.Text(func() string {
 			cfg := a.currentComposerConfig()
+			if a.composerUnavailable() {
+				if ag := a.agent(cfg.agent); ag != nil {
+					return ag.ShortName + " 已停用"
+				}
+				return "未启用 Agent"
+			}
 			name, _ := a.composerLabels()
 			ag := a.agent(cfg.agent)
 			if ag == nil {
@@ -376,9 +401,13 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 			pickerDivider(t)
 			ui.Column().Style(s.Width(s.Percent(37)), s.When(func() bool { return len(a.composerEffortChoices()) <= 1 }, s.Grow(1)), s.MinWidth(0), s.Gap(3)).Children(func() {
 				pickerHeading(t, "模型")
+				ui.Show(a.composerUnavailable, func() {
+					ui.Text("请先选择或启用 Agent").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Padding(5, 8))
+					menu.Item().Style(pickerRowStyle(t), s.TextColor(t.Accent)).Label("前往 Agent 管理").OnClick(a.openAgentSettings).Children(func() { ui.Text("管理 Agent") })
+				})
 				if a.host != nil {
 					ui.Show(func() bool {
-						return a.providers[agentID.Get()].Catalog && (a.modelProbe().problem != "" || a.liveCatalog() == nil)
+						return !a.composerUnavailable() && a.providers[agentID.Get()].Catalog && (a.modelProbe().problem != "" || a.liveCatalog() == nil)
 					}, func() {
 						ui.Text(func() string {
 							probe := a.modelProbe()
@@ -417,7 +446,7 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 					ui.For(choices.Get, func(item choice) string { return item.id }, func(item choice) {
 						pickerItem(t, menu, item.name, item.name, func() bool { return a.currentComposerConfig().model == item.id }, func() { a.setComposerModel(item.id) }, true)
 					})
-					ui.Show(func() bool { return len(choices.Get()) == 0 }, func() { ui.Text("没有匹配的模型").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Padding(8)) })
+					ui.Show(func() bool { return !a.composerUnavailable() && len(choices.Get()) == 0 }, func() { ui.Text("没有匹配的模型").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.Padding(8)) })
 				})
 			})
 			ui.Show(func() bool { return len(a.composerEffortChoices()) > 1 }, func() {
@@ -503,7 +532,7 @@ func (a *App) contextMeter(t design.Tokens) {
 func (a *App) composerSend(t design.Tokens) {
 	stop := func() bool {
 		turn := a.runningTurn()
-		return turn != nil && (turn.Stopping || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0))
+		return turn != nil && (turn.Stopping || a.composerUnavailable() || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0))
 	}
 	label := func() string {
 		switch {
@@ -560,6 +589,9 @@ func (a *App) composerSend(t design.Tokens) {
 			return "Enter 提交 · Shift+Enter 换行"
 		}
 	}).Disabled(func() bool {
+		if !stop() && a.composerUnavailable() {
+			return true
+		}
 		if a.activeConv.Get() == "" {
 			return !a.canCreateSession()
 		}

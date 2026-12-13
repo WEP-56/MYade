@@ -221,6 +221,7 @@ func (a *App) convByID(id string) *data.Conversation {
 	return nil
 }
 func (a *App) enabledAgents() []data.Agent {
+	a.agentRev.Get()
 	var out []data.Agent
 	for _, ag := range a.agents {
 		if ag.Enabled {

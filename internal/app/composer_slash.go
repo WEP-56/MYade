@@ -109,7 +109,7 @@ func (a *App) commandSuggestions(t design.Tokens, editor func() *ui.TextAreaElem
 	waiting := ui.NewSignal(false)
 	type scope struct{ agent, id string }
 	ui.Watch(func() scope {
-		if !show() {
+		if !show() || a.composerUnavailable() {
 			return scope{}
 		}
 		t := active.Get()

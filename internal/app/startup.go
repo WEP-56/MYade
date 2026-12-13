@@ -22,10 +22,13 @@ func (a *App) startAgentSync() {
 	a.startupCancel = cancel
 	ids := make([]string, 0, len(a.agents))
 	for _, ag := range a.agents {
-		ids = append(ids, ag.ID)
+		if ag.Enabled {
+			ids = append(ids, ag.ID)
+		}
 	}
 	id := a.draftAgent.Peek()
-	preload := a.providers[id].Catalog
+	selected := a.agent(id)
+	preload := !a.setupPending && selected != nil && selected.Enabled && a.providers[id].Catalog
 	project := ui.Untrack(a.activeProject)
 	inspect := a.inspectLocalAgent
 	post := a.post
@@ -47,7 +50,9 @@ func (a *App) startAgentSync() {
 				return
 			}
 			for i, id := range ids {
-				a.installations[id] = &inspectionState{result: results[i]}
+				if a.agentEnabled(id) {
+					a.installations[id] = &inspectionState{result: results[i]}
+				}
 			}
 			a.bump(a.agentRev)
 			if preload {

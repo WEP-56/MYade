@@ -25,7 +25,7 @@ func (a *App) pendingPrompt() *queuedPrompt {
 
 func (a *App) queueDraft(c *data.Conversation) {
 	t := runningTurnFor(c)
-	if t == nil || t.Stopping || t.SendingSteer != "" || (strings.TrimSpace(a.draft.Peek()) == "" && len(a.attachments) == 0) {
+	if t == nil || !a.agentEnabled(c.AgentID) || t.Stopping || t.SendingSteer != "" || (strings.TrimSpace(a.draft.Peek()) == "" && len(a.attachments) == 0) {
 		return
 	}
 	if a.queued[c.ID] != nil {
@@ -61,7 +61,7 @@ func (a *App) withdrawPrompt(q *queuedPrompt) {
 func (a *App) queueTurn(q *queuedPrompt) *data.Turn {
 	c := a.activeConversation()
 	t := runningTurnFor(c)
-	if t == nil || t.Stopping || q == nil || a.queued[c.ID] != q || lastMessage(c).ID != q.turn {
+	if t == nil || !a.agentEnabled(c.AgentID) || t.Stopping || q == nil || a.queued[c.ID] != q || lastMessage(c).ID != q.turn {
 		return nil
 	}
 	return t
@@ -117,7 +117,7 @@ func (a *App) settleQueue(c *data.Conversation, row *data.Message) {
 			a.queued[c.ID] = &queuedPrompt{localDraft: q.localDraft}
 		}
 	}()
-	if row.Turn.State != data.TurnDone || row.Unsent || a.closed || c.Archived || a.edits[c.ID] != nil {
+	if row.Turn.State != data.TurnDone || !a.agentEnabled(c.AgentID) || row.Unsent || a.closed || c.Archived || a.edits[c.ID] != nil {
 		return
 	}
 	if _, switching := a.handoffs[c.ID]; switching {

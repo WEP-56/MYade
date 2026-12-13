@@ -100,7 +100,7 @@ func (a *App) startNewSession(projectID string) {
 	}
 }
 func (a *App) changeDraftAgent(id string) {
-	if a.activeConv.Peek() != "" || a.draftAgent.Peek() == id {
+	if !a.agentEnabled(id) || a.activeConv.Peek() != "" || a.draftAgent.Peek() == id {
 		return
 	}
 	a.draftAgent.Set(id)
@@ -115,8 +115,7 @@ func (a *App) canCreateSession() bool {
 	if a.host != nil && a.waitingForModels() {
 		return false
 	}
-	ag := a.agent(a.draftAgent.Get())
-	return a.projectByID(a.draftProject.Get()).ID != "" && ag != nil && ag.Enabled && (a.host == nil || strings.TrimSpace(a.draft.Get()) != "" || len(a.attachmentList()) > 0)
+	return a.projectByID(a.draftProject.Get()).ID != "" && a.agentEnabled(a.draftAgent.Get()) && (a.host == nil || strings.TrimSpace(a.draft.Get()) != "" || len(a.attachmentList()) > 0)
 }
 func (a *App) createSession() {
 	if a.activeConv.Peek() != "" || !a.canCreateSession() {
@@ -169,6 +168,9 @@ func (a *App) submit() {
 }
 
 func (a *App) submitDraft() bool {
+	if a.composerUnavailable() {
+		return false // The composer already explains how to re-enable the provider.
+	}
 	if a.activeConv.Peek() == "" {
 		a.createSession()
 		return a.activeConv.Peek() != ""

@@ -9,6 +9,7 @@ import (
 // One result per provider. The catalog is read from a neutral directory;
 // retain separate workspace fingerprints to avoid probing on each switch.
 type modelProbeState struct {
+	cancel   context.CancelFunc
 	loading  bool
 	problem  string
 	catalog  *agent.Catalog
@@ -35,9 +36,15 @@ type catalogResult struct {
 // ticker, watcher or background provider rotation. A second save during
 // discovery gets one follow-up within the same deadline, never a retry loop.
 func checkCatalog(ctx context.Context, host conversationHost, id, cwd string, cached agent.ConfigRevision) catalogResult {
+	if err := ctx.Err(); err != nil {
+		return catalogResult{err: err}
+	}
 	current := host.InspectConfig(id, cwd)
 	if cached.User != [32]byte{} && !configChanged(cached, current) {
 		return catalogResult{revision: current}
+	}
+	if err := ctx.Err(); err != nil {
+		return catalogResult{err: err}
 	}
 	cat, err := host.ReadCatalog(ctx, id)
 	if ctx.Err() == nil {

@@ -51,7 +51,7 @@ func (a *App) probeModels() { a.probeCatalog(false) }
 func (a *App) probeCatalog(forCommands bool) {
 	id := a.currentComposerConfig().agent
 	probe := a.probes[id]
-	if a.host == nil || !a.providers[id].Catalog || probe.loading || a.closed {
+	if a.host == nil || !a.agentEnabled(id) || !a.providers[id].Catalog || probe.loading || a.closed {
 		return
 	}
 	host := a.host
@@ -62,6 +62,8 @@ func (a *App) probeCatalog(forCommands bool) {
 	if probe.catalog != nil && probe.problem == "" && !(forCommands && id == agent.Antigravity && probe.catalog.Commands == nil) {
 		cached = probe.revision(project.ID)
 	}
+	probeCtx, stopProbe := context.WithCancel(context.Background())
+	probe.cancel = stopProbe
 	probe.loading, probe.problem = true, ""
 	a.probes[id] = probe
 	a.bump(a.convRev)
@@ -73,11 +75,12 @@ func (a *App) probeCatalog(forCommands bool) {
 			// the desktop's initial startup wait or other agents' budgets.
 			timeout = 20 * time.Second
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(probeCtx, timeout)
 		defer cancel()
 		result := checkCatalog(ctx, host, id, project.Path, cached)
 		post(func() {
-			if a.closed {
+			defer stopProbe()
+			if a.closed || probeCtx.Err() != nil {
 				return
 			}
 			a.applyCatalog(id, project.ID, result)
@@ -86,7 +89,11 @@ func (a *App) probeCatalog(forCommands bool) {
 }
 
 func (a *App) applyCatalog(id, project string, result catalogResult) {
+	if !a.agentEnabled(id) {
+		return
+	}
 	state := a.probes[id]
+	state.cancel = nil
 	state.loading, state.problem = false, ""
 	defer a.bump(a.convRev)
 	cat := result.catalog
@@ -180,6 +187,9 @@ func reconcileCatalog(c *data.Conversation, cat *agent.Catalog) {
 }
 
 func (a *App) liveCatalog() *agent.Catalog {
+	if a.composerUnavailable() {
+		return nil
+	}
 	a.convRev.Get()
 	if c := a.catalogs[a.activeConv.Get()]; c != nil && !a.handoffPending() {
 		// The session's skills/list can succeed independently of model/list.
@@ -198,6 +208,7 @@ func (a *App) liveCatalog() *agent.Catalog {
 
 type conversationHost interface {
 	Providers() []agenthost.ProviderInfo
+	SetDisabledAgents(map[string]bool)
 	Inspect(context.Context, string) agent.Installation
 	InspectConfig(string, string) agent.ConfigRevision
 	ReadCatalog(context.Context, string) (agent.Catalog, error)
@@ -262,6 +273,15 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
+	id := c.ID
+	next, switching := a.handoffs[id]
+	if !switching {
+		next = composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
+	}
+	if !a.agentEnabled(next.agent) {
+		a.pushToast("请先在设置的 Agent 管理中启用该 Agent", "warn")
+		return false
+	}
 	if a.readingNativeHistory(c.ID) {
 		a.pushToast("正在同步 "+a.agentName(c.AgentID)+" 历史，请稍后再发送", "neutral")
 		return false
@@ -282,11 +302,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if !ok {
 		return false
 	}
-	id, messageID, started := c.ID, m.ID, time.Now()
-	next, switching := a.handoffs[id]
-	if !switching {
-		next = composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
-	}
+	messageID, started := m.ID, time.Now()
 	if !switching && a.edits[id] == nil && c.Native.ID != "" && c.Native == a.historyBusy[id] {
 		a.pushToast("请等外部任务结束，刷新历史后再发送", "warn")
 		return false
@@ -489,6 +505,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				a.recordUsage(conv, next.agent, started, recorded, models)
 			}
 			if !row.Unsent && configChanged(revision, a.probes[next.agent].revision(project)) {
+				delete(a.catalogs, id)
+			}
+			if !a.agentEnabled(conv.AgentID) {
 				delete(a.catalogs, id)
 			}
 			a.settleQueue(conv, row)
@@ -741,6 +760,10 @@ func (a *App) respondTurn(message, request, option string) {
 	h := a.host
 	send := func() error { return h.Respond(id, request, option) }
 	if entry.FollowUp != "" {
+		if !a.agentEnabled(c.AgentID) {
+			a.pushToast("请先启用此 Agent", "warn")
+			return
+		}
 		if a.handoffPending() {
 			a.pushToast("请先取消交接，再回答原 Agent", "warn")
 			return
@@ -807,6 +830,9 @@ func (a *App) respondTurn(message, request, option string) {
 // Keep the entry at the insertion point even when more output arrives before
 // the acknowledgement. Never take a draft from a different conversation.
 func (a *App) steerLive(c *data.Conversation, draft string) {
+	if !a.agentEnabled(c.AgentID) {
+		return
+	}
 	text := strings.TrimSpace(draft)
 	m := lastMessage(c)
 	id, message, entry := c.ID, m.ID, a.uid("steer")

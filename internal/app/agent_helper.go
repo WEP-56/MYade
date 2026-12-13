@@ -11,24 +11,27 @@ import (
 )
 
 type inspectionState struct {
+	cancel  context.CancelFunc
 	running bool
 	result  agent.Installation
 }
 
 func (a *App) inspectAgent(id string) {
-	if a.host == nil || a.closed {
+	if a.host == nil || a.closed || !a.agentEnabled(id) {
 		return
 	}
 	if state := a.installations[id]; state != nil && state.running {
 		return
 	}
-	a.installations[id] = &inspectionState{running: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.installations[id] = &inspectionState{running: true, cancel: cancel}
 	a.bump(a.agentRev)
-	post := a.post
+	post, inspect := a.post, a.inspectLocalAgent
 	go func() {
-		result := a.inspectLocalAgent(context.Background(), id)
+		result := inspect(ctx, id)
 		post(func() {
-			if a.closed {
+			defer cancel()
+			if a.closed || ctx.Err() != nil || !a.agentEnabled(id) {
 				return
 			}
 			a.installations[id] = &inspectionState{result: result}
@@ -43,7 +46,7 @@ func (a *App) agentInstallations(t design.Tokens) {
 		return
 	}
 	c := ui.Current()
-	ui.Text("检查本机程序和版本，不验证登录。安装和更新请按官方指南操作。").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MinWidth(0))
+	ui.Text("停用后不再检查或启动该 Agent。当前任务会继续完成，历史和本机配置保留。").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MinWidth(0))
 	for _, p := range a.host.Providers() {
 		ag := a.agent(p.ID)
 		if ag == nil {
@@ -54,10 +57,20 @@ func (a *App) agentInstallations(t design.Tokens) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				agentIcon(ag.Icon, ag.Color, 22)
 				ui.Text(p.Name).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))
-				button(t, BtnSoft, BtnXS, func() { a.inspectAgent(p.ID) }, func() { ui.Text("检查本机") }).Label("检查 " + p.Name).Disabled(func() bool { x := state(); return x != nil && x.running })
+				button(t, BtnSoft, BtnXS, func() { a.inspectAgent(p.ID) }, func() { ui.Text("检查本机") }).Label("检查 " + p.Name).Disabled(func() bool { x := state(); return !a.agentEnabled(p.ID) || x != nil && x.running })
+				enabled := ui.NewSignal(ag.Enabled)
+				ui.Watch(func() bool { return a.agentEnabled(p.ID) }, func(on, _ bool) { enabled.Set(on) })
+				ui.Switch(enabled, "").Label("启用 " + p.Name).OnChange(func() {
+					selected := a.enabledAgentSet()
+					selected[p.ID] = enabled.Peek()
+					a.setEnabledAgents(selected)
+				})
 			})
 			ui.Text(func() string {
 				x := state()
+				if !a.agentEnabled(p.ID) {
+					return "已停用"
+				}
 				if x == nil {
 					return "未检查"
 				}
