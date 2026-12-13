@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -57,7 +58,7 @@ func (l *extensionLibrary) mcpRow(e extensions.MCPEntry) {
 	}
 	hint, icon := e.Command, icons.SquareTerminal
 	if e.URL != "" {
-		hint, icon = e.URL, icons.Globe
+		hint, icon = mcpOrigin(e.URL), icons.Globe
 	}
 	if e.Source != "" {
 		hint += " · " + e.Source
@@ -80,6 +81,15 @@ func (l *extensionLibrary) mcpRow(e extensions.MCPEntry) {
 			})
 		}).Disabled(l.busy.Get)
 	})
+}
+
+// A pasted address can contain confidential path segments or query values.
+// Only the explicit editor shows the complete original URL.
+func mcpOrigin(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return "远程服务"
 }
 
 func mcpJSON(e extensions.MCPEntry) string {
@@ -162,7 +172,7 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 			for _, e := range values {
 				dest := e.Command
 				if e.URL != "" {
-					dest = e.URL
+					dest = mcpOrigin(e.URL)
 				}
 				ui.Text(e.Name+"  ·  "+strings.ToUpper(e.Type)+"  ·  "+dest).Style(s.MinWidth(0), s.NoShrink(true), s.FontSize(12), s.SingleLine(true), s.TextColor(t.TextSecondary)).Tooltip(dest)
 			}
@@ -177,6 +187,13 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 			} else {
 				button(t, BtnGhost, BtnXS, func() { l.mcpEditor(mcpJSON(first), editing) }, func() { treeIcon(icons.Pencil, 13); ui.Text("显示并编辑 JSON（可能含密钥）") }).Label("显示并编辑 JSON")
 			}
+		} else {
+			button(t, BtnGhost, BtnXS, func() {
+				b, err := json.MarshalIndent(values, "", "  ")
+				if err == nil {
+					l.mcpEditor(string(b), nil)
+				}
+			}, func() { treeIcon(icons.Pencil, 13); ui.Text("显示并编辑全部 JSON（可能含密钥）") }).Label("显示并编辑全部 JSON")
 		}
 		if editing == nil {
 			l.scopePicker(scope)

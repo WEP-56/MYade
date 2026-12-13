@@ -128,6 +128,7 @@ func (a *App) extensionPage(t design.Tokens, tab string) {
 				ui.Text(d.title).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(d.title)
 				iconButton(t, BtnGhost, BtnIconSM, icons.X, 13, "关闭配置", "关闭", l.dismiss)
 			})
+			ui.Show(func() bool { return l.problem.Get() != "" && !l.busy.Get() }, func() { ui.Text(l.problem).Style(s.FontSize(12), s.TextColor(t.StatusDanger), s.MinWidth(0)) })
 			d.body()
 		})
 		if l.dir != "" {
@@ -143,6 +144,7 @@ func (l *extensionLibrary) refresh(change func() error, success string) {
 	l.busy.Set(true)
 	l.problem.Set("")
 	l.notice.Set("")
+	pending := l.dialog.Peek()
 	post := l.app.post
 	go func() {
 		var err error
@@ -171,6 +173,15 @@ func (l *extensionLibrary) refresh(change func() error, success string) {
 			if err != nil {
 				l.problem.Set(err.Error())
 			} else {
+				if change != nil {
+					// A failed write leaves the reviewed selection and input
+					// in place. Never dismiss an unrelated dialog opened later.
+					if l.dialog.Peek() == pending {
+						l.dismiss()
+					}
+					l.query.Set("")
+					l.provider.Set("")
+				}
 				l.notice.Set(success)
 			}
 			l.busy.Set(false)
@@ -181,6 +192,7 @@ func (l *extensionLibrary) refresh(change func() error, success string) {
 
 func (l *extensionLibrary) dismiss() { l.dialog.Set(nil) }
 func (l *extensionLibrary) modal(title string, body func()) {
+	l.problem.Set("")
 	l.dialog.Set(&extensionDialog{title, body})
 }
 func extNote(t design.Tokens, text string) {
@@ -191,7 +203,14 @@ func (l *extensionLibrary) actions(label string, variant BtnVariant, confirm fun
 	var action ui.Element
 	ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 		button(l.t, BtnGhost, BtnSM, l.dismiss, func() { ui.Text("取消") }).Label("取消配置")
-		action = button(l.t, variant, BtnSM, confirm, func() { ui.Text(label) }).Label(label).Style(s.Disabled(s.Opacity(.45)))
+		action = button(l.t, variant, BtnSM, confirm, func() {
+			ui.Text(func() string {
+				if l.busy.Get() {
+					return "处理中…"
+				}
+				return label
+			})
+		}).Label(label).Disabled(l.busy.Get).Style(s.Disabled(s.Opacity(.45)))
 	})
 	return action
 }
@@ -200,9 +219,6 @@ func (l *extensionLibrary) save(change func() error, success string) {
 	if l.busy.Peek() {
 		return
 	}
-	l.dismiss()
-	l.query.Set("")
-	l.provider.Set("")
 	l.refresh(change, success)
 }
 

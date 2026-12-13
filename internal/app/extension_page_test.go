@@ -171,3 +171,35 @@ func TestExtensionNativeReview(t *testing.T) {
 		t.Fatal("native config changed")
 	}
 }
+
+func TestExtensionReviewKeepsFailedDraft(t *testing.T) {
+	v := extensionTestUI(t)
+	if err := os.WriteFile(filepath.Join(v.root, ".mcp.json"), []byte(`{"mcpServers":{"duplicate":{"command":"node"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v.click(t, "MCP")
+	extensionWait(t, v, "duplicate")
+	v.click(t, "添加 MCP 服务")
+	if err := v.Focus("MCP 配置正文"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type(`{"name":"duplicate","type":"http","url":"https://example.org/redacted-path?token=hidden-query"}`)
+	v.Frame()
+	v.click(t, "预览配置")
+	if info := strings.Join(v.Texts(), " "); strings.Contains(info, "hidden-query") || strings.Contains(info, "redacted-path") {
+		t.Fatal("URL details leaked in preview")
+	}
+	v.click(t, "仅当前项目")
+	v.click(t, "Claude")
+	v.click(t, "确认保存")
+	extensionWait(t, v, "claude-code 已存在原生 MCP「duplicate」，请换名或取消该目标")
+	v.visible(t, "确认保存", true)
+	v.click(t, "Claude")
+	v.click(t, "Codex")
+	v.click(t, "确认保存")
+	extensionWait(t, v, "MYade 管理 · 1")
+	servers, err := extensions.ActiveMCP(v.root, v.root, "codex")
+	if err != nil || len(servers) != 1 || !strings.Contains(servers[0].URL, "hidden-query") {
+		t.Fatal("retry lost URL details", err)
+	}
+}
