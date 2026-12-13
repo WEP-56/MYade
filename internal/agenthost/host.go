@@ -13,6 +13,7 @@ import (
 )
 
 type Host struct {
+	mcpSettings
 	captures map[*turnCapture]bool // active captures; false after overlapping work
 	mu       sync.Mutex
 	entries  map[string]*entry
@@ -27,7 +28,7 @@ type entry struct {
 	stopping, opening bool
 }
 
-func NewHost() *Host { return &Host{entries: map[string]*entry{}, open: openSession} }
+func NewHost() *Host { return &Host{entries: map[string]*entry{}} }
 
 // Start runs one turn at a time per conversation. It owns the connection;
 // the UI does not see native IDs or RPC, and callbacks run off the UI thread.
@@ -50,9 +51,15 @@ type TurnRequest struct {
 	Diff                          func(*workspace.TurnDiff) // delivered by the prompt worker before finish
 }
 
-func openSession(ctx context.Context, p agent.Provider, cwd string) (agent.Session, error) {
+func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string) (agent.Session, error) {
+	if h.open != nil {
+		return h.open(ctx, p, cwd)
+	}
 	cfg, err := agent.ConfigFromEnv(p.ID, cwd)
 	if err != nil {
+		return nil, err
+	}
+	if err := h.appendManaged(p.ID, &cfg); err != nil {
 		return nil, err
 	}
 	return p.Driver.Open(ctx, cfg)
@@ -117,7 +124,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	open := e.opening
 	h.mu.Unlock()
 	if open {
-		candidate, err := h.open(ctx, p, r.Cwd)
+		candidate, err := h.openSession(ctx, p, r.Cwd)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -266,7 +273,7 @@ func (h *Host) Close() {
 
 // InspectConfig only stats the provider's known configuration paths.
 func (h *Host) InspectConfig(id, cwd string) agent.ConfigRevision {
-	return agent.InspectConfig(id, cwd)
+	return h.mcpRevision(agent.InspectConfig(id, cwd))
 }
 
 // ReadSessionCommands only consults an existing idle session. An ACP
