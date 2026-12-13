@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -21,12 +22,25 @@ type designBindingKey struct{}
 // WithDesignBinding pins calls to the renderer selection at turn start.
 // The binding is local to MYade; it is never an MCP argument.
 func WithDesignBinding(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, designBindingKey{}, id)
+	var binding atomic.Value
+	binding.Store(id)
+	return context.WithValue(ctx, designBindingKey{}, &binding)
 }
 
 func DesignBinding(ctx context.Context) string {
-	id, _ := ctx.Value(designBindingKey{}).(string)
-	return id
+	if b, ok := ctx.Value(designBindingKey{}).(*atomic.Value); ok {
+		return b.Load().(string)
+	}
+	return ""
+}
+
+// SetCreatedDesignBinding is a local receipt for a successful vetd_create.
+// Only the host that selected the new document may advance the initiating
+// call's binding. A renderer response or MCP argument cannot set it.
+func SetCreatedDesignBinding(ctx context.Context, id string) {
+	if b, ok := ctx.Value(designBindingKey{}).(*atomic.Value); ok && id != "" {
+		b.Store(id)
+	}
 }
 
 // Only upstream tools for which MYade has a desktop policy are exposed.

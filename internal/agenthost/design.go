@@ -167,5 +167,16 @@ func (h *Host) callDesign(client context.Context, e *entry, b *desktopBridge, q 
 	// accommodate the approval window and transport overhead.
 	callCtx, cancelCall := context.WithTimeout(myademcp.WithDesignBinding(ctx, binding), 5*time.Minute)
 	defer cancelCall()
-	return d.CallDesignTool(callCtx, cwd, q.Name, q.Arguments)
+	result, err := d.CallDesignTool(callCtx, cwd, q.Name, q.Arguments)
+	// Every selection change, including create, revokes all older grants.
+	// Only the connection that actually created this design may continue
+	// in the same turn, and only with the receipt issued by the host.
+	if next := myademcp.DesignBinding(callCtx); err == nil && q.Name == "vetd_create" && next != binding {
+		h.mu.Lock()
+		if e.bridge == b && e.design == c && c.ctx.Err() == nil {
+			b.selection.binding, e.selection.binding = next, next
+		}
+		h.mu.Unlock()
+	}
+	return result, err
 }
