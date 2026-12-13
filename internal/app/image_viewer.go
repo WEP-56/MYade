@@ -23,17 +23,18 @@ import (
 // Only the selected item owns a full bitmap. A file tab supplies an already
 // decoded image, never a path to reopen outside its workspace.
 type imageGallery struct {
-	items []data.Attachment
-	start int
-	file  *ui.Bitmap
-	input bool
-	page  *ui.Signal[int]
-	ready *ui.Bitmap
+	items  []data.Attachment
+	start  int
+	file   *ui.Bitmap
+	raster []byte // The exact workspace preview. Never reread a path on Send.
+	input  bool
+	page   *ui.Signal[int]
+	ready  *ui.Bitmap
 }
 
-func (a *App) openImageViewer(name string, img *ui.Bitmap) {
+func (a *App) openImageViewer(name string, img *ui.Bitmap, raster []byte) {
 	if img != nil {
-		a.imageViewer.Set(&imageGallery{page: ui.NewSignal(0), file: img, items: []data.Attachment{{Label: name}}})
+		a.imageViewer.Set(&imageGallery{page: ui.NewSignal(0), file: img, raster: raster, items: []data.Attachment{{Label: name}}})
 	}
 }
 
@@ -118,7 +119,7 @@ func (a *App) loadChatImage(att data.Attachment, input bool, edge int) *ui.Async
 // Move the real composer into the image dialog; a preview never edits a draft.
 func (a *App) viewingChatImage() bool {
 	g := a.imageViewer.Get()
-	return g != nil && g.file == nil
+	return g != nil && (g.file == nil || len(g.raster) != 0)
 }
 
 func (a *App) submitImage(g *imageGallery) {
@@ -129,7 +130,13 @@ func (a *App) submitImage(g *imageGallery) {
 	att := g.items[g.page.Peek()]
 	before := len(a.attachments)
 	if !slices.ContainsFunc(a.attachments, func(f data.Attachment) bool { return f.Kind == "image" && f.Path == att.Path }) {
-		if g.input {
+		if len(g.raster) != 0 {
+			if err := a.attachBitmap(g.raster); err != nil {
+				a.pushToast("未添加图片："+err.Error(), "warn")
+				return
+			}
+			a.attachments[before].Label = att.Label
+		} else if g.input {
 			if !a.addAttachment(data.Attachment{Kind: "file", Path: att.Path, Label: att.Label}) {
 				return
 			}
@@ -209,7 +216,7 @@ func (a *App) imageViewerDialog(_ design.Tokens) {
 									if g.input {
 										ok = a.openLocalImageInFiles(att.Path)
 									} else {
-										ok = a.openChatImageInFiles(att.Label, img)
+										ok = a.openChatImageInFiles(att.Label, img, att.ID)
 									}
 									if ok {
 										closeView()
@@ -227,7 +234,7 @@ func (a *App) imageViewerDialog(_ design.Tokens) {
 					ui.Loading(func() { render(nil, true) }, func() { ui.DynamicOn(full.Get, func(img *ui.Bitmap) { render(img, false) }) })
 				})
 			})
-			if g.file == nil {
+			if g.file == nil || len(g.raster) != 0 {
 				ui.Row().Style(s.AlignSelf(s.Center), s.Background(t.Surface), s.Radius(12), s.Gap(5), s.Padding(4, 10), s.Align(s.Center)).Children(func() {
 					treeIcon(icons.Paperclip, 12)
 					ui.Text(func() string { return "发送时引用 · " + g.items[g.page.Get()].Label }).Style(s.FontSize(11.5), s.TextColor(t.TextSecondary), s.SingleLine(true))

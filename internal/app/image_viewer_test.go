@@ -159,3 +159,39 @@ func TestImageViewerExistingInput(t *testing.T) {
 	run.finish(nil)
 	v.Frame()
 }
+
+func TestImageViewerFileSnapshot(t *testing.T) {
+	root := t.TempDir()
+	raw := fileTestPNG(t, 240, 135)
+	path := filepath.Join(root, "sample.png")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	v := newLiveTestUI(t, root)
+	defer v.Close()
+	run := v.send(t, "项目图片")
+	run.finish(nil)
+	v.Frame()
+	v.app.workspaceWidth.Set(650)
+	v.click(t, "展开右侧面板")
+	v.Advance(300 * time.Millisecond)
+	v.click(t, "打开 文件")
+	awaitViewer(t, v, "项目条目：sample.png")
+	v.click(t, "项目条目：sample.png")
+	awaitViewer(t, v, "图片预览：sample.png")
+	v.click(t, "图片预览：sample.png")
+	awaitViewer(t, v, "图片画布")
+	if err := os.WriteFile(path, testPicture(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := v.send(t, "调整图标")
+	if len(req.request.Attachments) != 1 || !req.request.Attachments[0].Image {
+		t.Fatal("missing file picture")
+	}
+	got, err := os.ReadFile(req.request.Attachments[0].Path)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatal("did not send displayed snapshot", err)
+	}
+	req.finish(nil)
+	v.Frame()
+}

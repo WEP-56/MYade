@@ -54,15 +54,15 @@ func (a *App) fileImagePreview(t design.Tokens, name string, doc *workspace.Docu
 				if format == "GIF" {
 					format += " 首帧"
 				}
-				a.filePicture(t, name, img, attachmentSize(int64(len(doc.Raster)))+" · "+format)
+				a.filePicture(t, name, img, attachmentSize(int64(len(doc.Raster)))+" · "+format, func() { a.openImageViewer(filepath.Base(name), img, doc.Raster) })
 			})
 		})
 	})
 }
 
-func (a *App) filePicture(t design.Tokens, name string, img *ui.Bitmap, detail string) {
+func (a *App) filePicture(t design.Tokens, name string, img *ui.Bitmap, detail string, open func()) {
 	w, h := img.Size()
-	open := func() { a.openImageViewer(filepath.Base(name), img) }
+
 	ui.ButtonBase().Label("图片预览："+name).Tooltip("点击查看大图").OnClick(open).Style(
 		s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0),
 		s.Cursor(s.CursorPointer), s.FocusVisible(s.Background(t.SurfaceHover)),
@@ -95,13 +95,13 @@ func (a *App) filePicture(t design.Tokens, name string, img *ui.Bitmap, detail s
 }
 
 type chatPicture struct {
-	conversation, label string
-	img                 *ui.Bitmap
+	conversation, label, outputID string
+	img                           *ui.Bitmap
 }
 
 // A temporary projection, not a project file. Never turn an attachment's
 // cache path into a workspace location or replace the user's selected file.
-func (a *App) openChatImageInFiles(name string, img *ui.Bitmap) bool {
+func (a *App) openChatImageInFiles(name string, img *ui.Bitmap, outputID ...string) bool {
 	c := a.activeConversation()
 	if img == nil || c == nil || a.projectRoot() == "" {
 		return false
@@ -112,7 +112,11 @@ func (a *App) openChatImageInFiles(name string, img *ui.Bitmap) bool {
 	}
 	p := a.panelProject()
 	a.openWorkspaceTab("files")
-	p.chatImage.Set(&chatPicture{c.ID, label, img})
+	pic := &chatPicture{conversation: c.ID, label: label, img: img}
+	if len(outputID) == 1 {
+		pic.outputID = outputID[0]
+	}
+	p.chatImage.Set(pic)
 	return true
 }
 
@@ -135,7 +139,23 @@ func (a *App) filesTab(t design.Tokens, p *panelProjectState) {
 				ui.Text(pic.label).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextMuted))
 				iconButton(t, BtnGhost, BtnIconSM, icons.X, 14, "关闭会话图片", "返回项目文件", clear)
 			})
-			a.filePicture(t, pic.label, pic.img, "")
+			a.filePicture(t, pic.label, pic.img, "", func() {
+				// Reopen only the matching typed output, never infer a cache path from its name.
+				if c := a.activeConversation(); pic.outputID != "" && c != nil && c.ID == pic.conversation {
+					for _, m := range c.Messages {
+						if m.Turn == nil {
+							continue
+						}
+						for _, e := range m.Turn.Entries {
+							if e.Media != nil && e.Media.Kind == "image" && e.Media.ID == pic.outputID {
+								a.openOutputImage(*e.Media)
+								return
+							}
+						}
+					}
+				}
+				a.openImageViewer(pic.label, pic.img, nil)
+			})
 		})
 	})
 }
