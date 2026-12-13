@@ -20,6 +20,9 @@ func (a *App) extensionStoreDir() string {
 }
 
 func configureMCPLibrary(host *agenthost.Host, dir string) {
+	host.SetBuiltInMCPGuard(func(providerID, cwd string) error {
+		return extensions.CheckNativeMCP(cwd, providerID, "myade")
+	})
 	host.SetManagedMCP(func(providerID, cwd string) ([]agent.MCPServer, error) {
 		entries, err := extensions.ActiveMCP(dir, cwd, providerID)
 		if err != nil {
