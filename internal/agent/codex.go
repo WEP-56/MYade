@@ -156,9 +156,10 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		args["config"] = overrides
 	}
 	var opened struct {
-		Thread         codexThreadInfo
-		ApprovalPolicy json.RawMessage
-		Sandbox        struct {
+		Thread            codexThreadInfo
+		ApprovalPolicy    json.RawMessage
+		ApprovalsReviewer string
+		Sandbox           struct {
 			Type          string
 			NetworkAccess *bool
 		}
@@ -171,6 +172,7 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 			return nil, err
 		}
 		args["threadId"], args["excludeTurns"] = c.NativeID, true
+		args["approvalsReviewer"] = "user"
 		// Restored usage can arrive before the resume response. Without
 		// a baseline, don't charge a whole thread to the next local turn.
 		s.turnMu.Lock()
@@ -181,6 +183,10 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		}
 		if err = opened.Thread.verify(c, true); err != nil {
 			return nil, err
+		}
+		if string(opened.ApprovalPolicy) != `"on-request"` || opened.ApprovalsReviewer != "user" ||
+			opened.Sandbox.Type != "workspaceWrite" || opened.Sandbox.NetworkAccess == nil || *opened.Sandbox.NetworkAccess {
+			return nil, errors.New("Codex 未确认恢复会话的工作区权限和请求审批模式，消息尚未发送")
 		}
 	} else if err = s.rpc.call(ctx, "thread/start", args, &opened); err != nil {
 		return nil, fmt.Errorf("Codex thread/start: %w", err)
