@@ -23,6 +23,7 @@ func (a *App) sidebar(t design.Tokens) {
 					ui.Text("新建会话").Style(s.Grow(1), s.FontWeight(s.Semibold))
 					keycap(t, "Ctrl N")
 				})
+				a.extensionButton(t, overviewTab, icons.Layout)
 				a.usageButton(t)
 				a.extensionButton(t, "MCP", icons.Braces)
 				a.extensionButton(t, "Skills", icons.Layers)

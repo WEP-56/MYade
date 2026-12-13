@@ -26,9 +26,13 @@ func TestSidebarNavigationHighlight(t *testing.T) {
 				}
 				return button.Bounds
 			}
-			top, stats := bounds(draft), bounds(usage)
-			if gap := stats.Y - top.Y - top.H; gap != 4 || top.X != stats.X || top.W != stats.W {
-				t.Fatalf("sidebar actions not aligned: %v %v, gap %v", top, stats, gap)
+			top, board, stats := bounds(draft), bounds(overviewTab), bounds(usage)
+			previous := top
+			for _, next := range []ui.Rect{board, stats} {
+				if gap := next.Y - previous.Y - previous.H; gap != 4 || previous.X != next.X || previous.W != next.W {
+					t.Fatalf("sidebar actions not aligned: %v %v, gap %v", previous, next, gap)
+				}
+				previous = next
 			}
 
 			// Sample the flat left padding after moving the pointer off the
@@ -44,7 +48,7 @@ func TestSidebarNavigationHighlight(t *testing.T) {
 				v.MoveTo(ui.Point{X: 650, Y: 50})
 				v.Advance(300 * time.Millisecond)
 				image := v.Image()
-				for _, name := range []string{draft, usage, thread} {
+				for _, name := range []string{draft, overviewTab, usage, thread} {
 					want := off
 					if current == name {
 						want = on
@@ -59,6 +63,8 @@ func TestSidebarNavigationHighlight(t *testing.T) {
 			run.finish(nil)
 			v.Frame()
 			check(thread, "thread")
+			v.click(t, overviewTab)
+			check(overviewTab, "board")
 			v.click(t, usage)
 			check(usage, "usage")
 			v.click(t, thread)

@@ -470,6 +470,10 @@ func (a *App) mainPane(t design.Tokens) {
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.DynamicOn(a.extensionTab.Get, func(tab string) {
+			if tab == overviewTab {
+				a.overviewPage(t)
+				return
+			}
 			if tab == designTab {
 				a.designs.page(t)
 				return

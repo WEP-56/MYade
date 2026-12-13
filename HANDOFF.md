@@ -16,6 +16,7 @@ MYade 是用 Go 和 MyGo 构建的原生桌面 AI IDE。一个界面控制多个
 
 - **会话与输入框**从 `internal/app/turn.go` 的 `submit` 分流。运行中空白显示停止，有文字时同一按钮切换为发送。插话走 `live.go` 的 `steerLive` 和宿主的 `PrepareSteer`。同 Agent 续聊走原生会话恢复，外部消息回填见 `internal/app/native_history.go` 和 `internal/agenthost/native_history.go`，跨 Agent 交接与显式分支的历史投影见 `internal/app/handoff.go`，交互约定见 [输入框与交接](docs/03-composer-and-provider-switch.md)。
 - **时间线**从 [时间线约定](docs/04-chat-timeline.md) 和 `internal/data/timeline.go` 看数据结构，再看 `internal/app/timeline_projection.go` 的活动分组和 `timeline.go` 的渲染。插话属于原回合的 `EntrySteer`，与普通用户消息共用 `messageBubble`。保留原位置、复制和发送失败提示。
+- **看板**入口与会话分组见 `internal/app/overview.go`，营地见 `overview_camp.go`，原会话请求和追问见 `camp_actions.go`，新任务见 `camp_task.go`。操作绑定目标会话和请求 ID，不借用 `activeConv` 路由；仅「查看会话」切换到聊天。
 - **验证**可用 `go run . --timeline-preview` 离线演练，设置 `MYADE_QA_DIR` 为现有目录可保存测试截图。常规回归运行 `CGO_ENABLED=0` 下的 `go test ./... -count=1` 和 `go tool mygo vet .`。涉及插话时按接入指南运行 `TestDesktopSteerLocal`，用本机 CLI 和本地模拟模型验证五个 Agent。
 
 ## 此文档维护
