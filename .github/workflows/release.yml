@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      revision: ${{ steps.version.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,16 +33,18 @@ jobs:
         name: Require an exact version and a commit on main
         run: |
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          revision=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
+          test "$(git rev-parse HEAD)" = "$revision"
           v=$(jq -er '.version' mygo.json)
           [[ "$v" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
           code=$(( BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3] ))
           (( code > 0 && code <= 2100000000 ))
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             test "$GITHUB_REF" = "refs/tags/v$v"
-            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$revision"
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: check
@@ -49,11 +52,12 @@ jobs:
     timeout-minutes: 30
     env:
       CGO_ENABLED: '0'
+      REVISION: ${{ needs.check.outputs.revision }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.check.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -81,8 +85,9 @@ jobs:
           go tool mygo build -platform windows/amd64 .
           out=build/windows-amd64
           meta=$(go version -m "$out/MYade.exe")
-          grep -F "vcs.revision=$GITHUB_SHA" <<< "$meta"
+          grep -F "vcs.revision=$REVISION" <<< "$meta"
           grep -F 'vcs.modified=false' <<< "$meta"
+          file "$out/MYade.exe" | grep -E "PE32[+] executable.*GUI.*x86-64"
           test -s "$out/ghostty-vt.dll"
           test -s "$out/myade-setup-$VERSION-amd64.exe"
           cp "$out/myade-setup-$VERSION-amd64.exe" "MYade-$VERSION-Windows-x64-setup.exe"
@@ -100,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.check.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -183,6 +188,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          REVISION: ${{ needs.check.outputs.revision }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           tag="v$VERSION"
@@ -192,7 +198,7 @@ jobs:
           sha256sum "$exe" "$apk" > SHA256SUMS
           releases="repos/$GH_REPO/releases"
           check_tag() {
-            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$REVISION"
           }
           check_tag
           gh api --paginate "$releases?per_page=100" | jq -se --arg tag "$tag" \
