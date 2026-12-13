@@ -85,6 +85,7 @@ type App struct {
 	renameKind, renameID                                          string
 	pickDirectory                                                 func() (string, error)
 	openPath                                                      func(string) error
+	workspaceApps                                                 workspaceLaunchers
 	showItemInFolder                                              func(string)
 	local                                                         *localStore
 
@@ -200,6 +201,7 @@ func New() *App {
 	a.designs = newDesignSession(a)
 	a.pickDirectory = a.nativeProjectFolder
 	a.openPath = mygo.Shell.OpenPath
+	a.workspaceApps = desktopWorkspaceLaunchers(a.openPath)
 	a.showItemInFolder = mygo.Shell.ShowItemInFolder
 	return a
 }

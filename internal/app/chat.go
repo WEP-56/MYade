@@ -51,10 +51,7 @@ func (a *App) chat(t design.Tokens) {
 					ui.Text(func() string { return a.activeProject().Name }).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.SingleLine(true))
 				})
 			})
-			a.nativeHistoryButton(t)
-			ui.Show(func() bool { return !a.workspaceOpen.Get() }, func() {
-				iconButton(t, BtnGhost, BtnIconSM, icons.PanelRight, 15, "展开右侧面板", "展开右侧面板", a.toggleWorkspace)
-			})
+			a.chatToolbar(t)
 		})
 		if a.timelinePreview {
 			a.timelinePreviewBar(t)

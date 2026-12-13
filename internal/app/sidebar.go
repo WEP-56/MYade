@@ -64,10 +64,7 @@ func (a *App) projectRow(t design.Tokens, p *ui.Store[data.Project]) {
 			panel.Style(menuStyle(t), s.Width(200))
 			menuAction(t, menu, icons.Pencil, "在此项目新建会话", func() { a.startNewSession(id) })
 			menuAction(t, menu, icons.Folder, "重命名项目", func() { a.openRename("project", id) })
-			menuAction(t, menu, icons.Copy, "复制项目路径", func() {
-				mygo.Clipboard.WriteText(a.projectByID(id).Path)
-				a.pushToast("已复制项目路径", "neutral")
-			})
+			a.copyProjectAction(t, menu, id)
 			menuAction(t, menu, icons.ChevronRight, "展开或收起项目", func() { a.toggleProject(id) })
 			menuAction(t, menu, icons.Minus, "移除工作区", func() {
 				a.requestProjectRemoval(id)
@@ -155,23 +152,36 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 			panel.Style(menuStyle(t), s.Width(184))
 			ui.Dynamic(func() {
 				v := c.Get()
-				menuAction(t, menu, icons.Pencil, "重命名会话", func() { a.openRename("session", id) })
-				title := "置顶会话"
-				if v.Pinned {
-					title = "取消置顶"
-				}
-				menuAction(t, menu, icons.ArrowUp, title, func() { a.mutateConv(id, func(c *data.Conversation) { c.Pinned = !c.Pinned }) })
-				menuAction(t, menu, icons.GitBranch, "从最近完成的回复分支", func() {
-					if source, i := a.latestForkPoint(id); source != nil {
-						a.createFork(source, i)
-					}
-				}).Disabled(func() bool { _, i := a.latestForkPoint(id); return i < 0 })
+				a.conversationActions(t, menu, id, v.Pinned)
 				menuAction(t, menu, icons.Archive, "归档会话", func() { a.archiveConversation(id, true) }).Disabled(busy)
 				menuAction(t, menu, icons.Trash2, "删除会话", func() { a.requestConversationDeletion(id) }).Disabled(busy).Style(s.TextColor(t.StatusDanger))
 			})
 		})
 		smallTreeAction(t, icons.Archive, "归档会话：", func() string { return c.Get().Title }, func() { a.archiveConversation(id, true) }).Disabled(busy)
 	})
+}
+
+func (a *App) copyProjectAction(t design.Tokens, menu *ui.MenuParts, id string) {
+	menuAction(t, menu, icons.Copy, "复制项目路径", func() {
+		if path := a.projectByID(id).Path; path != "" {
+			mygo.Clipboard.WriteText(path)
+			a.pushToast("已复制项目路径", "neutral")
+		}
+	})
+}
+
+func (a *App) conversationActions(t design.Tokens, menu *ui.MenuParts, id string, pinned bool) {
+	menuAction(t, menu, icons.Pencil, "重命名会话", func() { a.openRename("session", id) })
+	title := "置顶会话"
+	if pinned {
+		title = "取消置顶"
+	}
+	menuAction(t, menu, icons.ArrowUp, title, func() { a.mutateConv(id, func(c *data.Conversation) { c.Pinned = !c.Pinned }) })
+	menuAction(t, menu, icons.GitBranch, "从最近完成的回复分支", func() {
+		if source, i := a.latestForkPoint(id); source != nil {
+			a.createFork(source, i)
+		}
+	}).Disabled(func() bool { _, i := a.latestForkPoint(id); return i < 0 })
 }
 
 func treeIcon(glyph *ui.SVG, size float32) {
