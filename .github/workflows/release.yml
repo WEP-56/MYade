@@ -99,7 +99,9 @@ jobs:
       - name: Test and package x64 NSIS installer
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends nsis
+          # The Chinese UI interaction suite needs real CJK glyph metrics.
+          sudo apt-get install -y --no-install-recommends nsis fonts-noto-cjk
+          fc-list ':lang=zh' family | grep -F 'Noto Sans CJK' >/dev/null
           go mod download
           go mod verify
           go test -count=1 ./...
