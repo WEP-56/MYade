@@ -626,7 +626,7 @@ func (s *codexSession) handle(m wire) {
 		case "imageView":
 			kind, title = "image", "查看图片"
 		case "imageGeneration":
-			kind, title = "image", "生成图片"
+			kind, title = "imageGeneration", "生成图片"
 		case "collabAgentToolCall":
 			kind, title = "tool", "子 Agent · "+p.Item.Tool
 		}

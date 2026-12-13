@@ -153,3 +153,17 @@ func TestTimelinePreviewFlow(t *testing.T) {
 		t.Fatalf("static effects: %v", got)
 	}
 }
+
+func TestImageActivitySummary(t *testing.T) {
+	items := []data.TimelineEntry{
+		{Activity: data.ActivityImageGen, Title: "生成图片"},
+		{Activity: data.ActivityImage, Title: "查看图片"},
+		{Activity: data.ActivityImage, Title: "生成图片"}, // Previously saved turn.
+	}
+	if label := activitySummary(items[:1]); label != "生成图片" {
+		t.Fatal(label)
+	}
+	if label := activitySummary(items); label != "生成图片 2 次 · 查看图片" {
+		t.Fatal(label)
+	}
+}

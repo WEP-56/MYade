@@ -46,13 +46,14 @@ const (
 type ActivityKind string
 
 const (
-	ActivityRead    ActivityKind = "read"
-	ActivityCommand ActivityKind = "command"
-	ActivitySearch  ActivityKind = "search"
-	ActivityEdit    ActivityKind = "edit"
-	ActivityImage   ActivityKind = "image"
-	ActivityThought ActivityKind = "thought"
-	ActivityPlan    ActivityKind = "plan"
+	ActivityRead     ActivityKind = "read"
+	ActivityCommand  ActivityKind = "command"
+	ActivitySearch   ActivityKind = "search"
+	ActivityEdit     ActivityKind = "edit"
+	ActivityImage    ActivityKind = "image"
+	ActivityImageGen ActivityKind = "imageGeneration"
+	ActivityThought  ActivityKind = "thought"
+	ActivityPlan     ActivityKind = "plan"
 )
 
 type TimelineChoice struct {

@@ -34,6 +34,10 @@ func activitySummary(entries []data.TimelineEntry) string {
 	var kinds []data.ActivityKind
 	for _, entry := range entries {
 		kind := entry.Activity
+		// Older turns stored both operations as "image" with distinct titles.
+		if kind == data.ActivityImage && entry.Title == "生成图片" {
+			kind = data.ActivityImageGen
+		}
 		if activityName(kind) == "" {
 			kind = ""
 		}
@@ -68,6 +72,8 @@ func activityName(kind data.ActivityKind) string {
 		return "编辑文件"
 	case data.ActivityImage:
 		return "查看图片"
+	case data.ActivityImageGen:
+		return "生成图片"
 	case data.ActivityThought:
 		return "思考"
 	case data.ActivityPlan:

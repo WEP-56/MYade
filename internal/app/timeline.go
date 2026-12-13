@@ -427,7 +427,7 @@ func activityIcon(kind data.ActivityKind) *ui.SVG {
 		return icons.Pencil
 	case data.ActivityImage:
 		return icons.Eye
-	case data.ActivityThought:
+	case data.ActivityThought, data.ActivityImageGen:
 		return icons.Sparkles
 	default:
 		return icons.SquareTerminal

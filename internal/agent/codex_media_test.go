@@ -50,6 +50,9 @@ func TestCodexGeneratedMedia(t *testing.T) {
 		t.Fatal("wrong context or imageView emitted an output")
 	}
 	done(image)
+	if activity.Kind != "imageGeneration" || activity.Title != "生成图片" {
+		t.Fatal("wrong generation activity")
+	}
 	done(image)
 	done(`{"type":"imageGeneration","id":"img2","status":"completed","fileId":"private","savedPath":"C:\\private\\generated_images\\thread\\img2.png"}`)
 	done(`{"type":"imageGeneration","id":"img3","status":"completed","fileId":"private"}`)
