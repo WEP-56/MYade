@@ -553,6 +553,7 @@ func (s *codexSession) handle(m wire) {
 			return
 		}
 		kind, title, detail := "", "", ""
+		var paths []string
 		switch p.Item.Type {
 		case "commandExecution":
 			kind, title = "command", p.Item.Command
@@ -561,7 +562,6 @@ func (s *codexSession) handle(m wire) {
 			}
 		case "fileChange":
 			kind, title = "edit", "文件修改"
-			var paths []string
 			for _, change := range p.Item.Changes {
 				paths = append(paths, change.Path)
 			}
@@ -596,7 +596,7 @@ func (s *codexSession) handle(m wire) {
 				}
 			}
 			s.turnMu.Unlock()
-			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail}, Method: m.Method})
+			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail, EditPaths: paths}, Method: m.Method})
 			return
 		}
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":

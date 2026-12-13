@@ -1,6 +1,9 @@
 package data
 
-import "time"
+import (
+	"myade/internal/workspace"
+	"time"
+)
 
 // Turn is the presentation snapshot for a single agent run. Its entries are
 // ordered by the host; the frontend never branches on provider method names.
@@ -59,6 +62,7 @@ type TimelineChoice struct {
 // Card details are display-only. Actions belong to a real request or a
 // same-turn anchor, never to the text of a card.
 type CardDetail struct {
+	Diff     *workspace.TurnDiff `json:",omitempty"`
 	Kind     string
 	Subtitle string     `json:",omitempty"`
 	Items    []CardItem `json:",omitempty"`

@@ -21,6 +21,7 @@ import (
 )
 
 type panelProjectState struct {
+	review                      *ui.Signal[turnReview]
 	root                        string
 	treeNote                    *ui.Signal[string]
 	treeCancel                  context.CancelFunc
@@ -46,6 +47,7 @@ type panelProjectState struct {
 
 func newPanelProjectState(root string) *panelProjectState {
 	return &panelProjectState{
+		review:        ui.NewSignal(turnReview{}),
 		root:          root,
 		tabs:          ui.NewSignalFunc([]string{newTab}, slices.Equal),
 		activeTab:     ui.NewSignal(newTab),
@@ -380,7 +382,7 @@ func (a *App) refreshGit(p *panelProjectState) {
 		p.gitError.Set("请先选择一个工作区")
 		return
 	}
-	id := a.activeProjectID()
+	id := ui.Untrack(a.activeProjectID)
 	p.gitReq++
 	req := p.gitReq
 	c := ui.Current()

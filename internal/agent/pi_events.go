@@ -260,6 +260,9 @@ func (e piEvent) activity() *Activity {
 		arg = strings.TrimSpace(args.Pattern + " " + args.Query + " " + arg)
 	case "write", "edit":
 		a.Kind = "edit"
+		if args.Path != "" {
+			a.EditPaths = []string{args.Path}
+		}
 	case "bash":
 		arg = args.Command
 	}

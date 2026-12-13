@@ -70,6 +70,7 @@ func (a *App) closeWorkspaceTab(kind string) {
 		p.closeBrowser()
 	}
 	if kind == "git" {
+		p.review.Set(turnReview{})
 		p.confirmDiscard.Set("")
 	}
 	if len(tabs) == 1 {
@@ -361,7 +362,13 @@ func (a *App) workspaceBody(t design.Tokens, p *panelProjectState, kind string) 
 	case "files":
 		a.filesTab(t, p)
 	case "git":
-		a.gitTab(t, p)
+		ui.DynamicOn(func() reviewChoice { return a.reviewedDiff(p) }, func(choice reviewChoice) {
+			if choice.diff == nil {
+				a.gitTab(t, p)
+				return
+			}
+			turnDiffPanel(t, p, choice)
+		})
 	case "terminal":
 		a.terminalTab(t, p)
 	}

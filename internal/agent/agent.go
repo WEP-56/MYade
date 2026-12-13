@@ -45,6 +45,7 @@ type Input struct {
 	Secret               bool
 }
 type Activity struct {
+	EditPaths               []string // Hints only: intersect with local changes, never open these paths.
 	ID, Kind, Title, Status string
 	Detail                  string
 }

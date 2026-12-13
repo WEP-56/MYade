@@ -12,6 +12,7 @@ import (
 	"myade/internal/agenthost"
 	"myade/internal/data"
 	"myade/internal/icons"
+	"myade/internal/workspace"
 )
 
 func (a *App) bindHost(h conversationHost) {
@@ -406,6 +407,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	}
 	project := c.ProjectID
 	revision := a.probes[next.agent].revision(project)
+	var diff *workspace.TurnDiff
 	finish := func(err error) {
 		post(func() {
 			conv, row := a.liveMessage(id, messageID)
@@ -426,6 +428,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			} else if err != nil {
 				t.State = data.TurnFailed
 				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("error"), Kind: data.EntryNotice, Title: err.Error(), Card: &data.CardDetail{Kind: "error"}})
+			}
+			if !row.Unsent && diff != nil && len(diff.Files) > 0 {
+				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("changes"), Kind: data.EntryCard, Card: &data.CardDetail{Kind: "diff", Diff: diff}})
 			}
 			row.Turn = t
 			if !row.Unsent {
@@ -454,6 +459,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	}
 	m.Turn = &data.Turn{State: data.TurnRunning, StartedAt: started}
 	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Attachments: files, Settings: cfg}
+	req.Diff = func(snapshot *workspace.TurnDiff) { diff = snapshot }
 	// On a fresh connection a history prefix would disable native command
 	// parsing. Never append conversation history as command arguments either.
 	skippedHistory := command && len(c.Messages) > 0

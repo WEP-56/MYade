@@ -205,6 +205,10 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 func (a *App) timelineEntry(t design.Tokens, messageID string, first data.TimelineEntry, done func() bool, entry func() data.TimelineEntry, jumpTitle func(string) string, jump func(string)) {
 	kind := first.Kind
 	text := func() string { return entry().Text }
+	if kind == data.EntryCard && first.Card != nil && first.Card.Diff != nil {
+		a.turnDiffCard(t, messageID, first.ID, first.Card.Diff)
+		return
+	}
 	if kind == data.EntrySteer {
 		messageBubble(t, true, func() { a.sentText(t, text) }, func() {
 			ui.Text(func() string { return entry().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))

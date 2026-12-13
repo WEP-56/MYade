@@ -353,6 +353,9 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		case "session.tool.called":
 			var in struct{ Command, FilePath, Pattern, Description string }
 			_ = json.Unmarshal(d.Input, &in)
+			if a.Kind == "edit" && in.FilePath != "" {
+				a.EditPaths = []string{in.FilePath}
+			}
 			a.Title = name
 			for _, v := range []string{in.Command, in.FilePath, in.Pattern, in.Description} {
 				if v != "" {

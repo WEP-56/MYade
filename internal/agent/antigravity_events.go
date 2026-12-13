@@ -295,6 +295,9 @@ func (s *agySession) update(u agyUpdate) {
 			a.Kind = "command"
 		case "edit", "delete", "move":
 			a.Kind = "edit"
+			for _, loc := range u.Locations {
+				a.EditPaths = append(a.EditPaths, loc.Path)
+			}
 		case "read":
 			a.Kind = "read"
 		case "search", "fetch":
@@ -318,6 +321,7 @@ func (s *agySession) update(u agyUpdate) {
 						lines = append(lines, b.Content.Text)
 					}
 				case "diff":
+					a.EditPaths = append(a.EditPaths, b.Path)
 					lines = append(lines, fmt.Sprintf("%s · %d → %d 行", b.Path, agyLines(b.OldText), agyLines(b.NewText)))
 				}
 			}

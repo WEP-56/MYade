@@ -13,10 +13,11 @@ import (
 )
 
 type Host struct {
-	mu      sync.Mutex
-	entries map[string]*entry
-	closed  bool
-	open    func(context.Context, agent.Provider, string) (agent.Session, error)
+	captures map[*turnCapture]bool // active captures; false after overlapping work
+	mu       sync.Mutex
+	entries  map[string]*entry
+	closed   bool
+	open     func(context.Context, agent.Provider, string) (agent.Session, error)
 }
 type entry struct {
 	providerID, cwd   string
@@ -46,6 +47,7 @@ type TurnRequest struct {
 	Attachments                   []agent.Attachment
 	History                       func() string
 	Opened                        func()
+	Diff                          func(*workspace.TurnDiff) // delivered by the prompt worker before finish
 }
 
 func openSession(ctx context.Context, p agent.Provider, cwd string) (agent.Session, error) {
@@ -147,6 +149,14 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.Diff != nil {
+		var complete func()
+		sink, complete = h.observeChanges(ctx, r, sink)
+		defer complete()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if len(r.Attachments) != 0 {
 		// The Agent may have taken time to start. Recheck @ paths after
