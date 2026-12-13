@@ -249,38 +249,17 @@ func (l *extensionLibrary) rows(query, id string, limit int) {
 			ui.Text(fmt.Sprintf("有 %d 条读取提示，查看详情", len(l.warnings)))
 		}).Label("查看读取提示")
 	}
-	if l.tab == "MCP" && id == "" && (query == "" || strings.Contains("myade subagent 设计画布 子代理", query)) {
-		l.builtins()
+	var rows []matrixRow
+	if l.tab == "MCP" {
+		rows = l.mcpMatrixRows(query, id)
+	} else {
+		rows = l.skillMatrixRows(query, id)
 	}
-	shown := 0
-	for _, managed := range []bool{true, false} {
-		var rows []func()
-		for _, e := range l.mcp {
-			if managed != e.Native && extMatches(query, id, e.Agents, e.Name, e.Type, e.Command, e.URL, e.Source, e.Project) {
-				rows = append(rows, func() { l.mcpRow(e) })
-			}
-		}
-		for _, skill := range l.skills {
-			if managed == (skill.Scope == "myade") && extMatches(query, id, skill.Agents, skill.Name, skill.Description, skill.Path) {
-				rows = append(rows, func() { l.skillRow(skill) })
-			}
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		if shown < limit {
-			heading := "Agent 原生配置"
-			if managed {
-				heading = "MYade 管理"
-			}
-			ui.Text(fmt.Sprintf("%s · %d", heading, len(rows))).Style(formLabel(t), s.MarginTop(5))
-			for _, row := range rows[:min(limit-shown, len(rows))] {
-				row()
-			}
-		}
-		shown += len(rows)
-	}
-	if shown == 0 {
+	showBuiltins := l.tab == "MCP" && id == "" && strings.Contains("myade subagent 设计画布 子代理", query)
+	shown := len(rows)
+	if shown > 0 {
+		l.matrix(rows, limit)
+	} else if !showBuiltins || query == "" {
 		note := "没有匹配的条目，试试其他关键词或 Agent。"
 		if query == "" && id == "" {
 			note = "还没有外部服务。可添加本地命令、远程地址或粘贴 MCP 配置。"
@@ -292,6 +271,10 @@ func (l *extensionLibrary) rows(query, id string, limit int) {
 	}
 	if shown > limit {
 		button(t, BtnSoft, BtnSM, func() { l.limit.Set(limit + 40) }, func() { ui.Text(fmt.Sprintf("再显示 %d 项", min(40, shown-limit))) }).Label("加载更多")
+	}
+	// Built-ins have their own switches rather than per-Agent installations.
+	if showBuiltins {
+		l.builtins()
 	}
 }
 

@@ -117,7 +117,10 @@ func TestExtensionPages(t *testing.T) {
 		t.Fatal("sync preview wrote to project")
 	}
 	v.click(t, "确认同步")
-	extensionWait(t, v, "Agent 原生配置 · 1")
+	extensionWait(t, v, "已同步 fixture-notes，请在目标 Agent 的新会话中使用")
+	if !v.Checked("fixture-notes · Codex") {
+		t.Fatal("synced skill not shown in Codex column")
+	}
 	if content, err := os.ReadFile(target); err != nil || string(content) != skill {
 		t.Fatal("sync did not deliver the selected manifest", err)
 	}
@@ -151,7 +154,7 @@ func TestExtensionNativeReview(t *testing.T) {
 	v.click(t, "导入 MCP：sample")
 	v.click(t, "Codex")
 	v.click(t, "确认保存")
-	extensionWait(t, v, "MYade 管理 · 1")
+	extensionWait(t, v, "项目 · 含原生")
 	items, err := extensions.ActiveMCP(v.root, v.root, "codex")
 	if err != nil || len(items) != 1 || items[0].Env["TOKEN"] != "private-value" {
 		t.Fatal("native payload lost")
@@ -159,14 +162,15 @@ func TestExtensionNativeReview(t *testing.T) {
 	v.click(t, "配置 MCP：sample")
 	v.click(t, "Codex")
 	v.click(t, "确认保存")
-	extensionWait(t, v, "项目 · 未启用")
+	extensionWait(t, v, "项目 · 仅原生")
 	if items, err := extensions.ActiveMCP(v.root, v.root, "codex"); err != nil || len(items) != 0 {
 		t.Fatal("disabled MCP remains active")
 	}
 	v.click(t, "移除 MCP：sample")
 	v.click(t, "确认移除")
 	extensionWait(t, v, "已移除 sample")
-	v.visible(t, "MYade 管理 · 1", false)
+	v.visible(t, "原生 · 项目", true)
+	v.visible(t, "配置 MCP：sample", false)
 	if b, err := os.ReadFile(config); err != nil || string(b) != raw {
 		t.Fatal("native config changed")
 	}
@@ -197,7 +201,7 @@ func TestExtensionReviewKeepsFailedDraft(t *testing.T) {
 	v.click(t, "Claude")
 	v.click(t, "Codex")
 	v.click(t, "确认保存")
-	extensionWait(t, v, "MYade 管理 · 1")
+	extensionWait(t, v, "已保存 1 项配置 · 下次建立连接时应用")
 	servers, err := extensions.ActiveMCP(v.root, v.root, "codex")
 	if err != nil || len(servers) != 1 || !strings.Contains(servers[0].URL, "hidden-query") {
 		t.Fatal("retry lost URL details", err)

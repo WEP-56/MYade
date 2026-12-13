@@ -47,42 +47,6 @@ func (l *extensionLibrary) builtins() {
 	l.designToolsRow()
 }
 
-func (l *extensionLibrary) mcpRow(e extensions.MCPEntry) {
-	t := l.t
-	scope := "全局"
-	if e.Project != "" {
-		scope = "项目"
-	}
-	if len(e.Agents) == 0 && !e.Native {
-		scope += " · 未启用"
-	}
-	hint, icon := e.Command, icons.SquareTerminal
-	if e.URL != "" {
-		hint, icon = mcpOrigin(e.URL), icons.Globe
-	}
-	if e.Source != "" {
-		hint += " · " + e.Source
-	}
-	l.row(icon, e.Name, strings.ToUpper(e.Type)+" · "+hint, scope, e.Agents, func() {
-		if e.Native {
-			button(t, BtnSoft, BtnXS, func() { l.mcpReview([]extensions.MCPEntry{e}, nil) }, func() { ui.Text("导入") }).Label("导入 MCP：" + e.Name).Disabled(l.busy.Get)
-			return
-		}
-		button(t, BtnSoft, BtnXS, func() { l.mcpReview([]extensions.MCPEntry{e}, &e) }, func() { ui.Text("配置与同步") }).Label("配置 MCP：" + e.Name).Disabled(l.busy.Get)
-		iconButton(t, BtnGhost, BtnIconSM, icons.Trash2, 14, "移除 MCP："+e.Name, "仅移除 MYade 的配置", func() {
-			l.modal("移除 "+e.Name+"？", func() {
-				extNote(t, "仅移除 MYade 中的这条"+scope+"配置，不修改 Agent 原生文件。")
-				if e.Project != "" {
-					extNote(t, "移除后，同名的全局配置将不再被此项目遮盖。")
-				}
-				l.actions("确认移除", BtnDanger, func() {
-					l.save(func() error { return extensions.DeleteMCP(l.dir, e.Name, e.Project) }, "已移除 "+e.Name)
-				})
-			})
-		}).Disabled(l.busy.Get)
-	})
-}
-
 // A pasted address can contain confidential path segments or query values.
 // Only the explicit editor shows the complete original URL.
 func mcpOrigin(raw string) string {
@@ -149,6 +113,12 @@ func (l *extensionLibrary) mcpEditor(initial string, editing *extensions.MCPEntr
 }
 
 func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *extensions.MCPEntry) {
+	l.mcpReviewTarget(values, editing, "")
+}
+
+// The matrix only changes the initial draft. All paths still require the
+// same explicit confirmation, target validation and atomic save.
+func (l *extensionLibrary) mcpReviewTarget(values []extensions.MCPEntry, editing *extensions.MCPEntry, toggle string) {
 	t := l.t
 	first := values[0]
 	heading := fmt.Sprintf("预览 %d 项 MCP 配置", len(values))
@@ -163,6 +133,9 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 					selected.Add(id)
 				}
 			}
+		}
+		if toggle != "" {
+			selected.Toggle(toggle)
 		}
 		scope := ui.NewSignal(first.Project)
 		if first.Native {
@@ -185,7 +158,15 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 					ui.Text(mcpJSON(first)).Selectable().Style(s.Font(t.MonoFont), s.MaxHeight(130), s.Overflow(s.Scroll), s.FontSize(11), s.Background(t.Sunken), s.Padding(8))
 				})
 			} else {
-				button(t, BtnGhost, BtnXS, func() { l.mcpEditor(mcpJSON(first), editing) }, func() { treeIcon(icons.Pencil, 13); ui.Text("显示并编辑 JSON（可能含密钥）") }).Label("显示并编辑 JSON")
+				button(t, BtnGhost, BtnXS, func() {
+					if editing != nil {
+						draft := *editing
+						draft.Agents = selected.PeekKeys()
+						l.mcpEditor(mcpJSON(first), &draft)
+						return
+					}
+					l.mcpEditor(mcpJSON(first), nil)
+				}, func() { treeIcon(icons.Pencil, 13); ui.Text("显示并编辑 JSON（可能含密钥）") }).Label("显示并编辑 JSON")
 			}
 		} else {
 			button(t, BtnGhost, BtnXS, func() {
@@ -207,7 +188,12 @@ func (l *extensionLibrary) mcpReview(values []extensions.MCPEntry, editing *exte
 		ui.Text("同步到以下 Agent").Style(formLabel(t))
 		l.targetPicker(selected, func(id string) bool {
 			for _, e := range values {
-				if !extensions.SupportsMCP(id, e.Type) || e.Native && slices.Contains(e.Agents, id) {
+				if !extensions.SupportsMCP(id, e.Type) {
+					return false
+				}
+				// Keep a conflicting saved target removable. Imported sources
+				// and existing native copies must not become new targets.
+				if (e.Native || editing != nil && !slices.Contains(editing.Agents, id)) && l.hasNativeMCP(e.Name, id) {
 					return false
 				}
 			}
