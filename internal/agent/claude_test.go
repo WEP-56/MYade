@@ -81,6 +81,20 @@ func claudeFixture() int {
 			} else if mode != "default" || !mcp || (model != "" && model != "default") || effort != "" {
 				return 5
 			}
+			if msg.Message.Content == "media-fixture" {
+				fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Read","id":"tool1","input":{}}]},"parent_tool_use_id":null}`)
+				// Do not echo a user image, failed result, replay, child agent,
+				// URL source or second copy of the same successful result.
+				image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + providerTestPNG + `"}}`
+				fmt.Println(`{"type":"user","message":{"role":"user","content":[` + image + `,{"type":"tool_result","tool_use_id":"failed","is_error":true,"content":[` + image + `]}]},"parent_tool_use_id":null}`)
+				fmt.Println(`{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"old","content":[` + image + `]}]},"parent_tool_use_id":null}`)
+				fmt.Println(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"child","content":[` + image + `]}]},"parent_tool_use_id":"subagent"}`)
+				for range 2 {
+					fmt.Println(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool1","content":[{"type":"text","text":"thumbnail"},{"type":"image","source":{"type":"url","url":"https://example.invalid/p.png"}},` + image + `]}]},"parent_tool_use_id":null}`)
+				}
+				result()
+				continue
+			}
 			if msg.Message.Content == "cancel-me" {
 				continue
 			}

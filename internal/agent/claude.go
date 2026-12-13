@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ const bridgePath = "claude-bridge/dist/bridge.mjs"
 type claudeDriver struct{}
 type claudeSession struct {
 	meter claudeMeter
+	media mediaBatch
 	session
 	steerID string
 	catalog Catalog
@@ -114,6 +116,7 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 		}
 	}
 	opts := map[string]any{"cli": c.Executable, "cwd": c.Cwd, "servers": c.MCP, "catalog": catalogOnly}
+	opts["imageLimits"] = map[string]int{"count": MaxAttachments, "base64Chars": base64.StdEncoding.EncodedLen(MaxOutputImageBytes)}
 	if c.consult {
 		opts["consult"] = true
 	}
@@ -258,6 +261,8 @@ func (s *claudeSession) handle(m wire) {
 	var p struct {
 		Usage
 		PromptID                     string
+		MIME, Data                   string
+		Index                        int
 		ModelUsage                   ModelTokens
 		Recorded                     TurnTokens
 		Text, ID, Name, Status, Tool string
@@ -270,6 +275,9 @@ func (s *claudeSession) handle(m wire) {
 	}
 	switch m.Method {
 	case "steerReady":
+		// The bridge starts each prompt with this notification on the same
+		// ordered reader. Steers within a prompt share its output budget.
+		s.media = mediaBatch{}
 		s.mu.Lock()
 		s.steerID = p.ID
 		s.mu.Unlock()
@@ -299,6 +307,13 @@ func (s *claudeSession) handle(m wire) {
 			kind = "tool"
 		}
 		s.emit(Event{Activity: &Activity{ID: p.ID, Title: p.Name, Kind: kind, Status: p.Status}})
+	case "toolImage":
+		s.mu.Lock()
+		active := p.PromptID != "" && p.PromptID == s.steerID
+		s.mu.Unlock()
+		if active && mediaKind(p.MIME) == "image" {
+			s.media.emitToolMedia(s.emit, Claude, p.ID, p.Index, "image", p.MIME, p.Data)
+		}
 	case "approve":
 		if len(m.ID) == 0 {
 			return

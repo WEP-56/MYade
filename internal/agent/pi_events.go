@@ -31,7 +31,10 @@ type piEvent struct {
 	Timeout                                               int64
 }
 
-type piBlock struct{ Type, Text string }
+type piBlock struct {
+	Type, Text, MIMEType string
+	Data                 json.RawMessage // extension-defined non-image blocks can hold arbitrary JSON
+}
 type piMessage struct {
 	Model, Provider string
 	Usage           struct {
@@ -43,6 +46,7 @@ type piMessage struct {
 	Content                        json.RawMessage
 }
 type piTurn struct {
+	media                      mediaBatch
 	models                     ModelTokens
 	s                          *piSession
 	settled, aborted, stopping bool
@@ -156,6 +160,21 @@ func (t *piTurn) handle(e piEvent) {
 		t.aborted = e.Aborted || t.aborted
 	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
 		emit(Event{Activity: e.activity()})
+		// Pi 1.9.1 repeats the tool result in message_end and agent_end.
+		// Only the completed execution is authoritative, never partials or
+		// details/structuredContent (which can mirror the image).
+		if e.Type == "tool_execution_end" && !e.IsError && !t.stopping && !t.settled && t.promptID != "" {
+			for i, block := range e.Result.Content {
+				if t.media.full {
+					break
+				}
+				if block.Type == "image" && mediaKind(block.MIMEType) == "image" {
+					var data string
+					_ = json.Unmarshal(block.Data, &data)
+					t.media.emitToolMedia(emit, Pi, e.ToolCallID, i, "image", block.MIMEType, data)
+				}
+			}
+		}
 	case "auto_retry_start", "summarization_retry_scheduled":
 		label := "模型请求"
 		if e.Type == "summarization_retry_scheduled" {

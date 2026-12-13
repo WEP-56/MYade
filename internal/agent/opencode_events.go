@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,7 @@ type ocEvent struct {
 		Attempt, Ordinal                                   int
 		At                                                 int64
 		Input, Metadata, Model                             json.RawMessage
-		Content                                            []struct{ Type, Text string }
+		Content                                            []struct{ Type, Text, URI, MIME string }
 		Tokens                                             ocTokens
 		Form                                               ocForm
 	}
@@ -68,8 +69,11 @@ func readOCStream(ctx context.Context, sessionID string, body io.ReadCloser, fra
 	defer body.Close()
 	defer close(frames)
 	scan := bufio.NewScanner(body)
-	scan.Buffer(make([]byte, 64<<10), 32<<20)
-	var data strings.Builder
+	// A 32 MiB inline file is ~43 MiB on the wire. Limit both a single
+	// line and an entire multiline SSE event, not just each data: row.
+	const maxFrame = 48 << 20
+	scan.Buffer(make([]byte, 64<<10), maxFrame)
+	var data []byte
 	send := func(f ocFrame) bool {
 		select {
 		case frames <- f:
@@ -79,16 +83,20 @@ func readOCStream(ctx context.Context, sessionID string, body io.ReadCloser, fra
 		}
 	}
 	for scan.Scan() {
-		line := scan.Text()
-		if v, ok := strings.CutPrefix(line, "data:"); ok {
-			data.WriteString(v)
-			data.WriteByte('\n')
+		line := scan.Bytes()
+		if v, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if len(data)+len(v)+1 > maxFrame {
+				send(ocFrame{err: errors.New("OpenCode 事件超过大小上限")})
+				return
+			}
+			data = append(data, v...)
+			data = append(data, '\n')
 		}
-		if line != "" || data.Len() == 0 {
+		if len(line) != 0 || len(data) == 0 {
 			continue
 		}
-		payload := []byte(data.String())
-		data.Reset()
+		payload := data
+		data = nil
 		var header struct {
 			Type string
 			Data struct {
@@ -234,6 +242,7 @@ type ocBlock struct {
 	ordinal int
 }
 type ocTurn struct {
+	media      mediaBatch
 	s          *ocSession
 	sink       Sink
 	tools      map[string]string
@@ -383,6 +392,19 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 			a.Detail = diagnostic(strings.Join(content, "\n"))
 		}
 		emit(Event{Activity: a})
+		// @opencode/client 2.5.1 SessionToolSuccess.content is text | file.
+		// Never fetch external URLs or resolve file:// paths from the server.
+		if e.Type == "session.tool.success" && d.ID != "" && d.AssistantMessageID != "" && len(d.ID)+len(d.AssistantMessageID) < 4096 {
+			call := d.AssistantMessageID + "\x00" + d.ID
+			for i, part := range d.Content {
+				if t.media.full {
+					break
+				}
+				if part.Type == "file" && strings.HasPrefix(part.URI, "data:") {
+					t.media.emitToolMedia(emit, OpenCode, call, i, mediaKind(part.MIME), part.MIME, part.URI)
+				}
+			}
+		}
 	case "permission.asked":
 		s.permission(e, emit)
 	case "permission.replied":

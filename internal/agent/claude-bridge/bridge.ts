@@ -7,7 +7,8 @@ type Server = { name: string } & (
   | { type?: "stdio", command: string, args?: string[], env?: Record<string,string> }
   | { type: "http" | "sse", url: string, headers?: Record<string,string> }
 )
-type Open = { cli: string, cwd: string, catalog: boolean, consult?: boolean, servers: Server[] | null }
+type ImageLimits = { count: number, base64Chars: number }
+type Open = { imageLimits: ImageLimits, cli: string, cwd: string, catalog: boolean, consult?: boolean, servers: Server[] | null }
 type Prompt = { text: string, images?: { mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: string }[], model: string, effort: EffortLevel | null, mode: "default" | "plan" }
 type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
@@ -16,6 +17,7 @@ type Turn = {
   measured?: { input: number, output: number }
   plans?: Map<string, string>
   steers?: Set<string>
+  images?: Set<string>
 }
 
 // A bridge owns one Query. Keep its input open between prompts, including while
@@ -139,7 +141,7 @@ async function open(id: number, params: Open) {
   })), models: models.map(m => ({
     id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [],
   })) } })
-  void consume().then(() => disconnected(), disconnected)
+  void consume(params.imageLimits).then(() => disconnected(), disconnected)
 }
 
 function disconnected(error?: unknown) {
@@ -150,7 +152,7 @@ function disconnected(error?: unknown) {
   process.stdout.end(() => process.exit(1))
 }
 
-async function consume() {
+async function consume(imageLimits: ImageLimits) {
   for await (const message of session) {
     const t = turn
     if (!t?.sent) continue
@@ -263,8 +265,23 @@ async function consume() {
       }
     } else if (message.type === "user" && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
-        if (block.type === "tool_result")
-          write({ method: "tool", params: { id: block.tool_use_id, status: block.is_error ? "failed" : "completed" } })
+        if (block.type !== "tool_result") continue
+        write({ method: "tool", params: { id: block.tool_use_id, status: block.is_error ? "failed" : "completed" } })
+        if (block.is_error || !block.tool_use_id || !Array.isArray(block.content) || ("isReplay" in message && message.isReplay)) continue
+        // One JSONL notification per image, never stringify the whole tool
+        // result. Send one extra item for Go's visible overflow indication.
+        const seen = t.images ??= new Set<string>()
+        for (const [index, part] of block.content.entries()) {
+          if (seen.size > imageLimits.count) break
+          if (part?.type !== "image" || part.source?.type !== "base64") continue
+          const { media_type: mime, data } = part.source
+          const key = block.tool_use_id + ":" + index
+          if (seen.has(key) || typeof data !== "string") continue
+          seen.add(key)
+          // Keep oversized payloads off the wire, but signal an unavailable attachment.
+          const fits = data.length <= imageLimits.base64Chars
+          write({ method: "toolImage", params: { promptID: t.uuid, id: block.tool_use_id, index, mime, data: fits ? data : "" } })
+        }
       }
     }
   }
