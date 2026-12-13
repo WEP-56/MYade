@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -73,5 +75,47 @@ func TestDesignToolReadinessAndSurface(t *testing.T) {
 	}
 	if err := h.WaitDesignTools(ctx, root); !errors.Is(err, errInactive) {
 		t.Fatal("ready after close")
+	}
+}
+
+func TestNativeDesignCreationReceipt(t *testing.T) {
+	for _, seen := range []bool{false, true} {
+		root := t.TempDir()
+		h := testHost(t, root)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		out := make(chan error, 1)
+		path := filepath.Join(root, "design.vetd")
+		go func() {
+			created, err := h.NewDesign(ctx, root)
+			if err == nil && !same(path, created) {
+				err = errors.New("wrong created path")
+			}
+			out <- err
+		}()
+		mustCall(t, h, "tools.register", []any{map[string]any{"name": "vetd_status", "inputSchema": map[string]any{"type": "object"}}})
+		got, err := h.toolRPC(ctx, "tools.next", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev := got.(event)
+		if ev.Name != "$new" || ev.ID == "" || !same(ev.CWD, root) {
+			t.Fatalf("bad event: %+v", ev)
+		}
+		if seen {
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			mustCall(t, h, "active", map[string]string{"path": path, "cwd": root, "toolId": ev.ID})
+		}
+		mustCall(t, h, "tools.resolve", map[string]any{"id": ev.ID, "result": map[string]string{"cwd": root, "path": path}})
+		if err := <-out; (err == nil) != seen {
+			t.Fatalf("selection:%v: %v", seen, err)
+		}
+		if seen {
+			if _, err := h.NewDesign(ctx, root); err == nil {
+				t.Fatal("duplicated existing design")
+			}
+		}
 	}
 }

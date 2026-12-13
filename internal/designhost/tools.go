@@ -130,8 +130,43 @@ func (h *Host) CallDesignTool(ctx context.Context, cwd, name string, arguments j
 			return nil, errScope
 		}
 	}
+	return h.dispatchLocked(ctx, cwd, name, arguments, name == "vetd_create")
+}
+
+// NewDesign is for the native confirmation only, never an MCP tool. The
+// renderer re-checks that the project is empty, scaffolds it with Vetta,
+// and selects the new bundle using the request ID as a one-use receipt.
+func (h *Host) NewDesign(ctx context.Context, cwd string) (string, error) {
+	if err := h.WaitDesignTools(ctx, cwd); err != nil {
+		return "", err
+	}
+	args, _ := json.Marshal(map[string]string{"cwd": filepath.ToSlash(cwd)})
+	h.mu.Lock()
+	if !same(cwd, h.cwd) || h.active != "" || h.ctx.Err() != nil {
+		h.mu.Unlock()
+		return "", errInactive
+	}
+	ctx = myademcp.WithDesignBinding(ctx, "")
+	raw, err := h.dispatchLocked(ctx, cwd, "$new", args, true)
+	if err != nil {
+		return "", err
+	}
+	var result struct{ CWD, Path string }
+	if json.Unmarshal(raw, &result) != nil || !same(result.CWD, cwd) || !same(filepath.Dir(result.Path), cwd) || !isBundle(result.Path) {
+		return "", errScope
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !same(h.active, result.Path) || !same(h.cwd, cwd) || myademcp.DesignBinding(ctx) != h.binding || h.ctx.Err() != nil {
+		return "", errInactive
+	}
+	return h.active, nil
+}
+
+// Takes ownership of h.mu, publishing the call before releasing it.
+func (h *Host) dispatchLocked(ctx context.Context, cwd, name string, arguments json.RawMessage, create bool) (json.RawMessage, error) {
 	ev := event{ID: rand.Text(), Name: name, CWD: filepath.ToSlash(cwd), Arguments: arguments, binding: h.binding}
-	call := &pendingTool{result: make(chan response, 1), create: name == "vetd_create"}
+	call := &pendingTool{result: make(chan response, 1), create: create}
 	h.calls[ev.ID] = call
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); delete(h.calls, ev.ID); h.mu.Unlock() }()
