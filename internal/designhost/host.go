@@ -44,8 +44,7 @@ type Host struct {
 	projects             []string
 	cwd, active, binding string
 	tools                []myademcp.DesignTool
-	calls                map[string]chan response
-	creates              map[string]bool
+	calls                map[string]*pendingTool
 	events               chan event
 	engineMu             sync.Mutex
 	engines              map[string]*engine
@@ -72,7 +71,7 @@ func Start(o Options) (*Host, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Host{opts: o, ctx: ctx, cancel: cancel, dir: dir, origin: "http://" + ln.Addr().String(), prefix: "/" + rand.Text() + "/",
-		events: make(chan event, 128), calls: make(map[string]chan response), creates: make(map[string]bool), engines: make(map[string]*engine)}
+		events: make(chan event, 128), calls: make(map[string]*pendingTool), engines: make(map[string]*engine)}
 	h.mu.Lock()
 	h.setProjects(o.Projects, o.CWD)
 	h.mu.Unlock()
@@ -91,7 +90,7 @@ func (h *Host) Active() string { h.mu.Lock(); defer h.mu.Unlock(); return h.acti
 func (h *Host) setProjects(projects []string, cwd string) {
 	h.projects = []string{}
 	for _, p := range projects {
-		if filepath.IsAbs(p) && !strings.HasPrefix(p, `\\`) && !slices.Contains(h.projects, filepath.Clean(p)) {
+		if filepath.IsAbs(p) && !strings.HasPrefix(filepath.ToSlash(p), "//") && !slices.Contains(h.projects, filepath.Clean(p)) {
 			h.projects = append(h.projects, filepath.Clean(p))
 		}
 	}
@@ -108,7 +107,7 @@ func (h *Host) setProjects(projects []string, cwd string) {
 	if !same(h.cwd, selected) {
 		h.cwd = selected
 		h.active = ""
-		h.rebind()
+		h.rebind("")
 	}
 }
 
@@ -253,7 +252,7 @@ func (h *Host) invoke(ctx context.Context, method string, args json.RawMessage) 
 			return nil, h.opts.Attach(ctx, p.absolute(), a.Text)
 		}
 	case "active":
-		if !isBundle(p.absolute()) {
+		if info, err := p.stat(); err != nil || !isBundle(p.absolute()) || !info.IsDir() {
 			return nil, errScope
 		}
 		return nil, h.selectDesign(p.root, p.absolute(), a.ToolID)
@@ -289,10 +288,15 @@ func (h *Host) selectDesign(cwd, path, toolID string) error {
 		return errScope
 	}
 	changed := !same(cwd, h.cwd) || !same(path, h.active)
-	if changed {
-		if !same(h.cwd, cwd) || !h.creates[toolID] {
-			h.rebind()
+	if toolID != "" {
+		call := h.calls[toolID]
+		if !same(h.cwd, cwd) || call == nil || !call.create || call.next != "" {
+			h.mu.Unlock()
+			return errInactive
 		}
+	}
+	if changed {
+		h.rebind(toolID)
 		h.cwd = filepath.Clean(cwd)
 		if cwd == "" {
 			h.cwd = ""

@@ -13,6 +13,12 @@ import (
 	"myade/internal/myademcp"
 )
 
+type pendingTool struct {
+	result chan response
+	create bool
+	next   string
+}
+
 type event struct {
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name"`
@@ -38,12 +44,15 @@ func (h *Host) notify(name, cwd string, params any) error {
 
 // rebind is called with mu held. Never silently redirect a pending tool to a
 // new workspace, or expose a stale tool call to a reloaded page.
-func (h *Host) rebind() {
+func (h *Host) rebind(creator string) {
 	h.binding = rand.Text()
 	for id, c := range h.calls {
+		if id == creator {
+			c.next = h.binding
+			continue
+		}
 		delete(h.calls, id)
-		delete(h.creates, id)
-		c <- response{Error: errInactive.Error()}
+		c.result <- response{Error: errInactive.Error()}
 	}
 }
 func (h *Host) DesignBinding(cwd string) string {
@@ -89,13 +98,10 @@ func (h *Host) CallDesignTool(ctx context.Context, cwd, name string, arguments j
 		}
 	}
 	ev := event{ID: rand.Text(), Name: name, CWD: filepath.ToSlash(cwd), Arguments: arguments, binding: h.binding}
-	ch := make(chan response, 1)
-	h.calls[ev.ID] = ch
-	if name == "vetd_create" {
-		h.creates[ev.ID] = true
-	}
+	call := &pendingTool{result: make(chan response, 1), create: name == "vetd_create"}
+	h.calls[ev.ID] = call
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.calls, ev.ID); delete(h.creates, ev.ID); h.mu.Unlock() }()
+	defer func() { h.mu.Lock(); delete(h.calls, ev.ID); h.mu.Unlock() }()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -108,13 +114,16 @@ func (h *Host) CallDesignTool(ctx context.Context, cwd, name string, arguments j
 		return nil, ctx.Err()
 	case <-h.ctx.Done():
 		return nil, errInactive
-	case r := <-ch:
+	case r := <-call.result:
 		if r.Error != "" {
 			return nil, errors.New(r.Error)
 		}
 		raw, ok := r.Result.(json.RawMessage)
 		if !ok {
 			return nil, errInactive
+		}
+		if call.next != "" {
+			myademcp.SetCreatedDesignBinding(ctx, call.next)
 		}
 		return raw, nil
 	}
@@ -137,7 +146,7 @@ func (h *Host) toolRPC(ctx context.Context, method string, args json.RawMessage)
 		}
 		h.mu.Lock()
 		h.tools = list
-		h.rebind()
+		h.rebind("")
 		h.mu.Unlock()
 		return nil, nil
 	case "tools.next":
@@ -175,7 +184,7 @@ func (h *Host) toolRPC(ctx context.Context, method string, args json.RawMessage)
 		h.mu.Lock()
 		if ch := h.calls[r.ID]; ch != nil {
 			delete(h.calls, r.ID)
-			ch <- response{r.Result, r.Error}
+			ch.result <- response{r.Result, r.Error}
 		}
 		h.mu.Unlock()
 		return nil, nil

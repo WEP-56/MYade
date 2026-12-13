@@ -271,7 +271,7 @@ func (h *Host) fileRPC(ctx context.Context, method string, args json.RawMessage)
 		}
 		list := []map[string]any{}
 		for _, entry := range entries {
-			if entry.Type()&os.ModeSymlink != 0 || (!p.design() && !isDesignOrPackage(entry.Name())) {
+			if entry.Type()&os.ModeSymlink != 0 || (!p.design() && !isDesignOrPackage(entry.Name()) && !strings.HasSuffix(entry.Name(), ".vetd.d")) {
 				continue
 			}
 			if info, err := entry.Info(); err == nil {
