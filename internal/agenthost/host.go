@@ -196,6 +196,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	canConsult := bridge != nil && sink != nil // A diff observer alone is not a human approval channel.
 	if r.Diff != nil {
 		var complete func()
 		sink, complete = h.observeChanges(ctx, r, sink)
@@ -204,7 +205,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			return err
 		}
 	}
-	if bridge != nil && sink != nil {
+	if canConsult {
 		defer h.beginConsult(ctx, e, bridge, sink)()
 	}
 	if len(r.Attachments) != 0 {

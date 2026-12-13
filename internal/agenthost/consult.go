@@ -48,7 +48,7 @@ type consultation struct {
 func (h *Host) beginConsult(ctx context.Context, e *entry, b *desktopBridge, sink agent.Sink) func() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.builtIn || h.closed || e.bridge != b || ctx.Err() != nil {
+	if sink == nil || !h.builtIn || h.closed || e.bridge != b || ctx.Err() != nil {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
