@@ -74,7 +74,7 @@ func NewDesktop() (*App, error) {
 	a := New()
 	host := agenthost.NewHost()
 	a.bindHost(host)
-	a.readCodexHistory = readCodexHistory
+	a.readNativeHistory = host.ReadNativeHistory
 	a.starting.Set(true)
 	root, err := os.UserConfigDir()
 	if err != nil {

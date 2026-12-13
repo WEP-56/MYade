@@ -242,7 +242,7 @@ func (a *App) toggleProject(id string) { p := a.projectByID(id); a.setProjectExp
 func (a *App) selectConversation(id string) {
 	a.closeLibrary()
 	if id == a.activeConv.Peek() {
-		a.syncCodexHistory(true)
+		a.syncNativeHistory(true)
 		return
 	}
 	c := a.convByID(id)
@@ -255,7 +255,7 @@ func (a *App) selectConversation(id string) {
 		a.editMessage.Set(edit.tail[len(edit.tail)-1].ID)
 	}
 	a.restoreComposer()
-	a.syncCodexHistory(false)
+	a.syncNativeHistory(false)
 }
 func (a *App) archiveConversation(id string, archived bool) {
 	c := a.convByID(id)

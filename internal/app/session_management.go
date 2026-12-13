@@ -52,6 +52,7 @@ func (a *App) deleteConversation(id string) {
 	delete(a.openPanes, id)
 	delete(a.edits, id)
 	delete(a.handoffs, id)
+	delete(a.historyBusy, id)
 	delete(a.catalogs, id)
 	delete(a.usage, id)
 	a.unread.Delete(id)

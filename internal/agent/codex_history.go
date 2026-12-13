@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-// NativeTurn is a read-only projection. Codex v2 Turn does not expose usage:
-// never infer per-turn charges from a restored cumulative thread counter.
-type NativeTurn struct {
-	ID, UserText, AssistantText, Status string
-	StartedAt                           time.Time
-	Usage                               Usage
-	Media                               []*Media
-}
-
 const maxHistoryTurns = 64
 
 var errCodexHistory = errors.New("无法安全对齐 Codex 历史，已保留本地对话")

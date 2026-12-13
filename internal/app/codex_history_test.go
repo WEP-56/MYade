@@ -60,7 +60,7 @@ func TestCodexHistoryReopenRefreshAndViewer(t *testing.T) {
 	a := v.app
 	png := testPicture(t)
 	calls := make(chan data.NativeBinding, 3)
-	a.readCodexHistory = func(_ context.Context, b data.NativeBinding) ([]agent.NativeTurn, error) {
+	a.readNativeHistory = func(_ context.Context, b data.NativeBinding) ([]agent.NativeTurn, error) {
 		calls <- b
 		turns := []agent.NativeTurn{{ID: b.TurnID, Status: "completed", UserText: "生成图片", AssistantText: "本地回复"}}
 		if b.TurnID == "local" {
@@ -134,12 +134,12 @@ func TestCodexHistoryMissingAnchorAndPartialTurns(t *testing.T) {
 	external := agent.NativeTurn{ID: "outside", Status: "completed", UserText: "hello", AssistantText: "approval requested", Media: []*agent.Media{{ID: "raw", Kind: "image", Path: "/other/home/private.png"}}}
 	ctx := context.Background()
 	for _, turns := range [][]agent.NativeTurn{nil, {external}, {anchor, external, external}, {anchor, {ID: "other", Status: "new-status"}}} {
-		out := projectCodexHistory(ctx, "anchor", turns, nil)
+		out := projectNativeHistory(ctx, data.NativeBinding{Provider: agent.Codex, TurnID: "anchor"}, turns, nil)
 		if out.warning == "" || len(out.rows) != 0 || out.cursor != "" {
 			t.Fatalf("invalid cursor advanced: %+v", out)
 		}
 	}
-	out := projectCodexHistory(ctx, "anchor", []agent.NativeTurn{anchor, external, {ID: "busy", Status: "inProgress"}}, nil)
+	out := projectNativeHistory(ctx, data.NativeBinding{Provider: agent.Codex, TurnID: "anchor"}, []agent.NativeTurn{anchor, external, {ID: "busy", Status: "inProgress"}}, nil)
 	if out.warning == "" || len(out.rows) != 1 || out.cursor != "outside" || out.rows[0].Turn.State != data.TurnDone {
 		t.Fatalf("wrong settled prefix: %+v", out)
 	}
@@ -162,7 +162,7 @@ func TestCodexHistoryStaleSelectionAndFailure(t *testing.T) {
 	c := a.activeConversation()
 	id := c.ID
 	cancelled := make(chan struct{})
-	a.readCodexHistory = func(ctx context.Context, _ data.NativeBinding) ([]agent.NativeTurn, error) {
+	a.readNativeHistory = func(ctx context.Context, _ data.NativeBinding) ([]agent.NativeTurn, error) {
 		<-ctx.Done()
 		close(cancelled)
 		return []agent.NativeTurn{{ID: "local"}, {ID: "late", Status: "completed"}}, nil
@@ -170,7 +170,7 @@ func TestCodexHistoryStaleSelectionAndFailure(t *testing.T) {
 	a.bump(a.convRev)
 	v.Frame()
 	v.click(t, "同步 Codex 历史")
-	if !a.readingCodexHistory(id) {
+	if !a.readingNativeHistory(id) {
 		t.Fatal("not reading")
 	}
 	if err := v.Focus("会话内容"); err != nil {
@@ -188,7 +188,7 @@ func TestCodexHistoryStaleSelectionAndFailure(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("switch did not cancel read")
 	}
-	a.readCodexHistory = func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error) {
+	a.readNativeHistory = func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error) {
 		return nil, errors.New("PRIVATE ERROR")
 	}
 	v.click(t, "会话：生成图片")
@@ -200,17 +200,17 @@ func TestCodexHistoryStaleSelectionAndFailure(t *testing.T) {
 		t.Fatal(a.toasts)
 	}
 	c.Native.TurnID = ""
-	if a.codexHistoryTarget() != nil {
+	if a.nativeHistoryTarget() != nil {
 		t.Fatal("missing anchor")
 	}
 	c.Native = binding
 	c.Native.Cwd = filepath.Join(v.root, "elsewhere")
-	if a.codexHistoryTarget() != nil {
+	if a.nativeHistoryTarget() != nil {
 		t.Fatal("different workspace")
 	}
 	c.Native = binding
 	a.edits[id] = &messageEdit{tail: c.Messages}
-	if a.codexHistoryTarget() != nil {
+	if a.nativeHistoryTarget() != nil {
 		t.Fatal("pending edit")
 	}
 	delete(a.edits, id)

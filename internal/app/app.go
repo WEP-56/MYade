@@ -50,8 +50,9 @@ type App struct {
 	starting          *ui.Signal[bool]
 	startupCancel     context.CancelFunc
 	inspectLocalAgent func(context.Context, string) agent.Installation
-	readCodexHistory  func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error)
-	historyRead       *codexHistoryRead
+	readNativeHistory func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error)
+	historyRead       *nativeHistoryRead
+	historyBusy       map[string]data.NativeBinding
 	fullAccessOpen    *ui.Signal[bool]
 	confirmAccess     func()
 	agentRev          *ui.Signal[int]

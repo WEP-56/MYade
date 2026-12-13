@@ -73,6 +73,7 @@ type TurnRequest struct {
 	Attachments                   []agent.Attachment
 	History                       func() string
 	Opened                        func()
+	Prompting                     func()                    // immediately before prompt dispatch, after preflight
 	Diff                          func(*workspace.TurnDiff) // delivered by the prompt worker before finish
 }
 
@@ -335,6 +336,9 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			return err
 		}
 		if len(images) > 0 {
+			if r.Prompting != nil {
+				r.Prompting()
+			}
 			return media.PromptWithImages(ctx, resolved, settings, images, sink)
 		}
 		if !native && slices.ContainsFunc(r.Attachments, func(f agent.Attachment) bool { return f.Image }) && sink != nil {
@@ -343,10 +347,16 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		text = resolved
 	}
 	if configurable, ok := s.(agent.ConfigurableSession); ok {
+		if r.Prompting != nil {
+			r.Prompting()
+		}
 		return configurable.PromptWithSettings(ctx, text, settings, sink)
 	}
 	if settings != (agent.Settings{}) {
 		return errors.New("该 Agent 不支持修改模型或推理强度")
+	}
+	if r.Prompting != nil {
+		r.Prompting()
 	}
 	return s.Prompt(ctx, text, sink)
 }

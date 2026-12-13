@@ -262,8 +262,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
-	if a.readingCodexHistory(c.ID) {
-		a.pushToast("正在同步 Codex 历史，请稍后再发送", "neutral")
+	if a.readingNativeHistory(c.ID) {
+		a.pushToast("正在同步 "+a.agentName(c.AgentID)+" 历史，请稍后再发送", "neutral")
 		return false
 	}
 	if c.ProjectID != "" && a.designs.creating.Peek() == c.ProjectID {
@@ -286,6 +286,10 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	next, switching := a.handoffs[id]
 	if !switching {
 		next = composerConfig{c.AgentID, c.Model, c.Effort, c.PermissionMode}
+	}
+	if !switching && a.edits[id] == nil && c.Native.ID != "" && c.Native == a.historyBusy[id] {
+		a.pushToast("请等外部任务结束，刷新历史后再发送", "warn")
+		return false
 	}
 	m.AgentID, m.Unsent = next.agent, switching
 	post := a.post
@@ -514,6 +518,19 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	req.Branch = editing || c.BranchPending
 	if req.Branch {
 		req.Native = data.NativeBinding{}
+	}
+	// Invalidate the old cursor only once the provider is actually being
+	// prompted. A failed preflight must not prevent later history refresh.
+	if !switching && !req.Branch && next.agent != agent.Codex && req.Native.TurnID != "" {
+		req.Prompting = func() {
+			post(func() {
+				owner, row := a.liveMessage(id, messageID)
+				if row != nil && row.Turn.State == data.TurnRunning && owner.Native == req.Native {
+					owner.Native.TurnID = ""
+					a.saveLocal()
+				}
+			})
+		}
 	}
 	// Normal sends and retries never build or replay a handoff snapshot.
 	// A branch is a deliberate local copy, not a resume of the parent thread.
