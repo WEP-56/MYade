@@ -34,7 +34,7 @@ type editTarget struct {
 }
 
 func (a *App) canBeginEdit(id string) bool {
-	return a.editMessage.Get() == "" && !a.handoffPending() && canEditLastMessage(a.activeConversation(), id)
+	return a.editMessage.Get() == "" && !a.handoffPending() && !a.readingCodexHistory(a.activeConv.Get()) && canEditLastMessage(a.activeConversation(), id)
 }
 
 func (a *App) requestMessageEdit(id string) {

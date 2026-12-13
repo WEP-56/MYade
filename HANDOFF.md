@@ -14,7 +14,7 @@ MYade 是用 Go 和 MyGo 构建的原生桌面 AI IDE。一个界面控制多个
 - 接入先看 `internal/agent/agent.go` 的 `Provider / Driver / Session / Event`，再按需查同目录的 `catalog.go`、`rpc.go`、`process_windows.go`、`questions.go`。契约见 [接入指南](docs/02-agent-adapter-contract.md)。
 - 界面从 `main.go` 进入。按任务查 `internal/app/` 下的 `live.go`（收发与回调）、`agent_helper.go`（Agent Hub）、`composer_controls.go`（输入框）、`timeline.go`（渲染）、`local.go`（历史）。
 
-- **会话与输入框**从 `internal/app/turn.go` 的 `submit` 分流。运行中空白显示停止，有文字时同一按钮切换为发送。插话走 `live.go` 的 `steerLive` 和宿主的 `PrepareSteer`。交接、重启续聊的历史投影见 `internal/app/handoff.go`，交互约定见 [输入框与交接](docs/03-composer-and-provider-switch.md)。
+- **会话与输入框**从 `internal/app/turn.go` 的 `submit` 分流。运行中空白显示停止，有文字时同一按钮切换为发送。插话走 `live.go` 的 `steerLive` 和宿主的 `PrepareSteer`。同 Agent 续聊走原生会话恢复，Codex 历史同步见 `internal/app/codex_history.go`，跨 Agent 交接与显式分支的历史投影见 `internal/app/handoff.go`，交互约定见 [输入框与交接](docs/03-composer-and-provider-switch.md)。
 - **时间线**从 [时间线约定](docs/04-chat-timeline.md) 和 `internal/data/timeline.go` 看数据结构，再看 `internal/app/timeline_projection.go` 的活动分组和 `timeline.go` 的渲染。插话属于原回合的 `EntrySteer`，与普通用户消息共用 `messageBubble`。保留原位置、复制和发送失败提示。
 - **验证**可用 `go run . --timeline-preview` 离线演练，设置 `MYADE_QA_DIR` 为现有目录可保存测试截图。常规回归运行 `CGO_ENABLED=0` 下的 `go test ./... -count=1` 和 `go tool mygo vet .`。涉及插话时按接入指南运行 `TestDesktopSteerLocal`，用本机 CLI 和本地模拟模型验证五个 Agent。
 

@@ -461,6 +461,11 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			if row.Unsent {
 				t.Entries = append(t.Entries, data.TimelineEntry{ID: a.uid("handoff"), Kind: data.EntryNotice, Title: "交接未完成，消息未发送，已保留原 Agent"})
 			}
+			// A failed resume never reached the provider. Preserve manual
+			// retry, but exclude this row from a later branch or handoff.
+			if errors.Is(err, agenthost.ErrNativeResume) || errors.Is(err, agenthost.ErrNativeScope) || errors.Is(err, agenthost.ErrNoNative) {
+				row.Unsent = true
+			}
 			t.ElapsedSeconds = int(time.Since(started).Seconds())
 			t.State = data.TurnDone
 			if errors.Is(err, context.Canceled) || (row.Turn.Stopping && err == nil) {

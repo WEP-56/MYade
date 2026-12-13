@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	ErrNoNative    = errors.New("此会话没有可恢复的原生 ID，请从已完成的回复创建分支，或新建会话")
-	ErrNativeScope = errors.New("原生会话与当前 Agent 或工作区不匹配，消息未发送")
+	ErrNoNative     = errors.New("此会话没有可恢复的原生 ID，请从已完成的回复创建分支，或新建会话")
+	ErrNativeResume = errors.New("未能恢复原生会话，消息未发送")
+	ErrNativeScope  = errors.New("原生会话与当前 Agent 或工作区不匹配，消息未发送")
 )
 
 func nativeHandle(s agent.Session) string {
@@ -218,7 +219,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 				return ctx.Err()
 			}
 			if resume != "" {
-				return fmt.Errorf("未能恢复 %s 原会话，消息未发送：%w", p.Name, err)
+				return fmt.Errorf("%w：%w", ErrNativeResume, err)
 			}
 			return err
 		}

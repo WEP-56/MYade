@@ -637,3 +637,36 @@ func TestDesktopStartupSyncPublishesBeforeComposer(t *testing.T) {
 		t.Fatalf("untracked reads: %v", got)
 	}
 }
+
+func TestNativeResumeKeepsDraftOrExplicitRetry(t *testing.T) {
+	v := newLiveTestUI(t, t.TempDir())
+	first := v.send(t, "已发送")
+	first.sink(agent.Event{NativeID: "original", NativeTurnID: "before", Text: "收到"})
+	first.finish(nil)
+	v.Frame()
+	c := v.app.activeConversation()
+	v.host.startErr = agenthost.ErrNoNative
+	v.send(t, "未发送")
+	if v.app.draft.Peek() != "未发送" || len(c.Messages) != 1 {
+		t.Fatal("rejected legacy send discarded the draft")
+	}
+	v.host.startErr = nil
+	v.Key(0, ui.KeyEnter)
+	v.Frame()
+	if len(c.Messages) != 2 {
+		t.Fatal("submit failed")
+	}
+	v.host.starts[len(v.host.starts)-1].finish(agenthost.ErrNativeResume)
+	v.Frame()
+	failed := lastMessage(c)
+	if !failed.Unsent || !v.app.canRetry(failed.ID) || strings.Contains(historyPrefix(*c, agent.Claude, c.Native.Cwd), "未发送") {
+		t.Fatal("unavailable native session leaked failed prompt")
+	}
+	v.click(t, "重试本轮")
+	retry := v.host.starts[len(v.host.starts)-1]
+	if retry.request.Native.ID != "original" || retry.request.History != nil || retry.text != "未发送" {
+		t.Fatal("retry lost the original native binding")
+	}
+	retry.finish(nil)
+	v.Frame()
+}

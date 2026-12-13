@@ -45,7 +45,7 @@ Claude Code 支持选择模型、SDK 返回的思考强度，以及请求批准�
 
 Codex 的 `item/tool/requestUserInput` 按题展示，收齐答案后一次应答，撤回时使当前卡片失效。`isBlocking` 决定是否显示等待状态。保密输入使用遮罩，MYade 不将输入值写入回答卡片。异步消息中的 `questions` 通过 `Approval.FollowUp` 分组，用户可点选、自填或取消整组。运行中由宿主 `PrepareSteer` 锁定当前回合，再从后台发送回答。正常结束后仍可在原会话续答，保留输入框草稿。
 
-重启时未完成的回合标为已停止，未答问题失效。打开历史不启动 Agent。发送后宿主建立新连接，用近期对话恢复上下文，不复用厂商原生会话 ID。交接使用相同的历史投影，具体见 [输入框与交接](03-composer-and-provider-switch.md)。
+重启时未完成的回合标为已停止，未答问题失效。同一 Agent 重连使用本机保存的原生会话 ID，不靠摘要恢复。适配器用 `NativeSession.NativeID()` 提供不透明句柄；若首轮才获知，另发 `Event.NativeID`。收到非空 `Config.NativeID` 必须恢复指定的会话，不支持、找不到或被占用时直接报错，不得新建替代会话。可读历史的适配器用 `Event.NativeTurnID` 标识原生回合。Codex 打开会话时可只读同步，不提交模型请求。跨 Agent 交接仍使用历史投影，具体见 [输入框与交接](03-composer-and-provider-switch.md)。
 
 ### Agent 返回的媒体附件
 
