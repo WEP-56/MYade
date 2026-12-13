@@ -500,24 +500,6 @@ func (a *App) contextMeter(t design.Tokens) {
 	}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 8})
 }
 
-func (a *App) composerCanSteer() bool {
-	t := a.runningTurn()
-	return t != nil && !t.Stopping && (a.host == nil || (t.SteerReady && t.SendingSteer == "" && !a.handoffPending())) && strings.TrimSpace(a.draft.Get()) != "" && len(a.attachmentList()) == 0
-}
-
-func (a *App) composerIntent(t design.Tokens) {
-	ui.Show(func() bool { return a.runningTurn() != nil }, func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(3, 7), s.Height(32), s.Background(t.Sunken), s.Radius(7)).Children(func() {
-			ui.Text(func() string {
-				if len(a.attachmentList()) > 0 {
-					return "调整方向只支持文字；附件保留在草稿中"
-				}
-				return "调整方向 · 补充内容会发给当前回合"
-			}).Style(s.FontSize(11), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		})
-	})
-}
-
 func (a *App) composerSend(t design.Tokens) {
 	stop := func() bool {
 		turn := a.runningTurn()
@@ -536,10 +518,10 @@ func (a *App) composerSend(t design.Tokens) {
 			if a.runningTurn().SendingSteer != "" {
 				return "正在发送补充消息"
 			}
-			if !a.composerCanSteer() {
-				return "暂时无法调整本轮方向"
+			if a.pendingPrompt() != nil {
+				return "已有待发消息"
 			}
-			return "调整本轮方向"
+			return "加入待发"
 		case a.handoffPending():
 			return "交接并发送"
 		case a.editMessage.Get() != "":
@@ -568,8 +550,8 @@ func (a *App) composerSend(t design.Tokens) {
 			}
 			return "创建本地会话 · Enter 确认"
 		case a.runningTurn() != nil:
-			if a.composerCanSteer() {
-				return "Enter 调整本轮方向 · 清空输入框可停止"
+			if !stop() && a.pendingPrompt() == nil {
+				return "Enter 加入待发 · 不会打断本轮"
 			}
 			return label()
 		case a.handoffPending():
@@ -582,7 +564,7 @@ func (a *App) composerSend(t design.Tokens) {
 			return !a.canCreateSession()
 		}
 		if turn := a.runningTurn(); turn != nil {
-			return turn.Stopping || (!stop() && !a.composerCanSteer())
+			return turn.Stopping || (!stop() && (turn.SendingSteer != "" || a.pendingPrompt() != nil))
 		}
 		return (a.handoffPending() && a.waitingForModels()) || (strings.TrimSpace(a.draft.Get()) == "" && len(a.attachmentList()) == 0)
 	}).Style(s.NoShrink(true), s.Radius(999), s.Disabled(s.Opacity(.5)))

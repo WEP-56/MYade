@@ -112,9 +112,8 @@ func (a *App) composer(t design.Tokens) {
 							}, func() { ui.Text("取消交接") }).Label("取消交接").Disabled(a.settingsLocked)
 						})
 					})
-				} else {
-					a.composerIntent(t)
 				}
+				a.queueBar(t)
 				a.editBanner(t)
 				a.attachmentTiles(t)
 				var editor *ui.TextAreaElement
@@ -124,10 +123,10 @@ func (a *App) composer(t design.Tokens) {
 				editor.ObserveInput(observeCaret)
 				editor.Placeholder(func() string {
 					if a.runningTurn() != nil {
-						if a.host != nil && !a.runningTurn().SteerReady {
-							return "当前暂不能插话，可先写下草稿…"
+						if a.pendingPrompt() != nil {
+							return "可继续写草稿，待发消息不会被覆盖…"
 						}
-						return "补充要求，调整本轮方向…"
+						return "按 Enter 加入待发，再选择发送时机…"
 					}
 					if ag := a.agent(a.currentComposerConfig().agent); ag != nil {
 						return "给 " + ag.Name + " 留个话…"

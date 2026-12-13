@@ -102,6 +102,9 @@ func (a *App) changePreviewTurn(messageID string, change func(*data.Turn) bool) 
 		return false
 	}
 	m.Turn = &next
+	if next.State != data.TurnRunning {
+		a.settleQueue(c, m)
+	}
 	a.bump(a.convRev)
 	return true
 }
@@ -144,17 +147,11 @@ func (a *App) respondPreview(messageID, requestID, answer string) {
 }
 
 func (a *App) steerPreview(text string) {
-	if len(a.attachments) != 0 {
-		a.pushToast("调整方向只支持文字，附件仍在草稿中", "neutral")
-		return
-	}
 	if m := lastMessage(a.activeConversation()); m != nil && text != "" {
-		if a.changePreviewTurn(m.ID, func(turn *data.Turn) bool {
+		a.changePreviewTurn(m.ID, func(turn *data.Turn) bool {
 			turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("steer"), Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Request: data.RequestAnswered})
 			return true
-		}) {
-			a.clearDraft()
-		}
+		})
 	}
 }
 

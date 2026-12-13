@@ -268,7 +268,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		a.pushToast("命令不支持附件，请先移除附件或改为普通消息", "warn")
 		return false
 	}
-	files, ok := a.prepareAttachments(m.Attachments)
+	files, ok := a.prepareAttachments(cwd, m.Attachments)
 	if !ok {
 		return false
 	}
@@ -437,6 +437,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			if !row.Unsent && configChanged(revision, a.probes[next.agent].revision(project)) {
 				delete(a.catalogs, id)
 			}
+			a.settleQueue(conv, row)
 			a.bump(a.convRev)
 			a.saveLocal()
 		})
@@ -496,8 +497,8 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		a.host.Drop(id)
 	}
 	if err := a.host.StartTurn(req, sink, finish); err != nil {
-		if editing {
-			a.pushToast("未能重发："+err.Error(), "warn")
+		if editing || a.queued[id] != nil && a.queued[id].after {
+			a.pushToast("未能发送："+err.Error(), "warn")
 			return false
 		}
 		finish(err)
@@ -713,7 +714,8 @@ func (a *App) respondTurn(message, request, option string) {
 
 // Keep the entry at the insertion point even when more output arrives before
 // the acknowledgement. Never take a draft from a different conversation.
-func (a *App) steerLive(c *data.Conversation, text string) {
+func (a *App) steerLive(c *data.Conversation, draft string) {
+	text := strings.TrimSpace(draft)
 	m := lastMessage(c)
 	id, message, entry := c.ID, m.ID, a.uid("steer")
 	send := a.host.PrepareSteer(id, text)
@@ -722,8 +724,6 @@ func (a *App) steerLive(c *data.Conversation, text string) {
 	index := len(t.Entries)
 	t.Entries = append(slices.Clone(t.Entries), data.TimelineEntry{ID: entry, Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Title: "正在发送补充消息…", Request: data.RequestSending})
 	m.Turn = &t
-	draft := a.draft.Peek()
-	a.clearDraft()
 	a.bump(a.convRev)
 	post := a.post
 	go func() {
@@ -755,14 +755,14 @@ func (a *App) steerLive(c *data.Conversation, text string) {
 			} else {
 				e.Request, e.Title = data.RequestExpired, "补充消息发送失败 · "+err.Error()
 				if _, switching := a.handoffs[id]; lastMessage(conv) == row && !switching {
-					if a.activeConv.Peek() == id {
-						if a.draft.Peek() == "" {
-							a.draft.Set(draft)
-						}
-					} else if a.drafts[id] == "" {
+					if a.activeConv.Peek() == id && a.draft.Peek() == "" && len(a.attachments) == 0 {
+						a.draft.Set(draft)
+					} else if a.activeConv.Peek() != id && a.drafts[id] == "" && len(a.attachmentDrafts[id]) == 0 {
 						a.drafts[id] = draft
-						a.savePreferences()
+					} else if a.queued[id] == nil {
+						a.queued[id] = &queuedPrompt{localDraft: localDraft{Text: draft}, turn: message}
 					}
+					a.savePreferences()
 				}
 			}
 			row.Turn = &next

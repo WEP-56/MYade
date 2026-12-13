@@ -169,19 +169,7 @@ func (a *App) submit() {
 		return
 	}
 	if a.runningTurn() != nil {
-		if len(a.attachments) > 0 {
-			a.pushToast("插话仅支持文字，附件已保留到下一轮", "neutral")
-			return
-		}
-		if a.host == nil {
-			a.steerPreview(text)
-		} else if text != "" && !a.runningTurn().Stopping {
-			if a.composerCanSteer() {
-				a.steerLive(c, text)
-			} else if a.runningTurn().SendingSteer == "" {
-				a.pushToast("当前回合暂时无法接收补充消息，已保留草稿", "neutral")
-			}
-		}
+		a.queueDraft(c)
 		return
 	}
 	if text == "" && len(a.attachments) == 0 {

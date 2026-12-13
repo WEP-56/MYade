@@ -83,7 +83,8 @@ func TestTimelinePreviewFlow(t *testing.T) {
 	capture("timeline-approval")
 	messageID := lastMessage(a.activeConversation()).ID
 	typeInto("会话内容", "优先看键盘。")
-	click("调整本轮方向")
+	click("加入待发")
+	click("立即插话")
 	visible("你调整了本轮方向", false)
 	visible("优先看键盘。", true)
 	m := lastMessage(a.activeConversation())

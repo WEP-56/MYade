@@ -34,6 +34,7 @@ type App struct {
 	post              func(func())
 	handoffs          map[string]composerConfig
 	drafts            map[string]string
+	queued            map[string]*queuedPrompt
 	openPanes         map[string]bool
 	attachmentDrafts  map[string][]data.Attachment
 	ownedPictures     map[string]bool
@@ -133,6 +134,7 @@ func New() *App {
 	a := &App{
 		appearance: ui.NewSignal(design.DefaultAppearance),
 		extensions: ui.NewSignal(data.DefaultExtensions),
+		queued:     make(map[string]*queuedPrompt),
 
 		handoffs: make(map[string]composerConfig), drafts: make(map[string]string), openPanes: make(map[string]bool), catalogs: make(map[string]*agent.Catalog), usage: make(map[string]agent.Usage),
 		probes: make(map[string]modelProbeState), panelStates: make(map[string]*panelProjectState), starting: ui.NewSignal(false), fullAccessOpen: ui.NewSignal(false),

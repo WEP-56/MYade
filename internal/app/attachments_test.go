@@ -153,6 +153,8 @@ func TestAttachmentOnlyMissingAndDraft(t *testing.T) {
 	paste(t, v, cover)
 	v.Key(0, ui.KeyEnter)
 	v.Frame()
+	v.checkDisabled(t, true, "立即插话")
+	v.click(t, "撤回到输入框")
 	if len(a.attachments) != 1 || len(v.host.responses) > 0 || len(v.host.cancels) != 0 {
 		t.Fatal("steer consumed media or stopped turn")
 	}

@@ -309,6 +309,9 @@ func (a *App) sweepPictures() {
 		}
 	}
 	if !a.closed || a.local != nil {
+		for _, q := range a.queued {
+			mark(q.Files)
+		}
 		for _, edit := range a.edits {
 			for _, m := range edit.tail {
 				mark(m.Attachments)
@@ -329,11 +332,11 @@ func (a *App) sweepPictures() {
 	}
 }
 
-func (a *App) prepareAttachments(files []data.Attachment) ([]agent.Attachment, bool) {
+func (a *App) prepareAttachments(root string, files []data.Attachment) ([]agent.Attachment, bool) {
 	var out []agent.Attachment
 	for _, att := range files {
 		if att.Kind == "reference" {
-			if _, err := workspace.ReferenceInfo(a.projectRoot(), att.Path); err != nil {
+			if _, err := workspace.ReferenceInfo(root, att.Path); err != nil {
 				a.pushToast(att.Label+"："+err.Error(), "warn")
 				return nil, false
 			}
@@ -424,7 +427,7 @@ func (a *App) attachmentTiles(t design.Tokens) {
 			})
 		})
 		ui.Show(func() bool { return a.host != nil && a.runningTurn() != nil }, func() {
-			ui.Text("插话仅支持文字；附件会保留到下一轮。").Style(s.FontSize(11), s.TextColor(t.TextMuted))
+			ui.Text("含附件的消息可加入待发，不支持立即插话。").Style(s.FontSize(11), s.TextColor(t.TextMuted))
 		})
 	})
 }

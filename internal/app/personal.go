@@ -34,7 +34,8 @@ type uiSnapshot struct {
 	Project, Agent, Model, Effort     string
 	OpenPanes                         map[string]bool
 	Drafts                            map[string]localDraft
-	Pictures                          []string // managed clipboard names only, never arbitrary paths
+	Queued                            map[string]localDraft `json:",omitempty"`
+	Pictures                          []string              // managed clipboard names only, never arbitrary paths
 }
 
 type localDraft struct {
@@ -76,12 +77,21 @@ func (a *App) preferencesSnapshot() *uiSnapshot {
 		OpenPanes: maps.Clone(a.openPanes), Drafts: a.savedDrafts(),
 	}
 	p.OpenPanes[a.composerKey()] = a.workspaceOpen.Peek()
-	for _, d := range p.Drafts {
+	rememberPictures := func(d localDraft) {
 		for _, file := range d.Files {
 			if a.ownedPictures[file.Path] {
 				p.Pictures = append(p.Pictures, filepath.Base(file.Path))
 			}
 		}
+	}
+	for _, d := range p.Drafts {
+		rememberPictures(d)
+	}
+	p.Queued = make(map[string]localDraft, len(a.queued))
+	for id, q := range a.queued {
+		// Persist content only. Consent to send belongs to a live turn.
+		p.Queued[id] = localDraft{q.Text, slices.Clone(q.Files)}
+		rememberPictures(q.localDraft)
 	}
 	return p
 }
@@ -224,13 +234,8 @@ func (a *App) loadPreferences(file string) error {
 	}
 	a.attachmentDrafts = make(map[string][]data.Attachment)
 	a.ownedPictures = make(map[string]bool)
-	for key, draft := range p.Drafts {
-		if !keys[key] {
-			continue
-		}
-		if draft.Text != "" {
-			a.drafts[key] = draft.Text
-		}
+	restoreFiles := func(draft localDraft) []data.Attachment {
+		var files []data.Attachment
 		seen := map[string]bool{}
 		for _, att := range draft.Files {
 			if len(seen) >= agent.MaxAttachments || seen[att.ID] || att.ID == "" || att.Label == "" || !filepath.IsAbs(att.Path) || filepath.Clean(att.Path) != att.Path || strings.HasPrefix(filepath.ToSlash(att.Path), "//") || strings.ContainsAny(att.Path, "\x00\r\n") {
@@ -241,9 +246,29 @@ func (a *App) loadPreferences(file string) error {
 			}
 			seen[att.ID] = true
 			att.Restored = true
-			a.attachmentDrafts[key] = append(a.attachmentDrafts[key], att)
+			files = append(files, att)
 			if att.Kind == "image" && a.managedPicture(att.Path) && slices.Contains(p.Pictures, filepath.Base(att.Path)) {
 				a.ownedPictures[att.Path] = true
+			}
+		}
+		return files
+	}
+	for key, draft := range p.Drafts {
+		if !keys[key] {
+			continue
+		}
+		if draft.Text != "" {
+			a.drafts[key] = draft.Text
+		}
+		if files := restoreFiles(draft); len(files) != 0 {
+			a.attachmentDrafts[key] = files
+		}
+	}
+	for _, c := range a.convs {
+		if d, ok := p.Queued[c.ID]; ok {
+			d.Files = restoreFiles(d)
+			if d.Text != "" || len(d.Files) > 0 {
+				a.queued[c.ID] = &queuedPrompt{localDraft: d}
 			}
 		}
 	}
