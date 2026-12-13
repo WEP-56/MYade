@@ -72,6 +72,7 @@ func (l *localStore) run() {
 // NewDesktop restores local UI data. Invalid or unrecognized files are left alone.
 func NewDesktop() (*App, error) {
 	a := New()
+	a.phone.ready = true
 	host := agenthost.NewHost()
 	a.bindHost(host)
 	a.readNativeHistory = host.ReadNativeHistory
@@ -172,6 +173,9 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	if a.phone.link != nil {
+		a.phone.link.Close()
+	}
 	if g := a.onboarding.Peek(); g != nil {
 		g.stopDiscovery()
 	}

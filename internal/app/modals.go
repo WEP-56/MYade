@@ -97,7 +97,7 @@ func (a *App) settingsDialog(t design.Tokens) {
 						ui.Text("把 MYade 捏成你最顺手的样子").Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
 					})
 					ui.DynamicOn(a.settingsTab.Get, func(selected string) {
-						for _, id := range []string{"appearance", "desktop", "agents", "archive", "shortcuts"} {
+						for _, id := range []string{"appearance", "desktop", "connections", "agents", "archive", "shortcuts"} {
 							if id == "desktop" && a.desktop == nil {
 								continue
 							}
@@ -142,6 +142,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 						switch tab {
 						case "desktop":
 							a.settingsDesktop(t)
+						case "connections":
+							a.settingsPhone(t)
 						case "agents":
 							a.settingsAgents(t)
 						case "archive":
@@ -162,6 +164,8 @@ func settingsTabIcon(id string) *ui.SVG {
 	switch id {
 	case "desktop":
 		return icons.Monitor
+	case "connections":
+		return icons.Smartphone
 	case "agents":
 		return icons.Radar
 	case "archive":
@@ -177,6 +181,8 @@ func settingsTabLabel(id string) string {
 	switch id {
 	case "desktop":
 		return "启动与托盘"
+	case "connections":
+		return "连接"
 	case "agents":
 		return "Agent 管理"
 	case "archive":

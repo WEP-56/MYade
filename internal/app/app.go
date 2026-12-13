@@ -34,6 +34,7 @@ const (
 type App struct {
 	win               *mygo.Window
 	desktop           *desktopState
+	phone             *phonePane
 	host              conversationHost
 	post              func(func())
 	handoffs          map[string]composerConfig
@@ -202,6 +203,7 @@ func New() *App {
 		editTarget:  ui.NewSignal(editTarget{}),
 		edits:       make(map[string]*messageEdit),
 	}
+	a.phone = newPhonePane()
 	a.onboarding = ui.NewSignal[*setupGuide](nil)
 	a.discoverSetup = discoverWorkspaces
 	a.designs = newDesignSession(a)
@@ -313,6 +315,14 @@ func (a *App) rpcLog() []data.RpcPacket {
 func (a *App) View() {
 	c := ui.Current()
 	a.post = c.Post
+	if a.phone.ready {
+		c.Post(func() {
+			if !a.closed {
+				a.bindPhone(c)
+			}
+		})
+	}
+	a.phone.watch()
 	a.watchPreferences(c)
 	a.designs.watch(c)
 	a.watchReadConversation(c)
@@ -434,6 +444,7 @@ func (a *App) shell(t design.Tokens, ap design.Appearance) {
 	a.designs.mcpDialog(t)
 	a.designs.createDialog(t)
 	a.imageViewerDialog(t)
+	a.phoneDialogs(t)
 	_ = ap
 }
 

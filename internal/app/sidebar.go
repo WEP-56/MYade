@@ -43,6 +43,7 @@ func (a *App) sidebar(t design.Tokens) {
 			})
 			ui.ForStore(a.projectList, func(p data.Project) string { return p.ID }, func(p *ui.Store[data.Project]) { a.projectRow(t, p) })
 		})
+		a.phoneFooter(t)
 	})
 }
 
@@ -90,7 +91,7 @@ func (a *App) watchReadConversation(c *ui.Context) {
 	ui.Watch(func() string {
 		id := a.activeConv.Get()
 		if id == "" || !a.unread.Has(id) || !active.Get() || hidden.Get() || a.libraryOpen() ||
-			a.settingsOpen.Get() || a.hubOpen.Get() || a.commandOpen.Get() || a.fullAccessOpen.Get() ||
+			a.phone.open.Get() || a.phone.action.Get().ID != "" || a.settingsOpen.Get() || a.hubOpen.Get() || a.commandOpen.Get() || a.fullAccessOpen.Get() ||
 			a.addProjectOpen.Get() || a.renameOpen.Get() || a.removal.Get() != (removalTarget{}) || a.editTarget.Get() != (editTarget{}) {
 			return ""
 		}
