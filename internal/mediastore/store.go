@@ -329,7 +329,7 @@ func (t *Turn) Receive(m *agent.Media) (*data.Attachment, string) {
 			return nil, err.Error()
 		}
 	}
-	if len(raw) > 48<<20-t.total {
+	if len(raw) > agent.MaxTurnOutputBytes-t.total {
 		t.full = true
 		return nil, "本轮媒体附件合计超过 48 MiB，已忽略后续附件"
 	}

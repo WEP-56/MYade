@@ -12,6 +12,7 @@ import (
 	"myade/internal/agenthost"
 	"myade/internal/data"
 	"myade/internal/icons"
+	"myade/internal/mediastore"
 	"myade/internal/workspace"
 )
 
@@ -285,18 +286,33 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	m.AgentID, m.Unsent = next.agent, switching
 	post := a.post
 	var mu sync.Mutex
-	var events []agent.Event
+	type delivery struct {
+		agent.Event
+		media *data.Attachment
+	}
+	outputs := mediastore.Turn{Store: a.media, Provider: next.agent, Cwd: cwd}
+	var events []delivery
 	var recorded agent.TurnTokens
 	var models agent.ModelTokens
 	// Merge adjacent deltas while a UI delivery is already queued. An approval
 	// always breaks the text stream, as in Paseo's stream coalescer.
 	sink := func(ev agent.Event) {
+		// Materialize only a typed output, on the host worker, before queuing
+		// anything to the window. Never retain transport bytes in the batch.
+		var output *data.Attachment
+		if ev.Media != nil {
+			output, ev.Notice = outputs.Receive(ev.Media)
+			if output == nil && ev.Notice == "" {
+				return
+			}
+			ev.Media = nil
+		}
 		mu.Lock()
 		schedule := len(events) == 0
 		if n := len(events); n > 0 && ev.Text != "" && events[n-1].Text != "" {
 			events[n-1].Text += ev.Text
 		} else {
-			events = append(events, ev)
+			events = append(events, delivery{Event: ev, media: output})
 		}
 		mu.Unlock()
 		if schedule {
@@ -315,10 +331,12 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 					if e.Recorded.Total > 0 {
 						recorded, models = e.Recorded, e.ByModel
 					}
-					if e.Status != "" || e.Text != "" || e.Activity != nil || e.Approval != nil || e.Notice != "" {
+					if e.media != nil || e.Status != "" || e.Text != "" || e.Activity != nil || e.Approval != nil || e.Notice != "" {
 						turn.Status = e.Status
 					}
 					switch {
+					case e.media != nil:
+						turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("media"), Kind: data.EntryMedia, Media: e.media})
 					case e.SteerReady:
 						turn.SteerReady = !turn.Stopping
 					case e.EditorText != nil:
@@ -401,9 +419,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				}
 				row.Turn = &turn
 				a.bump(a.convRev)
-				// Persist outstanding approval cards promptly; streamed text is flushed
+				// Persist media and outstanding approval cards promptly; streamed text is flushed
 				// on completion/close instead of rewriting history for every delta.
-				if slices.ContainsFunc(batch, func(e agent.Event) bool { return e.Approval != nil }) {
+				if slices.ContainsFunc(batch, func(e delivery) bool { return e.Approval != nil || e.media != nil }) {
 					a.saveLocal()
 				}
 			})
