@@ -141,15 +141,10 @@ func timelineNotice(t design.Tokens, entry func() data.TimelineEntry) {
 }
 
 func (a *App) replyText(t design.Tokens, text func() string, done func() bool) {
-	view := a.timelineMarkdown(t, text, done)
-	ui.Row().Group().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(5)).Children(func() {
-		view.Style(s.Grow(1), s.MinWidth(0))
-		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
-			ui.Show(func() bool { return selectedPassage(view.Element) != "" }, func() {
-				iconButton(t, BtnGhost, BtnIconSM, icons.StickyNote, 13, "引用所选文本", "引用所选文本", func() { a.quoteReply(selectedPassage(view.Element)) })
-			})
-			ui.Show(done, func() { copyTimeline(t, "复制 Agent 正文", text) })
-		})
+	ui.Box().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		view := a.timelineMarkdown(t, text, done)
+		view.Style(s.Width(s.Fill), s.MinWidth(0))
+		selectionToolbar(t, view.Element, a.quoteReply)
 	})
 }
 

@@ -247,10 +247,14 @@ func quotePassage(src string) string {
 	}
 	return strings.Join(out, "\n")
 }
-func selectedPassage(el ui.Element) string {
+func selectedPassage(parts []ui.SelectedText) string {
 	var words []string
-	for _, p := range el.SelectedTexts() {
-		words = append(words, string([]rune(p.Text)[p.Start:p.End]))
+	for _, p := range parts {
+		text := []rune(p.Text)
+		if p.Start < 0 || p.End < p.Start || p.End > len(text) {
+			return "" // The stream replaced the text before selection cleanup.
+		}
+		words = append(words, string(text[p.Start:p.End]))
 	}
 	return strings.Join(words, "\n")
 }
