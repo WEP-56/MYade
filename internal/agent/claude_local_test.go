@@ -20,6 +20,8 @@ func TestClaudeLocalQuestions(t *testing.T) {
 		t.Skip("set MYADE_SMOKE_PROVIDER to claude-code")
 	}
 	var calls atomic.Int32
+	var resumed atomic.Bool
+	var handle atomic.Value
 	var received atomic.Pointer[string]
 	var toolID atomic.Pointer[string]
 	var next atomic.Pointer[string]
@@ -44,6 +46,9 @@ func TestClaudeLocalQuestions(t *testing.T) {
 		if !body.Stream || len(body.Messages) == 0 {
 			http.NotFound(w, r)
 			return
+		}
+		if b := string(raw(body.Messages)); strings.Contains(b, "next-after-restart") && strings.Contains(b, "resume") && strings.Contains(b, "done") {
+			resumed.Store(true)
 		}
 		n := calls.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -97,7 +102,8 @@ func TestClaudeLocalQuestions(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	s, err := openClaude(ctx, Config{Executable: exe, Cwd: dir, env: map[string]string{"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": h.URL, "ANTHROPIC_API_KEY": "local-fixture", "ANTHROPIC_AUTH_TOKEN": "local-fixture", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}}, false)
+	cfg := Config{Executable: exe, Cwd: dir, env: map[string]string{"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": h.URL, "ANTHROPIC_API_KEY": "local-fixture", "ANTHROPIC_AUTH_TOKEN": "local-fixture", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}}
+	s, err := openClaude(ctx, cfg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +111,9 @@ func TestClaudeLocalQuestions(t *testing.T) {
 	var text string
 	cards := 0
 	err = s.Prompt(ctx, "ask", func(e Event) {
+		if e.NativeID != "" {
+			handle.Store(e.NativeID)
+		}
 		text += e.Text
 		if a := e.Approval; a != nil {
 			cards++
@@ -183,5 +192,18 @@ func TestClaudeLocalQuestions(t *testing.T) {
 	text = ""
 	if err := s.Prompt(ctx, "resume", func(e Event) { text += e.Text }); err != nil || text != "done" {
 		t.Fatalf("resume %q: %v", text, err)
+	}
+	cfg.NativeID = s.NativeID()
+	s.Close()
+	if cfg.NativeID == "" || handle.Load() != cfg.NativeID {
+		t.Fatal("Claude didn't provide an ID")
+	}
+	again, err := openClaude(ctx, cfg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if err = again.Prompt(ctx, "next-after-restart", func(Event) {}); err != nil || !resumed.Load() || again.NativeID() != cfg.NativeID {
+		t.Fatalf("Claude failed to resume with previous output: %v", err)
 	}
 }

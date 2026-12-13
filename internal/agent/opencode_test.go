@@ -106,3 +106,57 @@ data: {"type":"form.created","data":{"form":{"id":"f","sessionID":"s","title":"é
 		t.Fatal("requests did not settle")
 	}
 }
+
+func TestOpenCodeResume(t *testing.T) {
+	for _, test := range []string{"ok", "missing", "mismatch", "other-directory", "active", "busy", "archived", "invalid"} {
+		t.Run(test, func(t *testing.T) {
+			root := t.TempDir()
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" {
+					t.Error("resume must be read-only")
+				}
+				switch r.URL.Path {
+				case "/session/ses_test":
+					if test == "missing" {
+						http.NotFound(w, r)
+						return
+					}
+					d := map[string]any{"id": "ses_test", "agent": "plan", "location": map[string]string{"directory": root}}
+					switch test {
+					case "mismatch":
+						d["id"] = "different"
+					case "busy":
+						d["time"] = map[string]int{"busy": 4, "idle": 3}
+					case "archived":
+						d["time"] = map[string]int{"archived": 9}
+					case "other-directory":
+						d["location"] = map[string]string{"directory": root + "other"}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": d})
+				case "/session/active":
+					if test == "active" {
+						fmt.Fprint(w, `{"data":{"ses_test":{"type":"running"}}}`)
+						return
+					}
+					fmt.Fprint(w, `{"data":{}}`)
+				default:
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+				}
+			}))
+			defer h.Close()
+			s := &ocSession{cwd: root, ocServer: &ocServer{client: h.Client(), base: h.URL}}
+			id := "ses_test"
+			if test == "invalid" {
+				id = "../active"
+			}
+			err := s.resume(t.Context(), id)
+			if test == "ok" {
+				if err != nil || s.NativeID() != id || s.path != "/session/"+id || s.mode != "plan" {
+					t.Fatalf("failed to bind: %v", err)
+				}
+			} else if err == nil || s.NativeID() != "" {
+				t.Fatalf("unexpected resume: %v", err)
+			}
+		})
+	}
+}

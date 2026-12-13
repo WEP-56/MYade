@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,13 @@ func TestOpenCodeLocalFixture(t *testing.T) {
 		t.Skip("set MYADE_SMOKE_PROVIDER to opencode")
 	}
 	var status atomic.Int32
+	var resumed atomic.Bool
+	var handle atomic.Value
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "next-after-restart") && strings.Contains(string(body), "hello world") {
+			resumed.Store(true)
+		}
 		if code := status.Load(); code != 0 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(int(code))
@@ -42,7 +49,8 @@ data: [DONE]
 	config := fmt.Sprintf(`{"model":"local-test/local-model","enabled_providers":["local-test"],"provider":{"local-test":{"npm":"@ai-sdk/openai-compatible","name":"Local","options":{"baseURL":"%s/v1","apiKey":"local-only"},"models":{"local-model":{"name":"Local","limit":{"context":128000,"output":8192}}}}}}`, h.URL)
 	ctx, done := context.WithTimeout(t.Context(), 30*time.Second)
 	defer done()
-	session, err := (openCodeDriver{}).Open(ctx, Config{Executable: exe, Cwd: dir, env: map[string]string{"OPENCODE_CONFIG_CONTENT": config, "XDG_DATA_HOME": dir, "XDG_CONFIG_HOME": dir, "XDG_STATE_HOME": dir, "XDG_CACHE_HOME": dir}})
+	params := Config{Executable: exe, Cwd: dir, env: map[string]string{"OPENCODE_CONFIG_CONTENT": config, "XDG_DATA_HOME": dir, "XDG_CONFIG_HOME": dir, "XDG_STATE_HOME": dir, "XDG_CACHE_HOME": dir, "HOME": dir, "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}}
+	session, err := (openCodeDriver{}).Open(ctx, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +58,12 @@ data: [DONE]
 	s := session.(*ocSession)
 	cfg := Settings{Model: "local-test/local-model"}
 	var text string
-	sink := func(e Event) { text += e.Text }
+	sink := func(e Event) {
+		if e.NativeID != "" {
+			handle.Store(e.NativeID)
+		}
+		text += e.Text
+	}
 	if err := s.PromptWithSettings(ctx, "test", cfg, sink); err != nil || text != "hello world" {
 		t.Fatalf("stream %q: %v", text, err)
 	}
@@ -77,5 +90,18 @@ data: [DONE]
 	cfg.Permission = PermissionPlan
 	if err := s.PromptWithSettings(ctx, "again", cfg, sink); err != nil || text != "hello world" {
 		t.Fatalf("resume %q: %v", text, err)
+	}
+	params.NativeID = s.NativeID()
+	s.Close()
+	if params.NativeID == "" || handle.Load() != params.NativeID {
+		t.Fatal("OpenCode didn't provide an ID")
+	}
+	again, err := (openCodeDriver{}).Open(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if err = again.(*ocSession).PromptWithSettings(ctx, "next-after-restart", cfg, func(Event) {}); err != nil || !resumed.Load() || again.(*ocSession).NativeID() != params.NativeID {
+		t.Fatalf("OpenCode failed to resume with previous output: %v", err)
 	}
 }

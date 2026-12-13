@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -30,7 +31,18 @@ type piSession struct {
 	incoming chan piEvent
 	catalog  Catalog
 	dialogs  map[string]*piDialog
+	id       string
 }
+
+func (s *piSession) NativeID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.id
+}
+
+// Pi 1.10 creates UUIDv7 handles. Use the exact UUID with --session, not a
+// filename or --session-id (which silently creates a session when missing).
+var piUUID = regexp.MustCompile("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 
 func (piDriver) Open(ctx context.Context, c Config) (Session, error) {
 	return startPi(ctx, c, false)
@@ -53,7 +65,15 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	args := []string{"--mode", "rpc", "--no-session"}
+	args := []string{"--mode", "rpc"}
+	if probe {
+		args = append(args, "--no-session")
+	} else if c.NativeID != "" {
+		if !piUUID.MatchString(c.NativeID) {
+			return nil, errors.New("Pi 原会话 ID 无效")
+		}
+		args = append(args, "--session", c.NativeID)
+	}
 	var extension string
 	if probe {
 		args = append(args, "--no-approve", "--no-mcp", "--no-context-files", "--no-themes")
@@ -104,6 +124,17 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 		}
 		return nil
 	})
+	if !probe && c.NativeID != "" {
+		setup, cancel := context.WithTimeout(ctx, handshakeTimeout)
+		defer cancel()
+		var state piState
+		t := piTurn{s: s}
+		if err := t.call(setup, "get_state", nil, &state); err != nil || state.SessionID != c.NativeID || state.SessionFile == "" || state.MessageCount <= 0 {
+			s.Close()
+			return nil, errors.New("无法恢复当前工作区的 Pi 原会话，请检查本机会话记录")
+		}
+		s.id = state.SessionID
+	}
 	return s, nil
 }
 
@@ -154,13 +185,27 @@ func (m piModel) model(levels []string) Model {
 	return out
 }
 
+type piState struct {
+	Model                  piModel
+	ThinkingLevel          string
+	SessionID, SessionFile string
+	MessageCount           int
+}
+
 func (t *piTurn) readCatalog(ctx context.Context) error {
-	var state struct {
-		Model         piModel
-		ThinkingLevel string
-	}
+	var state piState
 	if err := t.call(ctx, "get_state", nil, &state); err != nil {
 		return err
+	}
+	id := t.s.NativeID()
+	if id != "" && (state.SessionID != id || state.SessionFile == "") {
+		return errors.New("Pi 返回的会话与原会话不符")
+	}
+	if state.SessionFile != "" && piUUID.MatchString(state.SessionID) && id == "" {
+		t.s.mu.Lock()
+		t.s.id = state.SessionID
+		t.s.mu.Unlock()
+		t.s.emit(Event{NativeID: state.SessionID})
 	}
 	var list struct{ Models []piModel }
 	if err := t.call(ctx, "get_available_models", nil, &list); err != nil {

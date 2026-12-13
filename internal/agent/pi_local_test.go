@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +18,13 @@ func TestPiLocalFixture(t *testing.T) {
 	if os.Getenv("MYADE_SMOKE_PROVIDER") != Pi {
 		t.Skip("set MYADE_SMOKE_PROVIDER to pi")
 	}
-	var succeed atomic.Bool
+	var succeed, resumed atomic.Bool
+	var handle atomic.Value
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "next-after-restart") && strings.Contains(string(body), "hello world") {
+			resumed.Store(true)
+		}
 		if succeed.Load() {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, `data: {"id":"test","object":"chat.completion.chunk","model":"test","created":1,"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}]}
@@ -72,6 +78,9 @@ data: [DONE]
 	defer s.Close()
 	var success, retried bool
 	sink := func(e Event) {
+		if e.NativeID != "" {
+			handle.Store(e.NativeID)
+		}
 		if a := e.Approval; a != nil {
 			ans := map[string]string{"ok": "yes", "s": "1", "i": "value:cancel", "e": "value:done"}[a.Title]
 			if err := s.Respond(a.ID, ans); err != nil {
@@ -126,5 +135,18 @@ data: [DONE]
 	})
 	if err != nil || text != "hello world" || usage.Total < 13 {
 		t.Fatalf("success response %q usage %+v err %v", text, usage, err)
+	}
+	id := s.NativeID()
+	s.Close()
+	if id == "" || handle.Load() != id {
+		t.Fatal("Pi didn't provide an ID")
+	}
+	again, err := startPi(ctx, Config{Executable: exe, Cwd: dir, env: map[string]string{"PI_CODING_AGENT_DIR": dir}, NativeID: id}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if err = again.Prompt(ctx, "next-after-restart", func(Event) {}); err != nil || !resumed.Load() || again.NativeID() != id {
+		t.Fatalf("Pi failed to resume with previous output: %v", err)
 	}
 }

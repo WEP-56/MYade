@@ -1,4 +1,5 @@
-import { query, type Query, type CanUseTool, type SDKUserMessage, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk"
+import { getSessionInfo, query, type Query, type CanUseTool, type SDKUserMessage, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk"
+import { relative } from "node:path"
 import { createInterface } from "node:readline"
 import { PassThrough } from "node:stream"
 import { randomUUID } from "node:crypto"
@@ -8,7 +9,7 @@ type Server = { name: string } & (
   | { type: "http" | "sse", url: string, headers?: Record<string,string> }
 )
 type ImageLimits = { count: number, base64Chars: number }
-type Open = { imageLimits: ImageLimits, cli: string, cwd: string, catalog: boolean, consult?: boolean, servers: Server[] | null }
+type Open = { resume?: string, imageLimits: ImageLimits, cli: string, cwd: string, catalog: boolean, consult?: boolean, servers: Server[] | null }
 type Prompt = { text: string, images?: { mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: string }[], model: string, effort: EffortLevel | null, mode: "default" | "plan" }
 type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
@@ -110,6 +111,14 @@ const canUseTool: CanUseTool = async (tool, args, { signal, toolUseID, title, de
 
 async function open(id: number, params: Open) {
   const servers = Object.fromEntries((params.servers ?? []).map(({name,...config}) => [name, config]))
+  // Never ask the SDK to select "the most recent" session. Verify the exact
+  // project-scoped transcript before the query receives input.
+  if (params.resume) {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.resume)) throw new Error("invalid id")
+    const info = await getSessionInfo(params.resume, {dir: params.cwd})
+    if (!info || info.sessionId !== params.resume || info.archived ||
+        (info.cwd && relative(params.cwd, info.cwd) !== "")) throw new Error("session unavailable")
+  }
   session = query({
     prompt: input as AsyncIterable<SDKUserMessage>,
     options: {
@@ -119,6 +128,7 @@ async function open(id: number, params: Open) {
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: params.catalog ? ["user"] : ["user","project","local"],
       persistSession: !params.catalog,
+      ...(params.resume ? {resume: params.resume} : {}),
       strictMcpConfig: params.catalog,
       mcpServers: servers,
       includePartialMessages: true,
@@ -141,7 +151,7 @@ async function open(id: number, params: Open) {
   })), models: models.map(m => ({
     id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [],
   })) } })
-  void consume(params.imageLimits).then(() => disconnected(), disconnected)
+  void consume(params).then(() => disconnected(), disconnected)
 }
 
 function disconnected(error?: unknown) {
@@ -152,8 +162,22 @@ function disconnected(error?: unknown) {
   process.stdout.end(() => process.exit(1))
 }
 
-async function consume(imageLimits: ImageLimits) {
+async function consume({imageLimits, resume, catalog, consult}: Open) {
+  let nativeID = resume
   for await (const message of session) {
+    // Only top-level initialization/results identify the conversation; never
+    // bind on a tool's child query or a replayed user message.
+    if (!catalog && !consult && ((message.type === "system" && message.subtype === "init") || message.type === "result")) {
+      const id = message.session_id
+      if (nativeID && id !== nativeID) {
+        session.close()
+        throw new Error("Claude Code 返回的会话与原会话不符")
+      }
+      if (id && !nativeID) {
+        nativeID = id
+        write({method: "nativeSession", params: {id}})
+      }
+    }
     const t = turn
     if (!t?.sent) continue
     if (message.type === "result") {
@@ -327,6 +351,7 @@ async function dispatch(line: string) {
       catch (error) {
         fail(id, String(error).includes("too old to read MCP servers")
           ? "此版本的 Claude Code 无法通过 SDK 接收 MCP 配置，请更新本机 CLI"
+          : params.resume ? "无法恢复当前工作区的 Claude Code 原会话，请检查本机记录和登录状态"
           : "Claude SDK 初始化失败，请检查本机 CLI、配置和登录状态")
       }
       break

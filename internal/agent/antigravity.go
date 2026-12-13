@@ -48,6 +48,8 @@ type agyConfig struct {
 
 var agyModes = map[Permission]string{PermissionAsk: "default", PermissionPlanFirst: "plan", PermissionAcceptEdits: "accept-edits"}
 
+func (s *agySession) NativeID() string { return s.id }
+
 func (agyDriver) Open(ctx context.Context, c Config) (Session, error) { return openAgy(ctx, c, false) }
 
 func (agyDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) {
@@ -99,8 +101,10 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	var init struct {
 		ProtocolVersion   int
 		AgentCapabilities struct {
-			PromptCapabilities struct{ Image bool }
-			MCP                struct{ HTTP, SSE bool } `json:"mcpCapabilities"`
+			PromptCapabilities  struct{ Image bool }
+			LoadSession         bool
+			SessionCapabilities struct{ Resume *struct{} }
+			MCP                 struct{ HTTP, SSE bool } `json:"mcpCapabilities"`
 		}
 	}
 	err = s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientInfo": map[string]string{"name": "myade", "version": "1"}, "clientCapabilities": map[string]any{"elicitation": map[string]any{"form": struct{}{}}}}, &init)
@@ -121,13 +125,41 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 		servers = append(servers, acpMCPEntry(server))
 	}
 	var opened agyConfig
-	if err := s.rpc.call(ctx, "session/new", map[string]any{"cwd": c.Cwd, "mcpServers": servers}, &opened); err != nil {
+	method := "session/new"
+	params := map[string]any{"cwd": c.Cwd, "mcpServers": servers}
+	if !probe && c.NativeID != "" {
+		// As in Paseo, load keeps the original ID. Only use the alternative
+		// resume method if advertised. Never retry a failed load as new.
+		switch {
+		case init.AgentCapabilities.LoadSession:
+			method = "session/load"
+		case init.AgentCapabilities.SessionCapabilities.Resume != nil:
+			method = "session/resume"
+		default:
+			s.Close()
+			return nil, errors.New("当前 Antigravity 未声明 ACP 会话恢复能力，请检查 agy 版本")
+		}
+		params["sessionId"] = c.NativeID
+	}
+	if err := s.rpc.call(ctx, method, params, &opened); err != nil {
 		s.Close()
+		if method != "session/new" {
+			return nil, errors.New("无法恢复 Antigravity 原会话，请检查 agy 版本和本机会话记录")
+		}
 		var rpc *rpcError
 		if errors.As(err, &rpc) && rpc.Code == -32000 {
 			return nil, fmt.Errorf("请先运行 agy login 登录：%w", err)
 		}
 		return nil, err
+	}
+	if method != "session/new" {
+		// ACP LoadSessionResponse needn't echo the ID. Replay traffic was
+		// received with no active sink, so no old messages/approvals are emitted.
+		if opened.SessionID != "" && opened.SessionID != c.NativeID {
+			s.Close()
+			return nil, errors.New("Antigravity 返回的会话与原会话不符")
+		}
+		opened.SessionID = c.NativeID
 	}
 	if opened.SessionID == "" {
 		s.Close()

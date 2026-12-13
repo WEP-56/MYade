@@ -27,8 +27,9 @@ type claudeSession struct {
 	meter claudeMeter
 	media mediaBatch
 	session
-	steerID string
-	catalog Catalog
+	steerID  string
+	nativeID string
+	catalog  Catalog
 }
 
 func init() {
@@ -117,6 +118,10 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	}
 	opts := map[string]any{"cli": c.Executable, "cwd": c.Cwd, "servers": c.MCP, "catalog": catalogOnly}
 	opts["imageLimits"] = map[string]int{"count": MaxAttachments, "base64Chars": base64.StdEncoding.EncodedLen(MaxOutputImageBytes)}
+	if c.NativeID != "" && !catalogOnly && !c.consult {
+		opts["resume"] = c.NativeID
+		s.nativeID = c.NativeID
+	}
 	if c.consult {
 		opts["consult"] = true
 	}
@@ -140,6 +145,12 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 		s.catalog.Models = append(s.catalog.Models, model)
 	}
 	return s, nil
+}
+
+func (s *claudeSession) NativeID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nativeID
 }
 
 func (s *claudeSession) PrepareSteer(text string) func() error {
@@ -174,7 +185,7 @@ func (s *claudeSession) PromptWithImages(ctx context.Context, text string, cfg S
 	s.setSink(f)
 	defer s.setSink(nil)
 	defer func() { s.mu.Lock(); s.steerID = ""; s.mu.Unlock() }()
-	s.emit(Event{Catalog: s.catalog.snapshot()})
+	s.emit(Event{Catalog: s.catalog.snapshot(), NativeID: s.NativeID()})
 	if _, err := s.catalog.command(text); err != nil {
 		return err
 	}
@@ -274,6 +285,11 @@ func (s *claudeSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "nativeSession":
+		s.mu.Lock()
+		s.nativeID = p.ID
+		s.mu.Unlock()
+		s.emit(Event{NativeID: p.ID})
 	case "steerReady":
 		// The bridge starts each prompt with this notification on the same
 		// ordered reader. Steers within a prompt share its output budget.

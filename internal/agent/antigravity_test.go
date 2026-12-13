@@ -17,6 +17,7 @@ func agyFixture() int {
 	args := strings.Join(os.Args[1:], " ")
 	probe := args == "acp --stdio --include-default-customizations=false"
 	remote := os.Getenv("MYADE_TEST_AGY_MCP_HTTP") == "yes"
+	resume := os.Getenv("MYADE_TEST_AGY_RESUME")
 	if !probe && args != "acp --stdio" {
 		return 1
 	}
@@ -64,7 +65,32 @@ func agyFixture() int {
 			if remote {
 				result["agentCapabilities"] = map[string]any{"mcpCapabilities": map[string]bool{"http": true}}
 			}
+			switch resume {
+			case "load", "mismatch", "failed":
+				result["agentCapabilities"] = map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"resume": struct{}{}}}
+			case "resume":
+				result["agentCapabilities"] = map[string]any{"sessionCapabilities": map[string]any{"resume": struct{}{}}}
+			}
 			send(wire{ID: m.ID, Result: raw(result)})
+		case "session/load", "session/resume":
+			cwd, _ := os.Getwd()
+			if p.Cwd != cwd || p.SessionID != "s" || p.MCPServers == nil || len(p.MCPServers) != 0 {
+				return 22
+			}
+			switch resume {
+			case "failed":
+				send(wire{ID: m.ID, Error: &rpcError{Code: -32000, Message: "private"}})
+			case "mismatch":
+				send(wire{ID: m.ID, Result: raw(map[string]string{"sessionId": "different"})})
+			default:
+				if m.Method != "session/"+resume {
+					return 23
+				}
+				text("s", "prior output")
+				var d agyConfig
+				_ = json.Unmarshal(raw(config()), &d)
+				send(wire{ID: m.ID, Result: raw(map[string]any{"configOptions": d.ConfigOptions})})
+			}
 		case "session/new":
 			cwd, _ := os.Getwd()
 			if p.Cwd != cwd || (probe && (p.MCPServers == nil || len(p.MCPServers) != 0)) {
@@ -398,4 +424,42 @@ func TestAGYMCPTransportNegotiation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+}
+
+func TestAntigravityResume(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capability := range []string{"load", "resume", "none", "mismatch", "failed"} {
+		t.Run(capability, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := Config{Executable: exe, Cwd: root, NativeID: "s", env: map[string]string{"HOME": root, "USERPROFILE": root, "MYADE_TEST_PROVIDER": Antigravity, "MYADE_TEST_AGY_RESUME": capability}}
+			s, err := openAgy(t.Context(), cfg, false)
+			if capability != "load" && capability != "resume" {
+				if s != nil {
+					s.Close()
+				}
+				if err == nil || strings.Contains(err.Error(), "private") {
+					t.Fatalf("expected a safe error: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if s.NativeID() != "s" {
+				t.Fatal("lost session ID")
+			}
+			err = s.PromptWithSettings(t.Context(), "plan-fixture", Settings{Permission: PermissionPlanFirst, Effort: "high"}, func(e Event) {
+				if e.Text != "" || e.Approval != nil {
+					t.Error("old history leaked into new turn")
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

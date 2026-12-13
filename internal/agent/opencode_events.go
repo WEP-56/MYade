@@ -144,7 +144,7 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	if err := s.configure(ctx, cfg); err != nil {
 		return err
 	}
-	sink(Event{Catalog: s.catalog.snapshot()})
+	sink(Event{Catalog: s.catalog.snapshot(), NativeID: s.id})
 	cmd, err := s.catalog.command(text)
 	if err != nil {
 		return err

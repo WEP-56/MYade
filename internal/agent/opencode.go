@@ -12,7 +12,9 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -263,7 +265,62 @@ func (openCodeDriver) Open(ctx context.Context, c Config) (Session, error) {
 		}
 	}
 	cat.Commands = server.commands(ctx)
-	return &ocSession{ocServer: server, cwd: c.Cwd, catalog: cat, defaultModel: cat.Current.Model, windows: windows, pending: map[string]*ocRequest{}}, nil
+	s := &ocSession{ocServer: server, cwd: c.Cwd, catalog: cat, defaultModel: cat.Current.Model, windows: windows, pending: map[string]*ocRequest{}}
+	if c.NativeID != "" {
+		if err := s.resume(ctx, c.NativeID); err != nil {
+			server.Close()
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *ocSession) NativeID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.id
+}
+
+// OpenCode v2 has no separate resume operation. Verify the exact stored
+// session in this server before any command, mode or model mutation.
+var ocID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,160}$")
+
+func (s *ocSession) resume(ctx context.Context, id string) error {
+	if !ocID.MatchString(id) || id == "active" {
+		return errors.New("OpenCode 原会话 ID 无效")
+	}
+	path := "/session/" + url.PathEscape(id)
+	var info struct {
+		Data struct {
+			ID, Agent, ParentID string
+			Time                struct{ Archived, Busy, Idle int64 }
+			Location            struct{ Directory string }
+			Model               struct{ ID, ProviderID, Variant string }
+		}
+	}
+	if err := s.call(ctx, "GET", path, nil, &info); err != nil {
+		return errors.New("无法读取 OpenCode 原会话，请检查本机记录和版本")
+	}
+	d := info.Data
+	a, b := filepath.Clean(d.Location.Directory), filepath.Clean(s.cwd)
+	sameDir := a == b || (runtime.GOOS == "windows" && strings.EqualFold(a, b))
+	if d.ID != id || d.ParentID != "" || d.Time.Archived != 0 || !filepath.IsAbs(a) || !sameDir {
+		return errors.New("OpenCode 原会话不可用或不属于当前工作区")
+	}
+	var active struct{ Data map[string]any }
+	if err := s.call(ctx, "GET", "/session/active", nil, &active); err != nil || active.Data == nil {
+		return errors.New("无法确认 OpenCode 原会话状态")
+	}
+	if _, ok := active.Data[id]; ok || d.Time.Busy > d.Time.Idle {
+		return errors.New("OpenCode 原会话仍在运行，请稍后重试")
+	}
+	s.id, s.path, s.mode = id, path, d.Agent
+	s.catalog.Current.Model = ""
+	if d.Model.ID != "" {
+		s.catalog.Current.Model = d.Model.ProviderID + "/" + d.Model.ID
+	}
+	s.catalog.Current.Effort = d.Model.Variant
+	return nil
 }
 
 func (s *ocSession) configure(ctx context.Context, cfg Settings) error {
@@ -304,7 +361,9 @@ func (s *ocSession) configure(ctx context.Context, cfg Settings) error {
 		if session.Data.ID == "" {
 			return errors.New("OpenCode 未返回会话 ID")
 		}
+		s.mu.Lock()
 		s.id = session.Data.ID
+		s.mu.Unlock()
 		s.path = "/session/" + url.PathEscape(s.id)
 	} else {
 		if mode != s.mode {
