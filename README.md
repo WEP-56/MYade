@@ -4,7 +4,7 @@ MYade 是用 Go 和 MyGo 构建的原生桌面编程工作台。你可以按项�
 
 右侧工作区还可以打开终端、浏览目录、逐个展开 Git 差异，并暂存和提交修改。点击会话里的网址，或在右栏浏览器输入 `localhost:5173` 这样的地址，即可预览网页。按 Ctrl+L 选择地址、Enter 跳转、Esc 还原，Ctrl+R 刷新（macOS 用 ⌘ 代替 Ctrl）。Windows 内嵌预览需要 WebView2 运行时。
 
-设计也在聊天右栏进行：在「设计画布」打开或导入 Open Vetta 的 `.vetd/`、`.vetdz`，继续编辑同一个项目。左侧「设计」用来找案例和大屏查看。设计预览使用本机 Node.js 和 npm；详见[设计画布文档](design-vetta/README.md)。
+设计从聊天右栏开始：选好工作区后，打开「设计」，确认在该目录中创建工程，就可以在对话中和 Agent 一起设计。也可以打开或导入 Open Vetta 的 `.vetd/`、`.vetdz`。左侧「设计」仅用于管理本地项目和大屏查看。设计预览使用本机 Node.js 和 npm；详见[设计画布文档](design-vetta/README.md)。
 
 ## 本地运行
 
