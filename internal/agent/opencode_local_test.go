@@ -20,6 +20,7 @@ func TestOpenCodeLocalFixture(t *testing.T) {
 	var status atomic.Int32
 	var resumed atomic.Bool
 	var handle atomic.Value
+	var anchor string
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(body), "next-after-restart") && strings.Contains(string(body), "hello world") {
@@ -62,6 +63,9 @@ data: [DONE]
 		if e.NativeID != "" {
 			handle.Store(e.NativeID)
 		}
+		if anchor == "" && e.NativeTurnID != "" {
+			anchor = e.NativeTurnID
+		}
 		text += e.Text
 	}
 	if err := s.PromptWithSettings(ctx, "test", cfg, sink); err != nil || text != "hello world" {
@@ -103,5 +107,13 @@ data: [DONE]
 	defer again.Close()
 	if err = again.(*ocSession).PromptWithSettings(ctx, "next-after-restart", cfg, func(Event) {}); err != nil || !resumed.Load() || again.(*ocSession).NativeID() != params.NativeID {
 		t.Fatalf("OpenCode failed to resume with previous output: %v", err)
+	}
+	again.Close()
+	if anchor == "" {
+		t.Fatal("OpenCode omitted the durable prompt receipt")
+	}
+	rows, err := ReadOpenCodeHistory(ctx, params, anchor)
+	if err != nil || len(rows) != 5 || rows[0].ID != anchor || rows[1].Status != "failed" || rows[2].Status != "interrupted" || rows[3].UserText != "again" || rows[4].UserText != "next-after-restart" || rows[4].AssistantText != "hello world" || rows[4].Status != "completed" {
+		t.Fatalf("OpenCode history: %v, rows=%+v", err, rows)
 	}
 }

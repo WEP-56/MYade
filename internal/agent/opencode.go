@@ -285,28 +285,42 @@ func (s *ocSession) NativeID() string {
 // session in this server before any command, mode or model mutation.
 var ocID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,160}$")
 
-func (s *ocSession) resume(ctx context.Context, id string) error {
+type ocSessionInfo struct {
+	ID, Agent, ParentID string
+	Time                struct{ Archived, Busy, Idle, Updated int64 }
+	Location            struct{ Directory string }
+	Model               struct{ ID, ProviderID, Variant string }
+	Revert              *struct{ MessageID string }
+}
+
+func (s *ocServer) sessionInfo(ctx context.Context, id, cwd string) (ocSessionInfo, error) {
 	if !ocID.MatchString(id) || id == "active" {
-		return errors.New("OpenCode 原会话 ID 无效")
+		return ocSessionInfo{}, errors.New("OpenCode 原会话 ID 无效")
 	}
-	path := "/session/" + url.PathEscape(id)
-	var info struct {
-		Data struct {
-			ID, Agent, ParentID string
-			Time                struct{ Archived, Busy, Idle int64 }
-			Location            struct{ Directory string }
-			Model               struct{ ID, ProviderID, Variant string }
-		}
+	var info struct{ Data ocSessionInfo }
+	r, err := s.request(ctx, "GET", "/session/"+url.PathEscape(id), nil)
+	if err != nil {
+		return ocSessionInfo{}, errors.New("无法读取 OpenCode 原会话，请检查本机记录和版本")
 	}
-	if err := s.call(ctx, "GET", path, nil, &info); err != nil {
-		return errors.New("无法读取 OpenCode 原会话，请检查本机记录和版本")
+	defer r.Body.Close()
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&info) != nil {
+		return ocSessionInfo{}, errors.New("OpenCode 会话信息无效")
 	}
 	d := info.Data
-	a, b := filepath.Clean(d.Location.Directory), filepath.Clean(s.cwd)
-	sameDir := a == b || (runtime.GOOS == "windows" && strings.EqualFold(a, b))
+	a, b := filepath.Clean(d.Location.Directory), filepath.Clean(cwd)
+	sameDir := a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
 	if d.ID != id || d.ParentID != "" || d.Time.Archived != 0 || !filepath.IsAbs(a) || !sameDir {
-		return errors.New("OpenCode 原会话不可用或不属于当前工作区")
+		return ocSessionInfo{}, errors.New("OpenCode 原会话不可用或不属于当前工作区")
 	}
+	return d, nil
+}
+
+func (s *ocSession) resume(ctx context.Context, id string) error {
+	d, err := s.sessionInfo(ctx, id, s.cwd)
+	if err != nil {
+		return err
+	}
+	path := "/session/" + url.PathEscape(id)
 	var active struct{ Data map[string]any }
 	if err := s.call(ctx, "GET", "/session/active", nil, &active); err != nil || active.Data == nil {
 		return errors.New("无法确认 OpenCode 原会话状态")

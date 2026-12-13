@@ -47,6 +47,8 @@ type ocEvent struct {
 	Type string
 	Data struct {
 		SessionID, ID, RequestID, AssistantMessageID, Name string
+		InboxID                                            string
+		Item                                               struct{ Type string }
 		Action, Message, Text, Reason, Finish              string
 		Delta                                              json.RawMessage
 		Resources                                          []string
@@ -179,7 +181,8 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		}
 		body["files"] = files
 	}
-	if err := s.call(ctx, "POST", path, body, nil); err != nil {
+	anchor, err := s.submitOpenCode(ctx, path, body)
+	if err != nil {
 		if ctx.Err() != nil {
 			s.Close()
 			return ctx.Err()
@@ -193,7 +196,7 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 	turn := ocTurn{s: s, sink: sink, tools: map[string]string{}, blocks: map[ocBlock]*strings.Builder{}}
 	inbox := s.begin()
 	defer s.end()
-	sink(Event{SteerReady: true})
+	sink(Event{SteerReady: true, NativeTurnID: anchor})
 	cancel := ctx.Done()
 	var deadline <-chan struct{}
 	for {
@@ -227,6 +230,15 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 				}
 				return errors.New("OpenCode 事件流已断开，回合状态未知")
 			}
+			// /command is 204. Bind only a typed user inbox record of this
+			// session, never an assistant, stream event ID or a later steer.
+			if cmd.Name != "" && anchor == "" && frame.event.Type == "session.inbox.enqueued" {
+				d := frame.event.Data
+				if d.Item.Type == "user" && ocID.MatchString(d.InboxID) {
+					anchor = d.InboxID
+					sink(Event{NativeTurnID: anchor})
+				}
+			}
 			if finished, err := turn.handle(frame.event); finished {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -235,6 +247,26 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 			}
 		}
 	}
+}
+
+// A successful /prompt returns the durable inbox ID, which is also
+// the eventual user message ID. Never resend an already accepted prompt
+// if an older provider omitted that receipt.
+func (s *ocSession) submitOpenCode(ctx context.Context, path string, body any) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	r, err := s.request(ctx, "POST", path, body)
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	var ack struct {
+		Data struct{ ID, SessionID, Type string }
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 48<<20)).Decode(&ack) == nil && ack.Data.SessionID == s.id && ack.Data.Type == "user" && ocID.MatchString(ack.Data.ID) {
+		return ack.Data.ID, nil
+	}
+	return "", nil
 }
 
 type ocBlock struct {
