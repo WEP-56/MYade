@@ -3,13 +3,18 @@ name: MYade release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch: {} # main only: build and test, never sign or publish
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to retry; leave blank for build-only
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -24,27 +29,45 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       revision: ${{ steps.version.outputs.revision }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - id: version
         name: Require an exact version and a commit on main
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          revision=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
-          test "$(git rev-parse HEAD)" = "$revision"
-          v=$(jq -er '.version' mygo.json)
+          event_revision=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
+          test "$(git rev-parse HEAD)" = "$event_revision"
+          tag=""
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            [[ $GITHUB_REF == refs/tags/* ]]
+            tag=${GITHUB_REF#refs/tags/}
+          elif [[ -n $REQUESTED_TAG ]]; then
+            [[ $GITHUB_REF == refs/heads/main ]]
+            tag=$REQUESTED_TAG
+          fi
+          revision=$event_revision
+          if [[ -n $tag ]]; then
+            [[ "$tag" =~ ^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
+            revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          fi
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            test "$revision" = "$event_revision"
+          fi
+          git merge-base --is-ancestor "$revision" refs/remotes/origin/main
+          v=$(git show "$revision:mygo.json" | jq -er '.version')
           [[ "$v" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
           code=$(( BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3] ))
           (( code > 0 && code <= 2100000000 ))
-          if [[ $GITHUB_EVENT_NAME == push ]]; then
-            test "$GITHUB_REF" = "refs/tags/v$v"
-            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$revision"
-          fi
+          [[ -z $tag || $tag == "v$v" ]]
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: check
@@ -124,7 +147,7 @@ jobs:
 
   # Fresh runner: no checkout, Gradle, npm, project scripts or caches near the key.
   sign:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.check.outputs.release_tag != ''
     needs: [check, android, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -171,7 +194,7 @@ jobs:
           retention-days: 3
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.check.outputs.release_tag != ''
     needs: [check, windows, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

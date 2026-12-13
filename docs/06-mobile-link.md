@@ -81,8 +81,8 @@ Android 的 `versionName` 读取根目录 `mygo.json` 的 `version`，`versionCo
 ### 发布流程
 
 1. 在 `mygo.json` 递增三段版本号（无前导零，次版本号和补丁号各不超过 999），提交并推送到 `main`。
-2. 可先在 **Actions → MYade release → Run workflow** 选择 `main` 演练。只编译和测试 Windows 安装包、未签名 APK，不读取签名密钥，不发 Release。普通提交不触发构建。
-3. 确认本地是已审核且已推送的目标提交，再手动创建并推送同版本标签。例如版本为 `0.1.2`：
+2. 可先在 **Actions → MYade release → Run workflow** 选择 `main`，将 `release_tag` 留空演练。只编译和测试 Windows 安装包、未签名 APK，不读取签名密钥，不发 Release。普通提交不触发构建。
+3. 确认本地是已审核且已推送的目标提交，再手动创建并推送同版本标签。例如版本为 `0.1.2`。只有当标签推送遗漏运行时，才在 `main` 手动填入现有 `release_tag` 补跑。补跑构建的是标签指向的提交，不移动标签，也不覆盖现有 Release：
 
    ```sh
    git tag -a v0.1.2 -m "MYade 0.1.2"
