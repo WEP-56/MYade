@@ -43,6 +43,7 @@ internal class Glyph(context: Context, private val kind: String, private val ink
         fun box(x: Int, y: Int, w: Int, h: Int, radius: Float = 2f) =
             canvas.drawRoundRect(x.toFloat(),y.toFloat(),x+w.toFloat(),y+h.toFloat(),radius,radius,p)
         when (kind) {
+            "send" -> { path(5,11,12,4,19,11);path(12,4,12,21) }
             "conversation" -> { box(2,3,20,15,4f); path(6,18,6,22,11,18) }
             "overview" -> for (x in listOf(3,13)) for (y in listOf(3,13)) box(x,y,7,7,1.5f)
             "settings" -> {

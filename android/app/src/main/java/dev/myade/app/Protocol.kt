@@ -1,6 +1,7 @@
 package dev.myade.app
 
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Proxy
@@ -40,7 +41,8 @@ internal object PairCode {
 
 internal class Connection(
     val ip: String, val pin: ByteArray, val token: String, val remembered: Boolean,
-    val desktop: String, val version: String
+    val desktop: String, val version: String,
+    val sendEnabled: Boolean = false, val resolveEnabled: Boolean = false
 ) {
     init {
         require(pin.size == 32 && token.matches(Regex("[A-Za-z0-9_-]{43}")))
@@ -55,6 +57,40 @@ internal data class Chat(
 )
 internal data class Message(val role: String, val text: String)
 internal data class Snapshot(val agents: List<Agent>, val projects: List<Project>, val chats: List<Chat>)
+
+internal data class Choice(val id: String, val label: String)
+internal data class Answers(val choices: List<String> = emptyList(), val text: String = "")
+internal data class Pending(
+    val id: String, val kind: String, val title: String, val details: String, val choices: List<Choice>,
+    val freeText: Boolean, val multi: Boolean, val supported: Boolean
+) {
+    val actionable get() = supported && id.isNotEmpty() && title.isNotBlank() && when (kind) {
+        "approval" -> details.isNotBlank() && choices.isEmpty() && !freeText && !multi
+        "question" -> (freeText || choices.isNotEmpty()) &&
+            choices.all { it.id.isNotEmpty() && it.label.isNotBlank() } &&
+            choices.map { it.id }.distinct().size == choices.size
+        else -> false
+    }
+
+    fun accepts(decision: String, answers: Answers?): Boolean {
+        if (!actionable) return false
+        if (kind == "approval") return decision in setOf("allow", "deny") && answers == null
+        if (decision != "answer" || answers == null) return false
+        val ids = answers.choices
+        if (ids.size > 32 || ids.distinct().size != ids.size || ids.any { id -> choices.none { it.id == id } }) return false
+        if (answers.text.isNotEmpty() && (!freeText || !validText(answers.text))) return false
+        val n = ids.size + if (answers.text.isBlank()) 0 else 1
+        return if(multi) n > 0 else n == 1
+    }
+}
+internal data class ThreadView(val messages: List<Message>, val sendReady: Boolean, val pending: List<Pending>, val sendReason: String)
+
+internal fun validText(value: String): Boolean = value.isNotBlank() &&
+    value.codePointCount(0, value.length) <= 4000 &&
+    value.none { it.isISOControl() && it !in "\r\n\t" } &&
+    Charsets.UTF_8.newEncoder().canEncode(value)
+
+internal fun validPrompt(value: String) = validText(value) && !value.trimStart().startsWith('/')
 
 internal class Refused(val status: Int) : IOException()
 internal class PinMismatch : CertificateException()
@@ -103,7 +139,7 @@ internal class Wire {
             conn.useCaches = false
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 5000
-            conn.readTimeout = if (body != null) 70_000 else 7000
+            conn.readTimeout = if (path == "pair") 70_000 else 7000
             conn.requestMethod = if (path == "snapshot" || path.startsWith("chat?")) "GET" else "POST"
             conn.setRequestProperty("Connection", "close")
             conn.setRequestProperty("Accept", "application/json")
@@ -145,7 +181,8 @@ internal class Wire {
     fun ping(c: Connection): Connection {
         val r = request(c.ip, c.pin, "ping", c.token).first
         return Connection(c.ip, c.pin, c.token, c.remembered && r.getBoolean("remember"),
-            r.getString("desktop"), r.optString("version"))
+            r.getString("desktop"), r.optString("version"),
+            r.opt("sendEnabled") == true, r.opt("resolveEnabled") == true)
     }
 
     fun disconnect(c: Connection) { request(c.ip, c.pin, "disconnect", c.token) }
@@ -161,11 +198,41 @@ internal class Wire {
         )
     }
 
-    fun chat(c: Connection, id: String): List<Message> {
+    fun readChat(c: Connection, id: String): ThreadView {
         val encoded = URLEncoder.encode(id, "UTF-8")
-        val r = request(c.ip, c.pin, "chat?id=$encoded", c.token).first
-        return r.items("messages") { Message(it.getString("role"), it.getString("text")) }
+        return parseChat(request(c.ip, c.pin, "chat?id=$encoded", c.token).first, c.resolveEnabled)
+    }
+
+    internal fun parseChat(r: JSONObject, resolveEnabled: Boolean): ThreadView {
+        val messages = r.items("messages") { Message(it.getString("role"), it.getString("text")) }
             .filter { it.role == "user" || it.role == "assistant" }.takeLast(30)
+        val pending = if (!resolveEnabled) emptyList() else r.items("pending") { p ->
+            Pending(p.optString("id"), p.optString("kind"), p.optString("title"), p.optString("details"),
+                p.items("choices") { Choice(it.getString("id"), it.getString("label")) },
+                p.opt("freeText") == true, p.opt("multi") == true, p.opt("supported") == true)
+        }
+        require(pending.distinctBy { it.id }.size == pending.size)
+        return ThreadView(messages, r.opt("sendReady") == true && pending.isEmpty(), pending, r.optString("sendReason"))
+    }
+
+    fun send(c: Connection, chatId: String, text: String, requestId: String) {
+        require(c.sendEnabled && validPrompt(text))
+        val body = JSONObject().put("id", chatId).put("text", text.trim()).put("requestId", requestId)
+        accepted(c, "chat/send", body)
+    }
+
+    fun resolve(c: Connection, chatId: String, pending: Pending, decision: String,
+                answers: Answers?, requestId: String) {
+        require(c.resolveEnabled && pending.accepts(decision, answers))
+        val body = JSONObject().put("id", chatId).put("requestId", requestId)
+            .put("actionId", pending.id).put("decision", decision)
+        if (answers != null) body.put("answers", JSONObject()
+            .put("choices", JSONArray(answers.choices)).put("text", answers.text))
+        accepted(c, "chat/resolve", body)
+    }
+
+    private fun accepted(c: Connection, path: String, body: JSONObject) {
+        if (request(c.ip, c.pin, path, c.token, body).first.opt("accepted") != true) throw IOException()
     }
 
     private fun <T> JSONObject.items(key: String, make: (JSONObject) -> T): List<T> {

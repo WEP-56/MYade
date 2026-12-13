@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import org.json.JSONObject
 import java.security.KeyStore
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -79,7 +80,30 @@ internal class ConnectionState(context: Context) {
     var check = ""; private set
     var snapshot: Snapshot? = null; private set
     var detail: Chat? = null; private set
-    var messages: List<Message>? = null; private set
+    var thread: ThreadView? = null; private set
+    var submitting = false; private set
+    private val drafts = mutableMapOf<String, String>()
+    private val responses = mutableMapOf<Pair<String, Pending>, Answers>()
+    private val receipts = mutableMapOf<String, String>()
+
+    // A timeout does not mean the desktop rejected the operation. An explicit
+    // manual retry of exactly that payload uses its original id, never a new one.
+    private data class Attempt(val chatId: String, val prompt: String, val pending: Pending?,
+                               val decision: String, val answers: Answers?)
+    private val uncertain = mutableMapOf<Attempt, String>()
+    val receipt get() = receipts[detail?.id].orEmpty()
+
+    fun draft(id: String) = drafts[id].orEmpty()
+    fun edit(id: String, value: String) {
+        if (detail?.id == id && !submitting) {
+            if (value.isEmpty()) drafts.remove(id) else drafts[id] = value
+        }
+    }
+    fun answer(id: String, pending: Pending) = responses[id to pending] ?: Answers()
+    fun editAnswer(id: String, pending: Pending, value: Answers) {
+        if (!submitting && detail?.id == id && thread?.pending?.contains(pending) == true)
+            responses[id to pending] = value
+    }
     var detailError = ""; private set
     var syncing = false; private set
     val ready get() = loaded && !busy
@@ -213,6 +237,10 @@ internal class ConnectionState(context: Context) {
     private fun clear() {
         connected = false
         session = null
+        drafts.clear()
+        responses.clear()
+        receipts.clear()
+        uncertain.clear()
         snapshot = null
         retry = 0
         closeDetail()
@@ -220,6 +248,7 @@ internal class ConnectionState(context: Context) {
     }
 
     fun disconnect() {
+        if (submitting) return
         val old = session ?: return
         invalidate()
         clear()
@@ -249,14 +278,28 @@ internal class ConnectionState(context: Context) {
     fun refresh(manual: Boolean) {
         val current = session ?: return
         if (!foreground || busy) return
-        val update = manual || !connected || snapshot == null
+        val chat = detail
+        val update = chat == null && (manual || !connected || snapshot == null ||
+            snapshot?.chats?.any { it.state == "working" || it.state == "need" } == true)
         syncing = update
+        val watch = thread?.sendReady == false && (current.sendEnabled ||
+            current.resolveEnabled && (chat?.state == "working" || thread?.pending?.isNotEmpty() == true))
         run({ client ->
             val ping = client.ping(current)
-            ping to if (update) runCatching { client.snapshot(ping) } else null
+            val chatRefresh = chat != null && (watch ||
+                ping.resolveEnabled != current.resolveEnabled || ping.sendEnabled != current.sendEnabled)
+            Triple(ping, if (update) runCatching { client.snapshot(ping) } else null,
+                if (chatRefresh) runCatching { client.readChat(ping, chat.id) } else null)
         }) { result ->
-            result.onFailure { offline(it); listener?.invoke() }.onSuccess { (ping, data) ->
-                val notify = !connected || update || current.desktop != ping.desktop
+            result.onFailure { offline(it); listener?.invoke() }.onSuccess { (ping, data, latest) ->
+                var notify = !connected || manual || current.desktop != ping.desktop ||
+                    current.sendEnabled != ping.sendEnabled || current.resolveEnabled != ping.resolveEnabled
+                if (!ping.resolveEnabled && current.resolveEnabled) {
+                    responses.clear()
+                    uncertain.keys.removeAll { it.pending != null }
+                    thread = thread?.copy(pending = emptyList())
+                }
+
                 if (current.remembered && !ping.remembered) worker.execute { vault.clear() }
                 session = ping
                 retry = 0
@@ -265,7 +308,15 @@ internal class ConnectionState(context: Context) {
                 data?.onFailure {
                     if (it is Refused && it.status in listOf(401, 403)) offline(it)
                     else { snapshot = null; notice = "同步失败，请点击刷新重试" }
-                }?.onSuccess { snapshot = it }
+                }?.onSuccess {
+                    notify = notify || snapshot != it
+                    snapshot = it
+                }
+                if (latest != null && detail?.id == chat?.id && foreground && chat != null) {
+                    val previous = thread
+                    showThread(chat, latest)
+                    notify = notify || previous != thread
+                }
                 if (notify) listener?.invoke()
             }
         }
@@ -274,17 +325,103 @@ internal class ConnectionState(context: Context) {
 
     fun open(chat: Chat) {
         val c = session ?: return
-        if (!connected || !foreground) return
+        if (!connected || !foreground || submitting) return
         invalidate()
+        if (detail?.id != chat.id) thread = null
         detail = chat
         detailError = ""
-        messages = null
-        run({ it.chat(c, chat.id) }) { result ->
+        syncing = true
+        run({ client ->
+            val ping = client.ping(c)
+            ping to runCatching { client.readChat(ping, chat.id) }
+        }) { result ->
             if (detail?.id != chat.id || !foreground) return@run
-            result.onSuccess { messages = it }.onFailure {
-                if (it is Refused && it.status == 404) detailError = "该会话已不可用"
-                else if (it is Refused && it.status in listOf(401, 403)) offline(it)
-                else detailError = "暂时无法读取消息，请重试"
+            result.onSuccess { (ping, response) ->
+                session = ping
+                if (!ping.resolveEnabled) {
+                    responses.clear()
+                    uncertain.keys.removeAll { it.pending != null }
+                }
+                if (c.remembered && !ping.remembered) worker.execute { vault.clear() }
+                showThread(chat, response)
+            }.onFailure { offline(it) }
+            listener?.invoke()
+        }
+        listener?.invoke()
+    }
+
+    private fun showThread(chat: Chat, result: Result<ThreadView>) {
+        result.onSuccess { data ->
+            thread = data
+            detailError = ""
+            responses.keys.removeAll { it.first == chat.id && it.second !in data.pending }
+            uncertain.keys.removeAll { it.chatId == chat.id && it.pending != null && it.pending !in data.pending }
+        }.onFailure {
+            thread = null
+            if (it is Refused && it.status == 404) detailError = "该会话已不可用"
+            else if (it is Refused && it.status in listOf(401, 403)) offline(it)
+            else detailError = "暂时无法读取消息，请重试"
+        }
+    }
+
+    fun send(chat: Chat, text: String) {
+        if (session?.sendEnabled != true || thread?.sendReady != true || !validPrompt(text)) return
+        submit(chat, Attempt(chat.id, text.trim(), null, "", null))
+    }
+
+    fun resolve(chat: Chat, pending: Pending, decision: String, answers: Answers?) {
+        if (session?.resolveEnabled != true || thread?.pending?.contains(pending) != true ||
+            !pending.accepts(decision, answers)) return
+        submit(chat, Attempt(chat.id, "", pending, decision, answers))
+    }
+
+    private fun submit(chat: Chat, attempt: Attempt) {
+        val current = session ?: return
+        if (detail != chat || !connected || !foreground || submitting || syncing) return
+        // A user action may preempt an idle heartbeat, never another submission.
+        invalidate()
+        submitting = true
+        val id = chat.id
+        val action = attempt.pending
+        val previousOutcomeUnknown = attempt in uncertain
+        val requestId = uncertain.getOrPut(attempt) { UUID.randomUUID().toString() }
+        receipts[id] = "正在提交到 " + current.desktop + "…"
+        run({ client ->
+            if (action == null) client.send(current, id, attempt.prompt, requestId)
+            else client.resolve(current, id, action, attempt.decision, attempt.answers, requestId)
+        }) { result ->
+            submitting = false
+            result.onSuccess {
+                uncertain.remove(attempt)
+                if (action == null) drafts.remove(id) else responses.remove(id to action)
+                receipts[id] = when(attempt.decision) {
+                    "allow" -> "已允许这一次"
+                    "deny" -> "已拒绝"
+                    "answer" -> "已提交回答"
+                    else -> "电脑已接收消息"
+                }
+                if (foreground && detail == chat) {
+                    thread = thread?.copy(sendReady = false, pending = emptyList())
+                    open(chat)
+                } else if (foreground) refresh(true)
+            }.onFailure { error ->
+                val code = (error as? Refused)?.status
+                // Fresh conflicts must be re-read before re-submitting. A conflict
+                // after an uncertain result may be the server deduplicating it.
+                if (code in listOf(400, 403, 404) || code == 409 && !previousOutcomeUnknown)
+                    uncertain.remove(attempt)
+                receipts[id] = when (code) {
+                    400 -> "内容无效或过长，请检查后再试"
+                    403 -> "电脑未允许本次操作。请核对会话权限和「设置 → 连接」"
+                    404 -> "会话已不可用，请刷新列表"
+                    409 -> "状态已变化、任务进行中或操作已处理，请先刷新核对"
+                    else -> "未能确认提交结果。请先刷新核对，不会自动重发"
+                }
+                if (code == 401) offline(error)
+                else if (code in listOf(403, 404, 409) && detail == chat) {
+                    thread = null
+                    if (code == 403) responses.clear()
+                }
             }
             listener?.invoke()
         }
@@ -293,7 +430,16 @@ internal class ConnectionState(context: Context) {
 
     fun closeDetail() {
         detail = null
-        messages = null
+        thread = null
         detailError = ""
+    }
+
+    fun leaveChat() {
+        if (detail == null) return
+        closeDetail()
+        if (!submitting) {
+            invalidate()
+            refresh(true)
+        }
     }
 }

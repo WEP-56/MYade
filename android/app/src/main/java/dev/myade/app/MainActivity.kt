@@ -25,6 +25,9 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var body: LinearLayout
     private lateinit var bar: LiquidBar
+    private lateinit var header: LinearLayout
+    private lateinit var footer: LinearLayout
+    private var consent: AlertDialog? = null
     private var scanner: Scanner? = null
     private var scanDialog: AlertDialog? = null
     private var manual: AlertDialog? = null
@@ -69,7 +72,13 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(body, FrameLayout.LayoutParams(FILL,WRAP))
         }
-        base.addView(scroll,FrameLayout.LayoutParams(FILL,FILL))
+        header = column()
+        footer = column()
+        base.addView(column().apply {
+            put(header)
+            put(scroll,FILL,0,0,1f)
+            put(footer)
+        },FrameLayout.LayoutParams(FILL,FILL))
         bar = LiquidBar(this,palette)
         base.addView(bar,FrameLayout.LayoutParams(FILL,dp(84),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(14),0,dp(14),dp(12))
@@ -96,6 +105,9 @@ class MainActivity : Activity() {
         attached = false
         scanDialog?.dismiss()
         manual?.dismiss()
+        consent?.dismiss()
+        header.removeAllViews()
+        footer.removeAllViews()
         link.pause()
         if (lastDetail.isNotBlank()) body.removeAllViews()
         super.onStop()
@@ -115,7 +127,7 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         when {
-            link.detail != null -> { link.closeDetail(); render() }
+            link.detail != null -> { link.leaveChat(); render() }
             link.check.isNotEmpty() -> link.cancelPair()
             query.isNotEmpty() && tab == 0 -> { query=""; render() }
             tab != 0 -> switch(0)
@@ -205,16 +217,28 @@ class MainActivity : Activity() {
 
     private fun render(animated:Boolean=false) {
         val detail = link.detail
+        consent?.dismiss()
+        header.removeAllViews()
+        footer.removeAllViews()
         val closing = lastDetail.isNotEmpty() && detail == null
+        if (closing) {
+            val manager = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            manager.hideSoftInputFromWindow(base.windowToken,0)
+        }
         if (lastDetail.isBlank() && detail != null) previousScroll=scroll.scrollY
         val target = if(closing) previousScroll else scroll.scrollY
         lastDetail = detail?.id.orEmpty()
         body.removeAllViews()
-        body.setPadding(dp(16),dp(12),dp(16),dp(if(detail==null) 126 else 32))
+        body.setPadding(dp(16),dp(12),dp(16),dp(if(detail==null) 126 else 14))
         bar.visibility=if (detail==null) View.VISIBLE else View.GONE
         if (detail != null) {
             renderChat(detail)
-            scroll.post { if (link.detail?.id == detail.id) scroll.fullScroll(View.FOCUS_DOWN) }
+            scroll.post {
+                if (link.detail?.id == detail.id) {
+                    val pending = body.findViewWithTag<View>("pending")
+                    scroll.scrollTo(0, pending?.let { it.top-dp(12) } ?: body.height)
+                }
+            }
             return
         }
         navigation(animated)
@@ -297,7 +321,7 @@ class MainActivity : Activity() {
                 put(divider(),FILL,dp(1))
                 put(entry("link","连接设置",if(c.remembered) "已记住" else "仅本次") {
                     AlertDialog.Builder(this@MainActivity).setTitle(c.desktop)
-                        .setMessage("${c.ip}  ·  Windows ${c.version}\n\n本连接仅用于查看项目、任务和近期对话。信任与撤销由电脑管理。")
+                        .setMessage("${c.ip}  ·  Windows ${c.version}\n\n续聊：${if (c.sendEnabled) "已允许" else "未允许"}\n审批与回答：${if(c.resolveEnabled) "已允许" else "未允许"}\n\n授权与撤销由电脑「设置 → 连接」管理。")
                         .setPositiveButton("完成",null).setNegativeButton("退出连接") { _,_->exit() }.show()
                 })
             })
@@ -445,6 +469,7 @@ class MainActivity : Activity() {
         setPadding(dp(8),dp(8),dp(10),dp(8))
         minimumHeight=dp(66)
         if(chat.state=="need") background=rounded(palette.raised,12)
+        val inBoard = tab == 1
         val agent=model.agents.firstOrNull { it.id==chat.agent }?.name ?: chat.agent
         val sprite = when(chat.agent) {
             "claude","claude-code" -> 1; "pi" -> 2; "opencode" -> 3; "antigravity" -> 4; else -> 0
@@ -454,16 +479,21 @@ class MainActivity : Activity() {
             setPadding(dp(6),dp(6),dp(6),dp(6))
             background=rounded(palette.base,24)
         }
-        put(avatar,dp(39),dp(39))
+        if (!inBoard) put(avatar,dp(39),dp(39))
+        else put(View(context).apply { background=rounded(when(chat.state) {
+            "need" -> palette.warn; "working" -> palette.blue; else -> palette.good
+        }, 2) },dp(3),dp(30))
         val description = chat.badge.ifBlank { when(chat.state) {
             "need" -> "需要你"; "working" -> "工作中"; "done" -> "已完成"; else -> "空闲"
         }}
         put(column().apply {
             setPadding(dp(12),0,dp(8),0)
             put(label(chat.title,15,palette.text,true).one())
-            put(label(listOf(agent,chat.stamp,description).filter { it.isNotBlank() }.joinToString(" · "),12,palette.soft).one(),gap=5)
+            val origin = if (inBoard) model.projects.firstOrNull { it.id == chat.project }?.name ?: agent else agent
+            put(label(listOf(origin,chat.stamp,description).filter { it.isNotBlank() }.joinToString(" · "),12,palette.soft).one(),gap=5)
         },0,WRAP,0,1f)
-        if (chat.state=="done") put(icon("done",palette.soft),dp(16),dp(16))
+        if (inBoard) put(icon("right",palette.soft),dp(17),dp(17))
+        else if (chat.state=="done") put(icon("done",palette.soft),dp(16),dp(16))
         else {
             val dot=View(context).apply { background=rounded(when (chat.state) {
                 "need" -> palette.warn; "working" -> palette.blue; else -> palette.soft
@@ -548,39 +578,205 @@ class MainActivity : Activity() {
         body.put(panel,FILL,(resources.displayMetrics.widthPixels*.56f).toInt().coerceIn(dp(184),dp(264)),6)
     }
 
-    private fun renderChat(chat:Chat) {
-        val snapshot=link.snapshot
-        val agent=snapshot?.agents?.firstOrNull { it.id==chat.agent }?.name ?: chat.agent
-        val project=snapshot?.projects?.firstOrNull { it.id==chat.project }?.name.orEmpty()
-        body.put(row().apply {
-            put(iconButton("back","返回") { link.closeDetail(); render() },dp(40),dp(40))
+    private fun renderChat(chat: Chat) {
+        val model = link.snapshot
+        val agent = model?.agents?.firstOrNull { it.id == chat.agent }?.name ?: chat.agent
+        val project = model?.projects?.firstOrNull { it.id == chat.project }?.name.orEmpty()
+        val host = link.session ?: return
+        val target = "${host.desktop} · $project · $agent"
+        val data = link.thread
+        val posting = link.submitting || link.syncing
+        header.put(row().apply {
+            setPadding(dp(14),0,dp(14),0)
+            put(iconButton("back","返回") { link.leaveChat(); render() },dp(40),dp(40))
             put(column().apply {
-                setPadding(dp(12),0,dp(6),0)
+                setPadding(dp(12),0,dp(8),0)
                 put(label(chat.title,18,palette.text,true).one())
-                put(label("$project · $agent",13,palette.soft).one(),gap=3)
+                put(label("$project · $agent",13,palette.soft).one(),gap=4)
             },0,WRAP,0,1f)
-            put(iconButton("refresh","刷新对话") { link.open(chat) },dp(40),dp(40))
-        },FILL,dp(60))
-        body.put(divider(),FILL,dp(1),10)
-        val messages=link.messages
+            put(iconButton("refresh","刷新对话") { if (!posting) link.open(chat) }.apply {
+                alpha = if (posting) .5f else 1f
+            },dp(40),dp(40))
+        },FILL,dp(66))
+        header.put(divider(),FILL,dp(1))
         if(link.detailError.isNotEmpty()) body.put(note(link.detailError),gap=18)
-        else if(messages==null) body.put(note("正在读取对话…"),gap=18)
-        else if(messages.isEmpty()) body.put(note("暂无可显示的文字消息"),gap=18)
-        else for(message in messages) {
-            val mine=message.role=="user"
-            val cell=column().apply {
-                gravity=if(mine) Gravity.END else Gravity.START
-                setPadding(if(mine) dp(40) else 0,0,if(mine) 0 else dp(22),0)
-                if(!mine) put(label(agent,13,palette.soft,true))
-                val bubble=label(message.text,16,if(mine) Color.WHITE else palette.text).apply {
-                    background=rounded(if(mine) palette.action else palette.raised,16)
-                    setPadding(dp(14),dp(12),dp(14),dp(12))
-                    setTextIsSelectable(true)
+        else if(data == null && link.syncing) body.put(note("正在读取对话…"),gap=18)
+        else if(data != null) {
+            if(data.messages.isEmpty()) body.put(note("暂无文字消息"),gap=18)
+            data.messages.forEach { message ->
+                val mine=message.role=="user"
+                val cell=column().apply {
+                    gravity=if(mine) Gravity.END else Gravity.START
+                    setPadding(if(mine) dp(40) else 0,0,if(mine) 0 else dp(22),0)
+                    if(!mine) put(label(agent,13,palette.blue,true))
+                    put(label(message.text,16,if(mine) Color.WHITE else palette.text).apply {
+                        background=rounded(if(mine) palette.action else palette.surface,17)
+                        setPadding(dp(15),dp(13),dp(15),dp(13))
+                        setTextIsSelectable(true)
+                    },WRAP,WRAP,6)
                 }
-                put(bubble,WRAP,WRAP,5)
+                body.put(cell,gap=16)
             }
-            body.put(cell,gap=20)
+            if (host.resolveEnabled) data.pending.forEachIndexed { index, pending ->
+                body.put(actionCard(chat,pending,target,posting).apply {
+                    if (index==0) tag="pending"
+                },gap=20)
+            }
         }
-        body.put(note("仅查看最近 30 条文字消息  ·  请在电脑上回复"),gap=22)
+        footer.setPadding(dp(14),dp(6),dp(14),dp(10))
+        if (link.receipt.isNotBlank()) footer.put(note(link.receipt))
+        when {
+            data == null -> if (!link.syncing) footer.put(button("刷新会话",false) { link.open(chat) })
+            data.pending.isNotEmpty() -> Unit
+            !host.sendEnabled -> footer.put(note(if(chat.state=="need" && !host.resolveEnabled)
+                "请在电脑处理请求，或在「设置 → 连接」允许此手机审批与回答。"
+                else "只读 · 在电脑「设置 → 连接」允许此手机续聊"))
+            !data.sendReady -> footer.put(note(if (data.sendReason.isNotBlank()) data.sendReason
+                else if (!host.resolveEnabled && chat.state=="need")
+                "请在电脑处理请求，或开启手机审批与回答。" else "会话暂不能续聊，等待电脑更新…"))
+            else -> footer.put(composer(chat,agent,posting))
+        }
+    }
+
+    private fun input(initial: String, help: String, onEdit: (String) -> Unit) = EditText(this).apply {
+        setText(initial)
+        setSelection(initial.length)
+        background=null
+        setTextColor(palette.text)
+        setHintTextColor(palette.soft)
+        hint=help
+        textSize=16f
+        maxLines=5
+        minHeight=dp(48)
+        gravity=Gravity.CENTER_VERTICAL
+        setPadding(dp(10),dp(10),dp(10),dp(10))
+        isSaveEnabled=false
+        importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+            android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        addTextChangedListener(object: TextWatcher {
+            override fun afterTextChanged(edit: Editable?) = onEdit(edit?.toString().orEmpty())
+            override fun beforeTextChanged(s:CharSequence?, start:Int, count:Int, after:Int) {}
+            override fun onTextChanged(s:CharSequence?, start:Int, before:Int, count:Int) {}
+        })
+    }
+
+    private fun composer(chat: Chat, agent: String, posting: Boolean) = row().apply {
+        background=rounded(palette.surface,24,true)
+        setPadding(dp(7),dp(6),dp(7),dp(6))
+        val send=FrameLayout(context).apply {
+            background=rounded(palette.action,24)
+            addView(icon("send",Color.WHITE),FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER))
+        }
+        val initial = link.draft(chat.id)
+        val edit=input(initial,"给 $agent 留言…") {
+            link.edit(chat.id,it)
+            send.alpha=if (it.isBlank()) .4f else 1f
+        }
+        edit.isEnabled=!posting
+        put(edit,0,WRAP,0,1f)
+        send.alpha=if (posting || initial.isBlank()) .4f else 1f
+        if (!posting) send.action("发送") {
+            val text=edit.text.toString()
+            when {
+                text.isBlank() -> edit.requestFocus()
+                text.trimStart().startsWith("/") -> edit.error="手机仅支持普通消息，不能发送斜杠命令"
+                !validPrompt(text) -> edit.error="消息最多 4000 字，请检查长度和特殊字符"
+                else -> link.send(chat,text)
+            }
+        }
+        put(send,dp(44),dp(44))
+    }
+
+    private fun actionCard(chat: Chat, pending: Pending, target: String, busy: Boolean) = card().apply {
+        setPadding(dp(15),dp(16),dp(15),dp(15))
+        val approval=pending.kind=="approval"
+        put(label(if(approval) "需要审批" else "需要回答",13,palette.warn,true))
+        put(label(target,13,palette.soft),gap=6)
+        if (!pending.actionable) {
+            put(note("请在电脑端处理。私密问题、组合追问或内容过长时，不在手机操作。"),gap=10)
+            return@apply
+        }
+        put(label(pending.title,17,palette.text,true),gap=14)
+        if (pending.details.isNotEmpty()) put(label(pending.details,14,palette.text).apply {
+            if (approval) typeface=Typeface.MONOSPACE
+            background=rounded(palette.base,12)
+            setPadding(dp(12),dp(12),dp(12),dp(12))
+            setTextIsSelectable(true)
+        },gap=12)
+        if (approval) {
+            put(note("允许后，电脑上的 Agent 可以执行这一次操作。"),gap=7)
+            put(row().apply {
+                put(button("拒绝",false) { confirmDecision(chat,pending,target,false) }.apply { isEnabled = !busy },0,WRAP,0,1f)
+                put(View(context),dp(10),1)
+                put(button("仅允许一次") { confirmDecision(chat,pending,target,true) }.apply { isEnabled = !busy },0,WRAP,0,1f)
+            },gap=10)
+        } else {
+            var answer=link.answer(chat.id,pending)
+            val checks=mutableListOf<CompoundButton>()
+            var field: EditText?=null
+            fun update(value: Answers) {
+                answer=value
+                link.editAnswer(chat.id,pending,value)
+                checks.forEachIndexed { i,check -> check.isChecked=pending.choices[i].id in value.choices }
+            }
+            if (pending.choices.isNotEmpty()) {
+                put(label(if(pending.multi) "可多选" else "请选择一项",13,palette.soft),gap=14)
+                pending.choices.forEach { choice ->
+                    val control: CompoundButton = if(pending.multi) CheckBox(context) else RadioButton(context)
+                    checks.add(control)
+                    control.apply {
+                        isEnabled=!busy
+                        isChecked=choice.id in answer.choices
+                        setTextColor(palette.text)
+                        text=choice.label
+                        textSize=15f
+                        minHeight=dp(48)
+                        setOnClickListener {
+                            if (pending.multi) {
+                                val values=checks.indices.filter { checks[it].isChecked }.map { pending.choices[it].id }
+                                update(answer.copy(choices=values))
+                            } else {
+                                field?.text?.clear()
+                                update(Answers(listOf(choice.id)))
+                            }
+                        }
+                    }
+                    put(control,gap=4)
+                }
+            }
+            if (pending.freeText) {
+                val textField=input(answer.text,if(checks.isEmpty()) "输入你的回答…" else "其他回答…") { value ->
+                    update(Answers(if (!pending.multi && value.isNotBlank()) emptyList() else answer.choices,value))
+                }
+                textField.background=rounded(palette.base,12)
+                textField.isEnabled=!busy
+                field=textField
+                put(textField,gap=12)
+            }
+            put(button("提交回答") {
+                val finalAnswer=answer.copy(text=answer.text.trim())
+                if (!pending.accepts("answer",finalAnswer)) {
+                    Toast.makeText(context,"请选择选项或填写有效回答（最多 4000 字）",Toast.LENGTH_SHORT).show()
+                } else link.resolve(chat,pending,"answer",finalAnswer)
+            }.apply { isEnabled=!busy },gap=14)
+        }
+    }
+
+    private fun confirmDecision(chat: Chat, pending: Pending, target: String, allow: Boolean) {
+        val decision=if(allow) "仅允许一次" else "拒绝本次请求"
+        val effect=if(allow) "电脑上的 Agent 将获准执行下方这一次操作。" else "电脑上的 Agent 将收到拒绝答复。"
+        val prompt="$target\n${chat.title}\n\n$effect\n\n${pending.title}\n${pending.details}"
+        consent?.dismiss()
+        val dialog=AlertDialog.Builder(this).setTitle("$decision？").setMessage(prompt)
+            .setNegativeButton("返回",null)
+            .setPositiveButton(decision) { _,_ ->
+                if(attached && link.detail == chat)
+                    link.resolve(chat,pending,if(allow) "allow" else "deny",null)
+            }.create()
+        consent=dialog
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
     }
 }
