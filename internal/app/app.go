@@ -9,6 +9,7 @@ import (
 	"myade/internal/agenthost"
 	"myade/internal/data"
 	"myade/internal/design"
+	"myade/internal/mediastore"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -41,6 +42,7 @@ type App struct {
 	openPanes         map[string]bool
 	attachmentDrafts  map[string][]data.Attachment
 	ownedPictures     map[string]bool
+	media             *mediastore.Store
 	catalogs          map[string]*agent.Catalog
 	usage             map[string]agent.Usage
 	providers         map[string]agenthost.ProviderInfo

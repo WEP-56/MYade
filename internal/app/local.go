@@ -10,6 +10,7 @@ import (
 
 	"myade/internal/agenthost"
 	"myade/internal/data"
+	"myade/internal/mediastore"
 )
 
 // Local display history is independent of provider-native sessions and credentials.
@@ -113,6 +114,7 @@ func (a *App) attachLocal(path string) error {
 	}
 	l := &localStore{path: path, preferences: filepath.Join(filepath.Dir(path), "ui-state.json"), pending: make(chan localBatch, 1), done: make(chan struct{})}
 	a.local = l
+	a.media = mediastore.New(filepath.Dir(path))
 	go l.run()
 	if err := a.loadPreferences(l.preferences); err != nil {
 		l.preferences = "" // Never overwrite an unknown version, even on quit.
