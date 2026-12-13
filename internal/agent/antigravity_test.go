@@ -16,6 +16,7 @@ import (
 func agyFixture() int {
 	args := strings.Join(os.Args[1:], " ")
 	probe := args == "acp --stdio --include-default-customizations=false"
+	remote := os.Getenv("MYADE_TEST_AGY_MCP_HTTP") == "yes"
 	if !probe && args != "acp --stdio" {
 		return 1
 	}
@@ -45,9 +46,10 @@ func agyFixture() int {
 			Cwd, SessionID, ConfigID, Value string
 			Prompt                          []struct{ Text, Type string }
 			MCPServers                      []struct {
-				Name, Command string
-				Args          []string
-				Env           []any
+				Name, Command, Type, URL string
+				Headers                  []map[string]string
+				Args                     []string
+				Env                      []any
 			}
 		}
 		if m.Method != "" && json.Unmarshal(m.Params, &p) != nil {
@@ -58,14 +60,27 @@ func agyFixture() int {
 			if p.ProtocolVersion != 1 || !strings.Contains(string(m.Params), "elicitation") {
 				return 4
 			}
-			send(wire{ID: m.ID, Result: raw(map[string]int{"protocolVersion": 1})})
+			result := map[string]any{"protocolVersion": 1}
+			if remote {
+				result["agentCapabilities"] = map[string]any{"mcpCapabilities": map[string]bool{"http": true}}
+			}
+			send(wire{ID: m.ID, Result: raw(result)})
 		case "session/new":
 			cwd, _ := os.Getwd()
 			if p.Cwd != cwd || (probe && (p.MCPServers == nil || len(p.MCPServers) != 0)) {
 				return 5
 			}
-			if !probe && (len(p.MCPServers) != 1 || p.MCPServers[0].Args == nil || p.MCPServers[0].Env == nil || p.MCPServers[0].Name != "example-readonly") {
-				return 5
+			if !probe {
+				if len(p.MCPServers) != 1 || p.MCPServers[0].Name != "example-readonly" {
+					return 5
+				}
+				mcp := p.MCPServers[0]
+				if !remote && (mcp.Args == nil || mcp.Env == nil || mcp.Type != "") {
+					return 5
+				}
+				if remote && (mcp.Type != "http" || mcp.URL != "https://example.invalid/mcp" || len(mcp.Headers) != 1 || mcp.Headers[0]["name"] != "Authorization" || mcp.Headers[0]["value"] != "Bearer sample" || mcp.Command != "") {
+					return 5
+				}
 			}
 			send(wire{ID: m.ID, Result: raw(config())})
 			// Simulate an ACP command list arriving after model options.
@@ -363,4 +378,24 @@ func TestAntigravityMissingAndEmptyCommandUpdates(t *testing.T) {
 	if len(first) != 1 || len(second) != 1 || first[0].Name != "first" || second[0].Name != "second" {
 		t.Fatal("idle commands not replaced", first, second)
 	}
+}
+
+func TestAGYMCPTransportNegotiation(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cfg := Config{Executable: exe, Cwd: dir, env: map[string]string{"MYADE_TEST_PROVIDER": Antigravity, "HOME": dir, "USERPROFILE": dir}, MCP: []MCPServer{{
+		Name: "example-readonly", Type: "http", URL: "https://example.invalid/mcp", Headers: map[string]string{"authorization": "Bearer sample"},
+	}}}
+	if _, err := openAgy(t.Context(), cfg, false); err == nil || !strings.Contains(err.Error(), "HTTP MCP") || strings.Contains(err.Error(), "Bearer sample") {
+		t.Fatalf("expected sanitized unavailable-transport error, got %v", err)
+	}
+	cfg.env["MYADE_TEST_AGY_MCP_HTTP"] = "yes"
+	s, err := openAgy(t.Context(), cfg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
 }
