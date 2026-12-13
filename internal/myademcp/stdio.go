@@ -98,6 +98,13 @@ func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask H
 		result := func(body object) {
 			if r.Params.Meta.Version == modern {
 				body["_meta"] = object{"io.modelcontextprotocol/serverInfo": info}
+				// MCP 2026-07-28 requires the result discriminator. Discovery
+				// and tool lists also require cache hints: this inventory is
+				// private to one desktop session and can change on rebind.
+				body["resultType"] = "complete"
+				if r.Method == "server/discover" || r.Method == "tools/list" {
+					body["ttlMs"], body["cacheScope"] = 0, "private"
+				}
 			}
 			write(r.ID, "result", body)
 		}

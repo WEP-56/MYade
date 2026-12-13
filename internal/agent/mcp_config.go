@@ -54,6 +54,11 @@ func openCodeMCPEntry(m MCPServer, cwd string) map[string]any {
 		return entry
 	}
 	entry := map[string]any{"type": "local", "command": append([]string{m.Command}, m.Args...), "cwd": cwd}
+	// OpenCode 2.5 defaults MCP servers to Code Mode. Keep only the
+	// reserved desktop bridge on the native tool list.
+	if m.Name == "myade" {
+		entry["codemode"] = false
+	}
 	if m.Env != nil {
 		entry["environment"] = m.Env
 	}

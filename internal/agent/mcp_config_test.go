@@ -50,3 +50,13 @@ func TestMCPRejectsMixedAndUnusableConfigsWithoutLeakingConnection(t *testing.T)
 		}
 	}
 }
+
+func TestOpenCodeKeepsOnlyBuiltinMCPOnNativeToolList(t *testing.T) {
+	for _, name := range []string{"myade", "user-tool"} {
+		cfg := openCodeMCPEntry(MCPServer{Name: name, Command: "fixture"}, "fixture")
+		flag, exists := cfg["codemode"]
+		if exists != (name == "myade") || (exists && flag != false) {
+			t.Fatalf("%s: unexpected Code Mode override: %v", name, flag)
+		}
+	}
+}
