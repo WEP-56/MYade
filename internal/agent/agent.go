@@ -24,6 +24,8 @@ type MCPServer struct {
 }
 
 type Config struct {
+	// NativeID is a strict resume request. Never create a session on failure.
+	NativeID        string
 	consult         bool // private single-turn worker, never inherited from configuration
 	env             map[string]string
 	Executable, Cwd string
@@ -58,6 +60,9 @@ type Usage struct {
 }
 
 type Event struct {
+	// Opaque provider metadata; never project onto the visible timeline or text.
+	NativeID     string // late binding for providers allocating a session during Prompt
+	NativeTurnID string // current turn, for deduplicating native history
 	// SteerReady marks the point at which this turn accepts additional text.
 	SteerReady bool
 	Usage      *Usage
@@ -82,6 +87,12 @@ type Session interface {
 	Respond(id, option string) error
 	Alive() bool
 	Close()
+}
+
+// NativeSession returns the provider handle, not the local conversation ID.
+// A provider which learns the handle during Prompt also emits Event.NativeID.
+type NativeSession interface {
+	NativeID() string
 }
 
 type Driver interface {
@@ -202,7 +213,7 @@ func ConfigFromEnv(id, cwd string) (Config, error) {
 const handshakeTimeout = 20 * time.Second
 const stopTimeout = 5 * time.Second
 
-// A peer is owned by one UI conversation. Protocol-specific IDs never leave it.
+// A peer is owned by one UI conversation. Only durable, opaque resume handles leave the adapter.
 type session struct {
 	rpc        *peer
 	serial     sync.Mutex

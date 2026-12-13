@@ -153,8 +153,17 @@ type RpcPacket struct {
 	Payload   string // pretty-printed JSON
 }
 
+// NativeBinding identifies the one current native session, not a title or
+// provider-wide "last" session. It grants no permissions and contains no MCP config.
+type NativeBinding struct {
+	Provider, ID, Cwd string
+	TurnID            string `json:",omitempty"`
+}
+
 type Conversation struct {
-	Usage          []UsageDay `json:",omitempty"`
+	Native         NativeBinding `json:",omitzero"`
+	BranchPending  bool          `json:",omitempty"` // explicit local fork/edit awaiting its own session
+	Usage          []UsageDay    `json:",omitempty"`
 	Model, Effort  string
 	PermissionMode PermissionMode
 	Archived       bool
