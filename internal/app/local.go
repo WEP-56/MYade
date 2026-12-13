@@ -120,6 +120,9 @@ func (a *App) attachLocal(path string) error {
 		return err
 	}
 	l := &localStore{path: path, preferences: filepath.Join(filepath.Dir(path), "ui-state.json"), pending: make(chan localBatch, 1), done: make(chan struct{})}
+	// Only desktop startup with neither history nor preferences is fresh.
+	// loadPreferences below overrides this for upgrades and interrupted setup.
+	a.setupPending = a.starting.Peek() && errors.Is(err, os.ErrNotExist)
 	a.local = l
 	a.media = mediastore.New(filepath.Dir(path))
 	l.media = a.media
@@ -127,6 +130,7 @@ func (a *App) attachLocal(path string) error {
 	l.collectMedia(&localSnapshot{Conversations: a.convs})
 	go l.run()
 	if err := a.loadPreferences(l.preferences); err != nil {
+		a.setupPending = false
 		l.preferences = "" // Never overwrite an unknown version, even on quit.
 		return fmt.Errorf("读取本地草稿和偏好: %w", err)
 	}
@@ -168,6 +172,9 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	if g := a.onboarding.Peek(); g != nil {
+		g.stopDiscovery()
+	}
 	a.cancelHistoryRead()
 	a.designs.release()
 	a.sweepPictures()

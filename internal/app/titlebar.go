@@ -92,19 +92,23 @@ func (a *App) titleBar(t design.Tokens) {
 				})
 			})
 
-			a.captionButton(t, icons.Minimize, "最小化", 44, func() {
-				if a.win != nil {
-					a.win.Minimize()
-				}
-			}, false)
-			a.captionButton(t, nil, "", 44, a.toggleMaximize, true)
-			a.captionButton(t, icons.Close, "关闭", 46, func() {
-				if a.win != nil {
-					a.win.Close()
-				}
-			}, false)
+			a.windowControls(t)
 		})
 	})
+}
+
+func (a *App) windowControls(t design.Tokens) {
+	a.captionButton(t, icons.Minimize, "最小化", 44, func() {
+		if a.win != nil {
+			a.win.Minimize()
+		}
+	}, false)
+	a.captionButton(t, nil, "", 44, a.toggleMaximize, true)
+	a.captionButton(t, icons.Close, "关闭", 46, func() {
+		if a.win != nil {
+			a.win.Close()
+		}
+	}, false)
 }
 
 // captionButton is one of the window controls; maximize takes the glyph

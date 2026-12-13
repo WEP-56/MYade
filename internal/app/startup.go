@@ -58,6 +58,9 @@ func (a *App) startAgentSync() {
 			if preload {
 				a.applyCatalog(id, project.ID, result)
 			}
+			if a.setupPending {
+				a.startSetup(true)
+			}
 			a.starting.Set(false)
 		})
 	}()

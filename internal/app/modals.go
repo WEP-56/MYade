@@ -202,6 +202,10 @@ func (a *App) settingsAppearance(t design.Tokens) {
 					ui.Text("主题色板").Style(s.FontSize(13.5), s.FontWeight(s.Semibold))
 					ui.Text("六套无分割线光影配色，点一下就换装").Style(s.FontSize(11.5), s.TextColor(t.TextMuted))
 				})
+				button(t, BtnGhost, BtnXS, func() { a.startSetup(false) }, func() {
+					treeIcon(icons.RotateCcw, 13)
+					ui.Text("重新运行设置引导")
+				}).Label("重新运行设置引导")
 				button(t, BtnSoft, BtnXS, func() {
 					cur := a.appearance.Peek()
 					for _, id := range design.ThemeOrder {

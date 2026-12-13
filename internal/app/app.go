@@ -48,6 +48,9 @@ type App struct {
 	providers         map[string]agenthost.ProviderInfo
 	probes            map[string]modelProbeState
 	starting          *ui.Signal[bool]
+	setupPending      bool
+	onboarding        *ui.Signal[*setupGuide]
+	discoverSetup     func(context.Context, map[string]bool, []data.Project) workspaceDiscovery
 	startupCancel     context.CancelFunc
 	inspectLocalAgent func(context.Context, string) agent.Installation
 	readNativeHistory func(context.Context, data.NativeBinding) ([]agent.NativeTurn, error)
@@ -198,6 +201,8 @@ func New() *App {
 		editTarget:  ui.NewSignal(editTarget{}),
 		edits:       make(map[string]*messageEdit),
 	}
+	a.onboarding = ui.NewSignal[*setupGuide](nil)
+	a.discoverSetup = discoverWorkspaces
 	a.designs = newDesignSession(a)
 	a.pickDirectory = a.nativeProjectFolder
 	a.openPath = mygo.Shell.OpenPath
@@ -349,7 +354,15 @@ func (a *App) View() {
 				micaFrameTint(t)
 				micaGlowLayer(t)
 			})
-			ui.Show(a.starting.Get, func() { startupView(t) }, func() { a.shell(t, ap) })
+			ui.Show(a.starting.Get, func() { startupView(t) }, func() {
+				ui.DynamicOn(a.onboarding.Get, func(g *setupGuide) {
+					if g == nil {
+						a.shell(t, ap)
+					} else {
+						g.view(t)
+					}
+				})
+			})
 		})
 	})
 }

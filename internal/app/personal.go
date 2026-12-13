@@ -27,6 +27,7 @@ var errUITooLarge = errors.New("本地草稿和偏好超过 8 MiB")
 
 type uiSnapshot struct {
 	Version                           int
+	OnboardingPending                 bool `json:",omitempty"`
 	Appearance                        design.Appearance
 	FloatingPreview, LeftOpen         bool
 	LeftWidth, WorkspaceWidth         float32
@@ -81,6 +82,7 @@ func (a *App) preferencesSnapshot() *uiSnapshot {
 		Project:        a.draftProject.Peek(), Agent: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(),
 		OpenPanes: maps.Clone(a.openPanes), Drafts: a.savedDrafts(),
 	}
+	p.OnboardingPending = a.setupPending
 	p.OpenPanes[a.composerKey()] = a.workspaceOpen.Peek()
 	rememberPictures := func(d localDraft) {
 		for _, file := range d.Files {
@@ -191,6 +193,7 @@ func (a *App) loadPreferences(file string) error {
 	if p.Version != 1 {
 		return errors.New("不支持的偏好文件版本")
 	}
+	a.setupPending = a.starting.Peek() && p.OnboardingPending
 	ap := p.Appearance
 	if !slices.Contains(design.ThemeOrder, ap.Theme) {
 		ap.Theme = design.DefaultAppearance.Theme
