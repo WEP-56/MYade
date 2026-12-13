@@ -78,9 +78,9 @@ func (claudeDriver) ReadCatalog(ctx context.Context, c Config) (Catalog, error) 
 	return s.catalog, nil
 }
 
-func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession, error) {
-	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
-	defer cancel()
+// Removing the temporary embedded script before Node loads it races startup.
+// Hold it until the initial RPC reply, including for read-only SDK lookups.
+func startClaudeBridge(ctx context.Context, c Config, method string, opts any, reply any) (*claudeSession, error) {
 	node, err := claudeNode()
 	if err != nil {
 		return nil, err
@@ -109,6 +109,36 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	}
 	s := &claudeSession{session: session{rpc: newPeer(p, "2.0")}}
 	s.rpc.start(s.handle)
+	if err := s.rpc.call(ctx, method, opts, reply); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// ReadClaudeHistory runs only the SDK transcript reader, never a Query or CLI.
+func ReadClaudeHistory(ctx context.Context, c Config, lastTurnID string) ([]NativeTurn, error) {
+	invalid := errors.New("无法安全对齐 Claude Code 历史，已保留本地对话")
+	if ctx.Err() != nil || c.consult || !localConfigPath(c.Cwd) || c.NativeID == "" || lastTurnID == "" {
+		return nil, invalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	var rows []NativeTurn
+	s, err := startClaudeBridge(ctx, c, "history", map[string]any{"cwd": c.Cwd, "resume": c.NativeID, "anchor": lastTurnID, "limit": maxHistoryTurns}, &rows)
+	if err != nil {
+		return nil, invalid
+	}
+	s.Close()
+	if len(rows) == 0 || len(rows) > maxHistoryTurns || rows[0].ID != lastTurnID {
+		return nil, invalid
+	}
+	return rows, ctx.Err()
+}
+
+func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
 	var reply struct {
 		Commands []Command
 		Models   []struct {
@@ -120,14 +150,18 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 	opts["imageLimits"] = map[string]int{"count": MaxAttachments, "base64Chars": base64.StdEncoding.EncodedLen(MaxOutputImageBytes)}
 	if c.NativeID != "" && !catalogOnly && !c.consult {
 		opts["resume"] = c.NativeID
-		s.nativeID = c.NativeID
 	}
 	if c.consult {
 		opts["consult"] = true
 	}
-	if err := s.rpc.call(ctx, "open", opts, &reply); err != nil {
-		s.Close()
+	s, err := startClaudeBridge(ctx, c, "open", opts, &reply)
+	if err != nil {
 		return nil, fmt.Errorf("Claude SDK 启动失败：%w", err)
+	}
+	if id, ok := opts["resume"].(string); ok {
+		s.mu.Lock()
+		s.nativeID = id
+		s.mu.Unlock()
 	}
 	s.catalog.Commands = commands(reply.Commands)
 	for _, row := range reply.Models {
@@ -285,6 +319,10 @@ func (s *claudeSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "nativeTurn":
+		if id := s.NativeID(); id != "" {
+			s.emit(Event{NativeID: id, NativeTurnID: p.ID})
+		}
 	case "nativeSession":
 		s.mu.Lock()
 		s.nativeID = p.ID

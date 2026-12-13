@@ -190,10 +190,22 @@ func TestClaudeLocalQuestions(t *testing.T) {
 		t.Fatalf("stop %v, pending %s, alive %t", err, pending, s.Alive())
 	}
 	text = ""
-	if err := s.Prompt(ctx, "resume", func(e Event) { text += e.Text }); err != nil || text != "done" {
+	var cursor string
+	if err := s.Prompt(ctx, "resume", func(e Event) {
+		text += e.Text
+		if e.NativeTurnID != "" {
+			cursor = e.NativeTurnID
+		}
+	}); err != nil || text != "done" {
 		t.Fatalf("resume %q: %v", text, err)
 	}
 	cfg.NativeID = s.NativeID()
+	if cursor == "" {
+		t.Fatal("no cursor")
+	}
+	if rows, err := ReadClaudeHistory(ctx, cfg, cursor); err != nil || len(rows) != 1 {
+		t.Fatalf("immediate cursor: %v %v", rows, err)
+	}
 	s.Close()
 	if cfg.NativeID == "" || handle.Load() != cfg.NativeID {
 		t.Fatal("Claude didn't provide an ID")
@@ -205,5 +217,12 @@ func TestClaudeLocalQuestions(t *testing.T) {
 	defer again.Close()
 	if err = again.Prompt(ctx, "next-after-restart", func(Event) {}); err != nil || !resumed.Load() || again.NativeID() != cfg.NativeID {
 		t.Fatalf("Claude failed to resume with previous output: %v", err)
+	}
+	again.Close()
+	cfg.Executable = "" // history doesn't start a CLI
+	n := calls.Load()
+	rows, err := ReadClaudeHistory(ctx, cfg, cursor)
+	if err != nil || len(rows) != 2 || rows[0].ID != cursor || rows[1].UserText != "next-after-restart" || rows[1].AssistantText != "done" || rows[1].Status != "completed" || calls.Load() != n {
+		t.Fatalf("external Claude history: %+v %v", rows, err)
 	}
 }

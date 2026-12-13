@@ -1,5 +1,7 @@
-import { getSessionInfo, query, type Query, type CanUseTool, type SDKUserMessage, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk"
-import { relative } from "node:path"
+import { getSessionInfo, getSessionMessages, query, type Query, type CanUseTool, type SDKUserMessage, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk"
+import { isAbsolute, join, relative } from "node:path"
+import { lstat, open as openFile, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
 import { createInterface } from "node:readline"
 import { PassThrough } from "node:stream"
 import { randomUUID } from "node:crypto"
@@ -109,16 +111,106 @@ const canUseTool: CanUseTool = async (tool, args, { signal, toolUseID, title, de
   return { behavior: "allow", updatedInput: args }
 }
 
+const uuidRE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+async function verifiedSession(cwd: string, id: string) {
+  if (!uuidRE.test(id)) throw new Error("invalid id")
+  const info = await getSessionInfo(id, {dir: cwd})
+  if (!info || info.sessionId !== id || info.archived ||
+      (info.cwd && relative(cwd, info.cwd) !== "")) throw new Error("session unavailable")
+  return info
+}
+
+// getSessionInfo can synthesize cwd from the requested directory and the
+// SDK projection drops metadata flags. Verify the actual envelopes in just
+// this file (Paseo claude/project-dir.ts encoding); never search other dirs.
+async function transcriptScope(cwd: string, id: string) {
+  const base = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
+  if (!uuidRE.test(id) || !isAbsolute(base) || /^[\\/]{2}/.test(base)) throw new Error("invalid scope")
+  const canonical = await realpath(cwd)
+  const key = canonical.replace(/[^a-zA-Z0-9]/g, "-")
+  if (key.length > 200) throw new Error("ambiguous project")
+  const path = join(base, "projects", key, id + ".jsonl")
+  if (relative(path, await realpath(path)) !== "") throw new Error("redirected path")
+  if (!(await lstat(path)).isFile()) throw new Error("not a transcript")
+  const file = await openFile(path, "r")
+  try {
+    const st = await file.stat()
+    if (!st.isFile() || !st.size || st.size > (32 << 20)) throw new Error("oversized history")
+    const data = Buffer.alloc(st.size)
+    const {bytesRead} = await file.read(data, 0, st.size, 0)
+    if (bytesRead !== st.size || data[st.size-1] !== 10) throw new Error("partial history")
+    const visible = new Map<string, boolean>()
+    for (let pos = 0; pos < data.length;) {
+      const end = data.indexOf(10, pos)
+      const e = JSON.parse(data.toString("utf8", pos, end))
+      pos = end + 1
+      if (e.type !== "user" && e.type !== "assistant") continue
+      if (visible.size >= 8192 || !uuidRE.test(e.uuid) || visible.has(e.uuid)) throw new Error("invalid envelope")
+      if (e.sessionId !== id || !e.cwd || !isAbsolute(e.cwd) || relative(cwd, e.cwd) !== "") throw new Error("wrong scope")
+      visible.set(e.uuid, !(e.isSidechain || e.isSynthetic || e.isMeta || e.noCommandRan || e.toolUseResult))
+    }
+    return {visible, size: st.size}
+  } finally {
+    await file.close()
+  }
+}
+
+// getSessionMessages follows parentUuid on the main transcript. Never open a
+// Query just to read history, or forward raw tool, thought or account data.
+async function history({cwd, resume, anchor, limit}: {cwd: string, resume: string, anchor: string, limit: number}) {
+  const scope = await transcriptScope(cwd, resume)
+  const before = await verifiedSession(cwd, resume)
+  if (!before.cwd || !isAbsolute(before.cwd) || !uuidRE.test(anchor) || scope.size !== before.fileSize) throw new Error("invalid history")
+  const messages = await getSessionMessages(resume, {dir: cwd, limit: 8193})
+  const after = await verifiedSession(cwd, resume)
+  if (!after.cwd || after.cwd !== before.cwd || messages.length > 8192 || before.fileSize !== after.fileSize || before.lastModified !== after.lastModified)
+    throw new Error("unstable history")
+  type Row = {id: string, userText: string, assistantText: string, status: string}
+  const rows: Row[] = []
+  const seen = new Set<string>()
+  let row: Row | undefined
+  let remaining = 4 << 20
+  for (const m of messages) {
+    if (m.session_id !== resume || !uuidRE.test(m.uuid) || seen.has(m.uuid)) throw new Error("unbound message")
+    seen.add(m.uuid)
+    if (m.parent_tool_use_id || m.parent_agent_id || m.type === "system") continue
+    if (!scope.visible.has(m.uuid)) throw new Error("unexpected message")
+    if (!scope.visible.get(m.uuid)) continue
+    if (!row && m.uuid !== anchor) continue
+    const body = m.message as {role: string, content: unknown, stop_reason?: string, model?: string}
+    if (body?.role !== m.type) throw new Error("unexpected role")
+    const blocks = Array.isArray(body.content) ? body.content : [{type: "text", text: body.content}]
+    if (m.type === "user" && blocks.some(b => b?.type === "tool_result")) continue
+    const text = blocks.flatMap(b => b?.type === "text" && typeof b.text === "string" ? [b.text] : []).join("\n")
+    remaining -= Buffer.byteLength(text)
+    if (remaining < 0) throw new Error("oversized text")
+    // As in Paseo, interruptions are explicit status markers, not prompts.
+    if (/^\[Request interrupted by user[^\]]*\]$/.test(text.trim())) {
+      if (row && row.id !== anchor && row.status === "incomplete") row.status = "interrupted"
+      continue
+    }
+    if (body.model === "<synthetic>" || text.trim() === "No response requested." ||
+        /^\s*<(?:system-reminder|command-|local-command-|task-notification|teammate-message|tool-use-error|bash-(?:input|stdout|stderr))/i.test(text)) continue
+    if (m.type === "user") {
+      if (rows.length >= limit) throw new Error("too many turns")
+      if (row && row.status === "incomplete") break
+      row = {id: m.uuid, userText: m.uuid === anchor ? "" : text, assistantText: "", status: m.uuid === anchor ? "completed" : "incomplete"}
+      rows.push(row)
+    } else if (row && row.id !== anchor && row.status !== "interrupted") {
+      if (text) row.assistantText += (row.assistantText ? "\n\n" : "") + text
+      row.status = body.stop_reason === "end_turn" || body.stop_reason === "stop_sequence" ? "completed" :
+        body.stop_reason === "max_tokens" ? "interrupted" : "incomplete"
+    }
+  }
+  if (!rows.length || rows[0].id !== anchor) throw new Error("cursor missing")
+  return rows
+}
+
 async function open(id: number, params: Open) {
   const servers = Object.fromEntries((params.servers ?? []).map(({name,...config}) => [name, config]))
   // Never ask the SDK to select "the most recent" session. Verify the exact
   // project-scoped transcript before the query receives input.
-  if (params.resume) {
-    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.resume)) throw new Error("invalid id")
-    const info = await getSessionInfo(params.resume, {dir: params.cwd})
-    if (!info || info.sessionId !== params.resume || info.archived ||
-        (info.cwd && relative(params.cwd, info.cwd) !== "")) throw new Error("session unavailable")
-  }
+  if (params.resume) await verifiedSession(params.cwd, params.resume)
   session = query({
     prompt: input as AsyncIterable<SDKUserMessage>,
     options: {
@@ -218,6 +310,10 @@ async function consume({imageLimits, resume, catalog, consult}: Open) {
           continue
         }
         if (t.steers.size) session.close()
+      }
+      if (!failed && !t.cancelled && nativeID && !t.steers?.size) {
+        const id = message.user_message_uuids?.at(-1) ?? message.user_message_uuid ?? t.uuid
+        if (uuidRE.test(id)) write({method: "nativeTurn", params: {id}})
       }
       finish(t, failed ? failure(t, message) : undefined)
       continue
@@ -346,6 +442,10 @@ async function prompt(id: number, params: Prompt) {
 async function dispatch(line: string) {
   const { id, method, params, result } = JSON.parse(line)
   switch (method) {
+    case "history":
+      try { write({id, result: await history(params)}) }
+      catch { fail(id, "Claude Code 历史记录不可用") }
+      break
     case "open":
       try { await open(id, params) }
       catch (error) {
