@@ -35,23 +35,29 @@ func (a *App) sessionBody(t design.Tokens) {
 		scroll := ui.NewScrollState()
 		scroll.ScrollTo(0, math.MaxFloat32)
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+			anchors := make(map[string]ui.Element)
 			viewport := ui.Column().TrackScroll(scroll).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Overflow(s.Scroll))
 			viewport.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(700), s.MarginX(s.AutoMargin), s.Padding(16, 20, 24), s.Gap(20), s.NoShrink(true)).Children(func() {
 					ui.Show(func() bool { return len(messages.Get()) == 0 && a.editMessage.Get() == "" }, func() {
 						ui.Text("还没有消息").Style(s.AlignSelf(s.Center), s.FontSize(12), s.TextColor(t.TextMuted))
 					})
-					ui.ForStore(messages.Get, func(m data.Message) string { return m.ID }, func(m *ui.Store[data.Message]) { a.timelineMessage(t, m) })
+					ui.ForStore(messages.Get, func(m data.Message) string { return m.ID }, func(m *ui.Store[data.Message]) {
+						key := m.Peek().ID
+						anchors[key] = a.timelineMessage(t, m)
+						ui.OnCleanup(func() { delete(anchors, key) })
+					})
 				})
 			})
 			// Like Paseo's tail anchor, follow incremental work only while reading the tail.
 			followTail := func() {
-				if scroll.MaxY()-scroll.Y() < 36 {
+				if !scroll.Scrolling() && scroll.MaxY()-scroll.Y() < 36 {
 					scroll.ScrollTo(0, math.MaxFloat32)
 				}
 			}
 			ui.WatchFunc(messages.Get, func(_, _ []data.Message) { followTail() }, nil)
 			ui.Watch(viewport.Size().Get, func(_, _ ui.Size) { followTail() })
+			turnRail(t, viewport, scroll, messages.Get, anchors)
 			ui.Show(func() bool { return scroll.MaxY()-scroll.Y() >= 36 }, func() {
 				ui.Row().Style(s.Position(s.Absolute), s.Bottom(6), s.Left(0), s.Right(0), s.Justify(s.Center)).Children(func() {
 					iconButton(t, BtnSoft, BtnIconSM, icons.ChevronDown, 14, "跳到最新消息", "跳到最新消息", func() { scroll.ScrollTo(0, math.MaxFloat32) }).Style(s.Radius(99))
@@ -72,10 +78,10 @@ func messageBubble(t design.Tokens, isUser bool, body, footer func()) {
 	})
 }
 
-func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) {
+func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) ui.Element {
 	id := m.Peek().ID
 	isUser := m.Peek().Role == "user"
-	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10)).Children(func() {
+	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(10)).Children(func() {
 		ui.Show(func() bool { return m.Get().HandoffFrom != "" }, func() {
 			ui.Text(func() string {
 				v := m.Get()
