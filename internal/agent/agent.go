@@ -15,9 +15,12 @@ import (
 
 type MCPServer struct {
 	Name    string            `json:"name"`
-	Command string            `json:"command"`
+	Type    string            `json:"type,omitempty"`
+	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type Config struct {
@@ -182,8 +185,11 @@ func ConfigFromEnv(id, cwd string) (Config, error) {
 		seen := map[string]bool{}
 		for i := range c.MCP {
 			s := &c.MCP[i]
-			if s.Name == "" || strings.ContainsAny(s.Name, ".\r\n") || seen[s.Name] || s.Command == "" {
-				return Config{}, errors.New("MCP 名称必须唯一、非空且不含点号或换行；command 不能为空")
+			if s.Name == "" || strings.ContainsAny(s.Name, ".\r\n") || seen[s.Name] {
+				return Config{}, errors.New("MCP 名称必须唯一、非空且不含点号或换行")
+			}
+			if err := s.validate(); err != nil {
+				return Config{}, err
 			}
 			seen[s.Name] = true
 		}

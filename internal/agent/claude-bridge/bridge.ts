@@ -3,7 +3,10 @@ import { createInterface } from "node:readline"
 import { PassThrough } from "node:stream"
 import { randomUUID } from "node:crypto"
 
-type Server = { name: string, command: string, args?: string[], env?: Record<string,string> }
+type Server = { name: string } & (
+  | { type?: "stdio", command: string, args?: string[], env?: Record<string,string> }
+  | { type: "http" | "sse", url: string, headers?: Record<string,string> }
+)
 type Open = { cli: string, cwd: string, catalog: boolean, servers: Server[] | null }
 type Prompt = { text: string, images?: { mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: string }[], model: string, effort: EffortLevel | null, mode: "default" | "plan" }
 type Turn = {

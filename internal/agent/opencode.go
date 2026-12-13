@@ -252,13 +252,14 @@ func (openCodeDriver) Open(ctx context.Context, c Config) (Session, error) {
 		return nil, err
 	}
 	for _, m := range c.MCP {
-		config := map[string]any{"type": "local", "command": append([]string{m.Command}, m.Args...), "cwd": c.Cwd, "environment": m.Env}
-		if m.Env == nil {
-			delete(config, "environment")
+		if m.Type == "sse" {
+			server.Close()
+			return nil, unsupportedMCP(m.Name, "OpenCode", "SSE")
 		}
+		config := openCodeMCPEntry(m, c.Cwd)
 		if err := server.call(ctx, "PUT", "/experimental/mcp/"+url.PathEscape(m.Name)+server.location, map[string]any{"config": config}, nil); err != nil {
 			server.Close()
-			return nil, fmt.Errorf("OpenCode MCP %s：%w", m.Name, err)
+			return nil, fmt.Errorf("OpenCode 未能注册 MCP %s", m.Name)
 		}
 	}
 	cat.Commands = server.commands(ctx)

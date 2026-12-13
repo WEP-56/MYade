@@ -58,6 +58,11 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 	if probe {
 		args = append(args, "--no-approve", "--no-mcp", "--no-context-files", "--no-themes")
 	} else if len(c.MCP) > 0 {
+		for _, m := range c.MCP {
+			if m.Type == "sse" {
+				return nil, unsupportedMCP(m.Name, "Pi", "SSE")
+			}
+		}
 		// Only the extension code goes to disk. Pi takes server configuration from
 		// the child environment and registers it for this process only.
 		f, err := os.CreateTemp("", "myade-pi-*.js")
@@ -105,7 +110,9 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 const piMCP = `export default function (pi) {
  const servers = JSON.parse(process.env.MYADE_MCP_SERVERS)
  delete process.env.MYADE_MCP_SERVERS
- for (const {name, ...config} of servers) pi.registerMcpServer(name, config)
+ for (const {name, type, url, headers, command, args, env} of servers) {
+   pi.registerMcpServer(name, type === "http" ? {url, headers} : {command, args, env})
+ }
 }`
 
 type piModel struct {

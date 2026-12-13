@@ -97,7 +97,10 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	s.rpc.start(s.handle)
 	var init struct {
 		ProtocolVersion   int
-		AgentCapabilities struct{ PromptCapabilities struct{ Image bool } }
+		AgentCapabilities struct {
+			PromptCapabilities struct{ Image bool }
+			MCP                struct{ HTTP, SSE bool } `json:"mcpCapabilities"`
+		}
 	}
 	err = s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientInfo": map[string]string{"name": "myade", "version": "1"}, "clientCapabilities": map[string]any{"elicitation": map[string]any{"form": struct{}{}}}}, &init)
 	if err != nil || init.ProtocolVersion != 1 {
@@ -110,11 +113,11 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	s.acceptsImages = init.AgentCapabilities.PromptCapabilities.Image
 	servers := make([]any, 0, len(c.MCP))
 	for _, server := range c.MCP {
-		env := make([]map[string]string, 0, len(server.Env))
-		for k, v := range server.Env {
-			env = append(env, map[string]string{"name": k, "value": v})
+		if (server.Type == "http" && !init.AgentCapabilities.MCP.HTTP) || (server.Type == "sse" && !init.AgentCapabilities.MCP.SSE) {
+			s.Close()
+			return nil, unsupportedMCP(server.Name, "Antigravity", server.Type)
 		}
-		servers = append(servers, map[string]any{"name": server.Name, "command": server.Command, "args": append([]string{}, server.Args...), "env": env})
+		servers = append(servers, acpMCPEntry(server))
 	}
 	var opened agyConfig
 	if err := s.rpc.call(ctx, "session/new", map[string]any{"cwd": c.Cwd, "mcpServers": servers}, &opened); err != nil {

@@ -128,11 +128,10 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	if len(c.MCP) > 0 {
 		overrides := map[string]any{}
 		for _, m := range c.MCP {
-			entry := map[string]any{"command": m.Command, "args": append([]string{}, m.Args...)}
-			if len(m.Env) > 0 {
-				entry["env"] = m.Env
+			if m.Type == "sse" {
+				return nil, unsupportedMCP(m.Name, "Codex", "SSE")
 			}
-			overrides["mcp_servers."+m.Name] = entry
+			overrides["mcp_servers."+m.Name] = codexMCPEntry(m)
 		}
 		args["config"] = overrides
 	}
