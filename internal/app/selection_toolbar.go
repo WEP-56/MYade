@@ -107,8 +107,8 @@ func selectionToolbar(t design.Tokens, source ui.Element, quote func(string)) {
 			}
 			ui.PopoverBase(anchor, open, func(panel ui.Element) {
 				panel.KeepFocus().Style(menuStyle(t), s.Padding(2), s.Radius(9), s.Direction(s.Horizontal))
-				ui.Effect(func() {
-					if !source.FocusWithin() && !panel.FocusWithin() {
+				ui.Watch(func() bool { return source.FocusWithin() || panel.FocusWithin() }, func(focused, _ bool) {
+					if !focused {
 						open.Set(false)
 					}
 				})
