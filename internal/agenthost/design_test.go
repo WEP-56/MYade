@@ -288,3 +288,71 @@ func TestDesignAndConsultRevocation(t *testing.T) {
 		})
 	}
 }
+
+type createFixture struct{ *designFixture }
+
+func (d createFixture) DesignTools(cwd string) []myademcp.DesignTool {
+	return append(d.designFixture.DesignTools(cwd), myademcp.DesignTool{
+		Name: "vetd_create", Description: "new design", InputSchema: json.RawMessage(`{"type":"object"}`),
+	})
+}
+func (d createFixture) CallDesignTool(ctx context.Context, cwd, name string, args json.RawMessage) (json.RawMessage, error) {
+	if name == "vetd_create" && myademcp.DesignBinding(ctx) == "old-project" {
+		d.binding.Store("bound-project")
+		myademcp.SetCreatedDesignBinding(ctx, "bound-project")
+		return json.RawMessage(`{"content":[{"type":"text","text":"created"}]}`), nil
+	}
+	return d.designFixture.CallDesignTool(ctx, cwd, name, args)
+}
+
+func TestCreatedDesignDoesNotInheritOtherGrants(t *testing.T) {
+	d := createFixture{&designFixture{cwd: t.TempDir()}}
+	d.binding.Store("old-project")
+	h := NewHost()
+	defer h.Close()
+	h.SetDesignMCP(d)
+	selection, tools := h.designSnapshot(d.cwd)
+	start := func(id string, sink agent.Sink) (*entry, func()) {
+		e := &entry{cwd: d.cwd, providerID: agent.Pi, selection: selection}
+		b, err := h.newBridge(e, agent.Pi, false, selection, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.bridge, h.entries[id] = b, e
+		return e, h.beginConsult(t.Context(), e, b, sink)
+	}
+	approvals := make(chan string, 1)
+	other, endOther := start("waiting", func(ev agent.Event) {
+		if ev.Approval != nil {
+			approvals <- ev.Approval.ID
+		}
+	})
+	defer endOther()
+	creator, endCreator := start("creator", func(ev agent.Event) {
+		if err := h.Respond("creator", ev.Approval.ID, "allow"); err != nil {
+			t.Error(err)
+		}
+	})
+	defer endCreator()
+	call := func(e *entry, name, args string) error {
+		_, err := h.callDesign(t.Context(), e, e.bridge, myademcp.DesignCall{Name: name, Arguments: json.RawMessage(args)})
+		return err
+	}
+	pending := make(chan error, 1)
+	go func() { pending <- call(other, "vetd_restore", `{"version":"v3"}`) }()
+	var id string
+	select {
+	case id = <-approvals:
+	case <-time.After(time.Second):
+		t.Fatal("restore did not request approval")
+	}
+	if err := call(creator, "vetd_create", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(creator, "vetd_status", "{}"); err != nil {
+		t.Fatal("creator could not continue", err)
+	}
+	if h.Respond("waiting", id, "allow") != nil || <-pending == nil || d.calls.Load() != 1 {
+		t.Fatal("another conversation's restore grant followed the new design")
+	}
+}
