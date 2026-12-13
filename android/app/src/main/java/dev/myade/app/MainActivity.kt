@@ -355,8 +355,11 @@ class MainActivity : Activity() {
                 link.refresh(true)
             },gap=14)
         }
-        val version=packageManager.getPackageInfo(packageName,0).versionName
-        body.put(note("MYade  ·  Android $version"),gap=16)
+        body.put(card().apply {
+            put(entry("info","关于",installedVersion()) {
+                startActivity(android.content.Intent(this@MainActivity, AboutActivity::class.java))
+            })
+        },gap=16)
     }
 
     private fun exit() {
