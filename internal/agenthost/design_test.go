@@ -17,14 +17,14 @@ import (
 
 // Run the real stdio executable's entry point in a child process, with
 // the same environment its native Agent adapter would pass.
-func TestDesignStdioFixture(t *testing.T) {
-	if os.Getenv("MYADE_TEST_DESIGN_STDIO") != "yes" {
-		return
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == myademcp.Flag {
+		if myademcp.Run() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
-	if myademcp.Run() != nil {
-		os.Exit(1)
-	}
-	os.Exit(0)
+	os.Exit(m.Run())
 }
 
 type designFixture struct {
@@ -142,8 +142,8 @@ func TestDesignBridgeStdio(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, b.Config.Command, "-test.run=^TestDesignStdioFixture$")
-	cmd.Env = append(os.Environ(), "MYADE_TEST_DESIGN_STDIO=yes")
+	cmd := exec.CommandContext(ctx, b.Config.Command, b.Config.Args...)
+	cmd.Env = os.Environ()
 	for k, v := range b.Config.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -57,9 +58,14 @@ func parse(body []byte, parent string) (Request, error) {
 }
 
 type Link struct {
-	server *http.Server
-	Config agent.MCPServer
+	inventoryRead atomic.Bool
+	server        *http.Server
+	Config        agent.MCPServer
 }
+
+// InventoryRead reports whether this session's authenticated stdio child
+// actually fetched the desktop inventory. Never infer it from a CLI flag.
+func (l *Link) InventoryRead() bool { return l != nil && l.inventoryRead.Load() }
 
 func (l *Link) Close() {
 	if l != nil {
@@ -91,6 +97,7 @@ func NewWithDesign(parent string, ask Handler, tools []DesignTool, design Design
 	addr := listener.Addr().String()
 	key := rand.Text()
 	server := &http.Server{ReadTimeout: 5 * time.Second, WriteTimeout: linkTimeout, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
+	link := &Link{server: server}
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.Host != addr || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
 			http.NotFound(w, r)
@@ -98,6 +105,7 @@ func NewWithDesign(parent string, ask Handler, tools []DesignTool, design Design
 		}
 		switch {
 		case r.URL.Path == "/tools":
+			link.inventoryRead.Store(true)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(inv)
 			return
@@ -148,9 +156,10 @@ func NewWithDesign(parent string, ask Handler, tools []DesignTool, design Design
 		_, _ = io.WriteString(w, result)
 	})
 	go server.Serve(listener)
-	return &Link{server: server, Config: agent.MCPServer{Name: "myade", Command: exe, Args: []string{Flag}, Env: map[string]string{
+	link.Config = agent.MCPServer{Name: "myade", Command: exe, Args: []string{Flag}, Env: map[string]string{
 		envKey: key, envPort: strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), envParent: parent,
-	}}}, nil
+	}}
+	return link, nil
 }
 
 // Stdio only. Never route the desktop capability via a proxy, redirects

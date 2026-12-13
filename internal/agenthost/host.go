@@ -128,7 +128,10 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 
 func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provider, sink agent.Sink) error {
 	revision := h.InspectConfig(p.ID, r.Cwd)
-	selection, tools := h.designSnapshot(r.Cwd)
+	selection, tools, err := h.turnDesign(ctx, r.Cwd)
+	if err != nil {
+		return err
+	}
 	h.mu.Lock()
 	if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
 		h.mu.Unlock()
@@ -164,6 +167,11 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			}
 			return err
 		}
+		if err := h.verifyDesign(ctx, p.ID, r.Cwd, candidate, next, selection, tools); err != nil {
+			next.close()
+			candidate.Close()
+			return err
+		}
 		if r.History != nil {
 			text = r.History() + text
 		}
@@ -173,6 +181,12 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			next.close()
 			candidate.Close()
 			return context.Canceled
+		}
+		if selection.binding != "" && (selection.generation != h.designGeneration || generation != h.generation) {
+			h.mu.Unlock()
+			next.close()
+			candidate.Close()
+			return errDesignChanged
 		}
 		// Commit only after Open succeeds. A prompt error belongs to the new session.
 		e.session, e.providerID, e.opening = candidate, p.ID, false
@@ -196,6 +210,12 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			s.Close()
 		}
 		s = candidate
+	} else if err := h.verifyDesign(ctx, p.ID, r.Cwd, s, bridge, selection, tools); err != nil {
+		// A stale provider inventory cannot become valid by retrying a
+		// model call. Reconnect on the next send and replay history once.
+		s.Close()
+		bridge.close()
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -209,8 +229,14 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			return err
 		}
 	}
+	if !h.designCurrent(r.Cwd, selection) {
+		return errDesignChanged
+	}
 	if canUseDesktop {
 		defer h.beginConsult(ctx, e, bridge, sink)()
+		if open && p.ID == agent.Codex && len(tools) > 0 {
+			sink(designNotice(len(tools)))
+		}
 	}
 	if len(r.Attachments) != 0 {
 		// The Agent may have taken time to start. Recheck @ paths after
