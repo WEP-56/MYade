@@ -73,6 +73,11 @@ internal class Glyph(context: Context, private val kind: String, private val ink
                 path(12,5,18,5,18,0);path(12,19,6,19,6,24)
             }
             "done" -> {canvas.drawCircle(12f,12f,9.5f,p); path(8,12,11,15,16,9)}
+            "info" -> {
+                canvas.drawCircle(12f,12f,9.5f,p)
+                path(12,11,12,17)
+                canvas.drawPoint(12f,7f,p)
+            }
             "appearance" -> { canvas.drawCircle(12f,12f,9.5f,p); p.style=Paint.Style.FILL; canvas.drawArc(5f,5f,19f,19f,90f,180f,true,p) }
             "search" -> { canvas.drawCircle(10.5f,10.5f,7f,p); path(16,16,21,21) }
             "link" -> {
