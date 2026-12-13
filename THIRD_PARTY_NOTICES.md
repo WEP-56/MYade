@@ -17,3 +17,11 @@ Copyright (C) 2026 Amigoer
 ## Lucide
 
 界面使用了 [Lucide](https://github.com/lucide-icons/lucide) 图标。相关版权声明与许可条款见 [Lucide LICENSE](internal/icons/LICENSE)。
+
+## Agent 产品图标
+
+[本地素材与 MIT 许可](internal/icons/agents/LICENSE)随程序嵌入，用于标识 MYade 可连接的产品，不是 MYade 自有标识。产品名、商标及相关权利归各自权利人所有；图标素材的许可不等于商标授权，也不代表合作、推荐或背书。
+
+- **Pi**：采用 [Earendil 的 Pi 原始 SVG](https://github.com/earendil-works/pi/blob/a514508d17d74a8327222a3815ef8defe5085d81/apps/p4-mac/App/AppIcon.icon/Assets/pi-logo.svg)（[许可](https://github.com/earendil-works/pi/blob/a514508d17d74a8327222a3815ef8defe5085d81/LICENSE)）。
+- **OpenCode**：取自 [OpenCode 品牌资源](https://opencode.ai/brand)的[浅色](https://opencode.ai/brand/files/opencode-logo-light.svg)和[深色](https://opencode.ai/brand/files/opencode-logo-dark.svg)版本（[许可](https://github.com/anomalyco/opencode/blob/dev/LICENSE)）。沿用原比例、路径和配色，合并到同一 SVG，省略全画幅蒙版，按应用主题选色。
+- **Codex、Claude Code、Google Antigravity**：采用 [Lobe Icons](https://github.com/lobehub/lobe-icons) 社区绘制的产品图标，并非厂商官方资源包。取自 [@lobehub/icons-static-svg 1.107.0](https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0) 的 `codex-color.svg`、`claudecode-color.svg` 和 `antigravity.svg`，只将外层网页样式与 em 尺寸改为原生尺寸（[许可](https://github.com/lobehub/lobe-icons/blob/979a584b5e04a0354532c3ec296092ce57d9a9c9/LICENSE)）。Antigravity 的彩色版采用 [@lobehub/icons-static-png 2.13.0](https://www.npmjs.com/package/@lobehub/icons-static-png/v/2.13.0) 的 `light/antigravity-color.png`，等比缩小到 96 像素（[许可](https://github.com/lobehub/lobe-icons/blob/141ca93e765a089fe445164614751e507d9b27b2/LICENSE)）。

@@ -34,7 +34,9 @@ func TestExtensionMatrix(t *testing.T) {
 			Cells: map[string]matrixCell{"codex": {Checked: true}, "pi": {Click: review}}},
 		{Name: "next-page", Cells: map[string]matrixCell{"codex": {Checked: true}}},
 	}
-	v := liveTestUI{Tester: ui.NewTester(func() { l.matrix(rows, 2) }, 968, 158)}
+	v := liveTestUI{Tester: ui.NewTester(func() {
+		ui.Themed(func() *ui.Theme { return design.Theme(l.t) }).Children(func() { l.matrix(rows, 2) })
+	}, 968, 158)}
 	defer v.Close()
 	v.capture(t, "extension-matrix-dark")
 	if v.HasText("next-page") {

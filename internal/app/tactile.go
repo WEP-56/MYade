@@ -113,18 +113,32 @@ func iconButton(t design.Tokens, variant BtnVariant, size BtnSize, svg *ui.SVG, 
 	return b
 }
 
-// agentIcon is the mark of an agent in a rounded colour block.
+// Agent slots retain their old hit target and alignment. ui.Icon tints the
+// entire glyph as a mask; ui.Image preserves each product's colors.
 func agentIcon(key icons.AgentKey, color string, size float32) ui.Element {
-	glyph := float32(int(size*0.64 + 0.5))
-	c := s.Hex(color)
-	return ui.Box().Style(
-		s.Width(size), s.Height(size),
-		s.Radius(max(5, float32(int(size*0.3+0.5)))),
-		s.Background(c.Alpha(0.12)),
-		s.Align(s.Center), s.Justify(s.Center),
-		s.NoShrink(true),
-	).Children(func() {
-		ui.Icon(icons.Agent(key)).Style(s.Width(glyph), s.Height(glyph), s.TextColor(c))
+	slot := ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	return slot.Children(func() {
+		// Aim at integral contours at 1x, in particular the four-pixel Pi
+		// grid and OpenCode's 4:5 outline. No colored backplates.
+		switch key {
+		case icons.AgentOpenCode:
+			h := float32(int(size/5) * 5)
+			ui.Image(icons.Agent(key)).Style(s.Width(h*4/5), s.Height(h))
+			return
+		case icons.AgentPi:
+			edge := float32(int(size/4) * 4)
+			ui.Image(icons.Agent(key)).Style(s.Width(edge), s.Height(edge))
+			return
+		case icons.AgentClaude, icons.AgentCodex:
+			ui.Image(icons.Agent(key)).Style(s.Width(size), s.Height(size))
+			return
+		case icons.AgentAntigravity:
+			if icons.AntigravityColor != nil {
+				ui.Image(icons.AntigravityColor).Style(s.Width(size), s.Height(size))
+				return
+			}
+		}
+		ui.Icon(icons.Agent(key)).Style(s.Width(size), s.Height(size), s.TextColor(s.Hex(color)))
 	})
 }
 

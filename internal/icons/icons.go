@@ -9,15 +9,19 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-//go:embed svg/*.svg
+//go:embed svg/*.svg agents/*.svg agents/*.png agents/LICENSE
 var files embed.FS
 
 func load(name string) *ui.SVG {
-	data, err := files.ReadFile(path.Join("svg", name+".svg"))
+	return ui.MustParseSVG(asset(path.Join("svg", name+".svg")))
+}
+
+func asset(name string) []byte {
+	data, err := files.ReadFile(name)
 	if err != nil {
 		panic("icons: " + err.Error())
 	}
-	return ui.MustParseSVG(data)
+	return data
 }
 
 var (
@@ -130,32 +134,16 @@ const (
 	AgentCustom      AgentKey = "custom"
 )
 
+// Antigravity's full-color SVG requires filters MyGo cannot draw. Use its
+// pre-rendered PNG in the UI and keep the vector mark for mask-only callers.
+var AntigravityColor, _ = ui.DecodeBitmap(asset("agents/antigravity.png"))
+
 var agentGlyphs = map[AgentKey]*ui.SVG{
-	AgentAntigravity: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">` +
-			`<path d="M3 17C8 17 8.5 5 12 5S16 17 21 17M9 18Q12 14 15 18"/>` +
-			`</svg>`)),
-	AgentClaude: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">` +
-			`<path d="M12 3.2V20.8M3.2 12H20.8M5.8 5.8L18.2 18.2M18.2 5.8L5.8 18.2" stroke-width="2.5"/>` +
-			`<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>` +
-			`</svg>`)),
-	AgentCodex: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">` +
-			`<path d="M12 3.4L19.4 7.7V16.3L12 20.6L4.6 16.3V7.7L12 3.4Z" stroke-width="2.25"/>` +
-			`<path d="M9.5 10L12.2 12L9.5 14M13.2 14.2H15.6" stroke-width="2.1"/>` +
-			`</svg>`)),
-	AgentPi: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">` +
-			`<path d="M5 7.6C6.4 6.6 8 6.4 10 6.4H19" stroke-width="2.5"/>` +
-			`<path d="M9.6 6.6L8.2 17.8M14.8 6.6V15.4C14.8 17 15.8 17.8 17.4 17.4" stroke-width="2.5"/>` +
-			`</svg>`)),
-	AgentOpenCode: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">` +
-			`<path d="M9.5 5.5H6.2C5.5 5.5 5 6 5 6.7V17.3C5 18 5.5 18.5 6.2 18.5H9.5" stroke-width="2.4"/>` +
-			`<path d="M14.5 5.5H17.8C18.5 5.5 19 6 19 6.7V17.3C19 18 18.5 18.5 17.8 18.5H14.5" stroke-width="2.4"/>` +
-			`<rect x="10.1" y="10.1" width="3.8" height="3.8" rx="1" fill="currentColor" stroke="none"/>` +
-			`</svg>`)),
+	AgentAntigravity: ui.MustParseSVG(asset("agents/antigravity.svg")),
+	AgentClaude:      ui.MustParseSVG(asset("agents/claudecode.svg")),
+	AgentCodex:       ui.MustParseSVG(asset("agents/codex.svg")),
+	AgentPi:          ui.MustParseSVG(asset("agents/pi.svg")),
+	AgentOpenCode:    ui.MustParseSVG(asset("agents/opencode.svg")),
 	AgentKiro: ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round">` +
 			`<path d="M7 18.5V10.8C7 7.6 9.2 5.2 12.2 5.2C15.2 5.2 17.4 7.6 17.4 10.8V18.5L14.5 16.5L12.2 18.5L9.9 16.5L7 18.5Z" stroke-width="2.2"/>` +
