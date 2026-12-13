@@ -36,6 +36,53 @@ func waitProbe(t *testing.T, v liveTestUI) {
 	}
 }
 
+func TestCodexModelPickerRetry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", home)
+	v := newLiveTestUI(t, t.TempDir())
+	var calls atomic.Int32
+	v.host.catalogRead = func(ctx context.Context, id string) (agent.Catalog, error) {
+		if until, ok := ctx.Deadline(); id != agent.Codex || !ok || time.Until(until) <= 10*time.Second {
+			t.Error("unexpected Codex discovery budget")
+		}
+		switch calls.Add(1) {
+		case 1:
+			return agent.Catalog{}, context.DeadlineExceeded
+		case 2:
+			return agent.Catalog{}, nil
+		case 3:
+			return agent.Catalog{}, errors.New("private provider details")
+		}
+		return agent.Catalog{Models: []agent.Model{{ID: "available", Label: "恢复的模型"}}}, nil
+	}
+	v.click(t, "选择 Agent、模型与思考强度")
+	for _, problem := range []string{"读取超时", "未返回可见模型", "请检查 Codex CLI 登录和配置"} {
+		waitProbe(t, v)
+		v.visible(t, problem, true)
+		v.visible(t, "private provider details", false)
+		v.click(t, "重试读取模型")
+	}
+	waitProbe(t, v)
+	v.visible(t, "恢复的模型", true)
+	v.visible(t, "重试读取模型", false)
+	if calls.Load() != 4 || len(v.host.starts) != 0 {
+		t.Fatal("unexpected retry or chat request")
+	}
+	v.Key(0, ui.KeyEscape)
+	v.Frame()
+	run := v.send(t, "测试")
+	run.sink(agent.Event{Catalog: &agent.Catalog{Commands: []agent.Command{{Name: "$project"}}}})
+	run.finish(nil)
+	v.Frame()
+	cat := v.app.liveCatalog()
+	if cat == nil || len(cat.Models) != 1 || cat.Models[0].ID != "available" ||
+		len(cat.Commands) != 1 || cat.Commands[0].Name != "$project" {
+		t.Fatalf("session commands hid discovered models or vice versa: %+v", cat)
+	}
+}
+
 func TestConfigRefreshPickerOnlyOnDemand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

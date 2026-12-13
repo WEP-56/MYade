@@ -65,7 +65,13 @@ func (a *App) probeCatalog(forCommands bool) {
 	a.bump(a.convRev)
 	post := a.post
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		timeout := 8 * time.Second
+		if id == agent.Codex {
+			// Allow the full Codex handshake on demand, without increasing
+			// the desktop's initial startup wait or other agents' budgets.
+			timeout = 20 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		result := checkCatalog(ctx, host, id, project.Path, cached)
 		post(func() {
@@ -85,7 +91,17 @@ func (a *App) applyCatalog(id, project string, result catalogResult) {
 	if result.err != nil || (cat != nil && len(cat.Models) == 0) {
 		// A failed refresh must never reset the last working selection.
 		state.problem = "未能读取模型，请重新打开列表重试"
-		if result.err != nil && state.catalog == nil {
+		if id == agent.Codex {
+			// Do not display raw CLI/RPC errors: they can echo private config.
+			switch {
+			case errors.Is(result.err, context.DeadlineExceeded):
+				state.problem = "读取超时，请检查网络后重试"
+			case result.err == nil:
+				state.problem = "Codex 未返回可见模型，请检查 CLI 配置"
+			default:
+				state.problem = "读取失败，请检查 Codex CLI 登录和配置"
+			}
+		} else if result.err != nil && state.catalog == nil {
 			state.problem = result.err.Error()
 		}
 		a.probes[id] = state
@@ -164,6 +180,15 @@ func reconcileCatalog(c *data.Conversation, cat *agent.Catalog) {
 func (a *App) liveCatalog() *agent.Catalog {
 	a.convRev.Get()
 	if c := a.catalogs[a.activeConv.Get()]; c != nil && !a.handoffPending() {
+		// The session's skills/list can succeed independently of model/list.
+		// Preserve workspace commands without masking a successful model probe.
+		if len(c.Models) == 0 && a.currentComposerConfig().agent == agent.Codex {
+			if models := a.modelProbe().catalog; models != nil {
+				merged := *c
+				merged.Current, merged.Models = models.Current, models.Models
+				return &merged
+			}
+		}
 		return c
 	}
 	return a.modelProbe().catalog

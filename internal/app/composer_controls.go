@@ -386,13 +386,21 @@ func (a *App) modelPicker(t design.Tokens, size ui.Reader[ui.Size]) {
 								return "正在读取模型…"
 							}
 							if probe.problem != "" {
-								if a.liveCatalog() != nil {
+								if cat := a.liveCatalog(); cat != nil && len(cat.Models) != 0 {
 									return "刷新失败，沿用上次列表，重开可重试"
+								}
+								if agentID.Get() == agent.Codex {
+									return probe.problem
 								}
 								return "未能读取模型，重新打开可重试"
 							}
 							return "正在准备读取模型…"
 						}).Tooltip(func() string { return a.modelProbe().problem }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted), s.Padding(0, 8), s.MinWidth(0))
+						ui.Show(func() bool { return agentID.Get() == agent.Codex && a.modelProbe().problem != "" }, func() {
+							menu.Item().KeepOpen().Style(pickerRowStyle(t), s.TextColor(t.Accent)).Label("重试读取模型").OnClick(a.probeModels).Children(func() {
+								ui.Text("重试读取模型")
+							})
+						})
 					})
 				}
 				choices := ui.NewMemoFunc(func() []choice {

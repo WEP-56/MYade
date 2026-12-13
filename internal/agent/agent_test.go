@@ -62,6 +62,31 @@ func protocolFixture() int {
 			}
 			reply(msg.ID, json.RawMessage(`{"data":[{"skills":[{"name":"explain","description":"详细说明","shortDescription":"解释","path":"/fixture/SKILL.md","enabled":true},{"name":"nope","path":"/disabled","enabled":false}]}]}`))
 		case "model/list":
+			if mode := os.Getenv("MYADE_TEST_MODEL_LIST"); mode != "" {
+				var args map[string]any
+				if json.Unmarshal(msg.Params, &args) != nil || args == nil {
+					return 17
+				}
+				// Both profiles use the v2 ModelListResponse wire shape. A
+				// neutral probe must not choose a provider or ask for hidden rows.
+				if cursor, ok := args["cursor"]; ok {
+					if cursor != "2" || len(args) != 1 {
+						return 18
+					}
+					reply(msg.ID, json.RawMessage(`{"data":[{"id":"other","model":"other","description":"","displayName":"Other","isDefault":false,"hidden":false,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[]}],"nextCursor":null}`))
+					continue
+				}
+				if len(args) != 0 {
+					return 19
+				}
+				if mode == "chatgpt" {
+					evt("account/updated", `{"authMode":"chatgpt","planType":"plus","reason":"workspaceRoutingReady"}`)
+					// Slower than MYade's old 3 s cutoff, within Codex's 5 s refresh.
+					time.Sleep(3300 * time.Millisecond)
+				}
+				reply(msg.ID, json.RawMessage(`{"data":[{"id":"private","model":"private","description":"","displayName":"Hidden","isDefault":false,"hidden":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[]},{"id":"visible","model":"visible","description":"Fixture","displayName":"Visible","isDefault":true,"hidden":false,"defaultReasoningEffort":"high","supportedReasoningEfforts":[{"reasoningEffort":"high","description":"High"}],"inputModalities":["text","image"],"upgrade":null,"serviceTiers":[]}],"nextCursor":"2"}`))
+				continue
+			}
 			reply(msg.ID, map[string]any{"data": []map[string]any{{"id": "fixture-model", "displayName": "Fixture", "isDefault": true, "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "high"}}}}})
 		case "thread/start":
 			if os.Getenv("MYADE_TEST_CATALOG_ONLY") == "yes" {
@@ -242,6 +267,10 @@ func TestProviderConversation(t *testing.T) {
 				}
 			}
 			if id == Codex {
+				// A skills-only session after a failed catalog read must
+				// revalidate the explicit picker choice on the same connection.
+				session := s.(*codexSession)
+				session.catalog.Models = nil
 				for _, tc := range []struct {
 					text string
 					mode Permission
@@ -253,6 +282,9 @@ func TestProviderConversation(t *testing.T) {
 					}); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if len(session.catalog.Models) == 0 || len(session.catalog.Commands) == 0 {
+					t.Fatal("recovering live Codex models dropped session metadata")
 				}
 			}
 			if err := prompt(ctx, "third", func(e Event) {
@@ -353,6 +385,28 @@ func TestLocalProviderHandshake(t *testing.T) {
 		}
 	}
 	t.Logf("initialized %s without a prompt", p.Name)
+}
+
+func TestCodexCatalogProfiles(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MYADE_TEST_PROVIDER", Codex)
+	t.Setenv("MYADE_TEST_CATALOG_ONLY", "yes")
+	for _, mode := range []string{"chatgpt", "custom"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("MYADE_TEST_MODEL_LIST", mode)
+			cat, err := (codexDriver{}).ReadCatalog(t.Context(), Config{Executable: exe, Cwd: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cat.Models) != 2 || cat.Models[0].ID != "visible" || cat.Models[1].ID != "other" ||
+				cat.Current.Model != "visible" || cat.Current.Effort != "high" || !cat.Models[0].supports("high") {
+				t.Fatalf("unexpected model catalog: %+v", cat)
+			}
+		})
+	}
 }
 
 func TestCodexCatalogWithoutOpeningThread(t *testing.T) {

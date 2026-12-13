@@ -12,6 +12,11 @@ import (
 
 const Codex = "codex"
 
+// The server can spend five seconds refreshing an uncached model catalog
+// before it returns even the first page. Keep a single budget across pages,
+// inside the caller's end-to-end deadline (including process startup).
+const codexModelListTimeout = 10 * time.Second
+
 type codexDriver struct{}
 type codexSession struct {
 	session
@@ -153,7 +158,7 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 // The model/list and turn/start mapping follows Paseo's Codex adapter.
 func (s *codexSession) readCatalog(ctx context.Context) (Catalog, error) {
 	var catalog Catalog
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, codexModelListTimeout)
 	defer cancel()
 	seen := map[string]bool{}
 	for cursor := ""; ; {
@@ -237,6 +242,19 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	}
 	s.setSink(f)
 	defer s.setSink(nil)
+	// A thread can open successfully while its optional model/list times out.
+	// Validate explicit overrides against the live server, not a neutral
+	// picker's cached catalog. Never retry turn/start or replace the selection.
+	if len(s.catalog.Models) == 0 && (settings.Model != "" || settings.Effort != "") {
+		cat, err := s.readCatalog(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("无法向 Codex 确认所选模型，请检查 CLI 登录和配置后重试")
+		}
+		s.catalog.Current, s.catalog.Models = cat.Current, cat.Models
+	}
 	s.emit(Event{Catalog: s.catalog.snapshot()})
 	modelID := settings.Model
 	if modelID == "" {
