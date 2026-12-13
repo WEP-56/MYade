@@ -20,6 +20,7 @@ const codexModelListTimeout = 10 * time.Second
 type codexDriver struct{}
 type codexSession struct {
 	session
+	consult     bool
 	thread      string
 	threadModel string
 	catalog     Catalog
@@ -72,11 +73,18 @@ type codexTurn struct {
 func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	child, err := spawn(c, "app-server", "--listen", "stdio://")
+	args := []string{"app-server", "--listen", "stdio://"}
+	if c.consult {
+		args = append(args, "-c", "mcp_servers={}", "-c", "web_search=\"disabled\"", "-c", "notify=[]")
+		for _, feature := range []string{"shell_tool", "multi_agent", "multi_agent_v2", "apps", "plugins", "hooks", "memories"} {
+			args = append(args, "-c", "features."+feature+"=false")
+		}
+	}
+	child, err := spawn(c, args...)
 	if err != nil {
 		return nil, err
 	}
-	s := &codexSession{session: session{rpc: newPeer(child, "")}}
+	s := &codexSession{session: session{rpc: newPeer(child, "")}, consult: c.consult}
 	ok := false
 	defer func() {
 		if !ok {
@@ -84,7 +92,11 @@ func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
 		}
 	}()
 	s.rpc.start(s.handle)
-	if err = s.rpc.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.1.0"}}, nil); err != nil {
+	init := map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.1.0"}}
+	if c.consult {
+		init["capabilities"] = map[string]bool{"experimentalApi": true} // empty environment selection
+	}
+	if err = s.rpc.call(ctx, "initialize", init, nil); err != nil {
 		return nil, fmt.Errorf("Codex initialize: %w", err)
 	}
 	if err = s.rpc.notify("initialized", nil); err != nil {
@@ -125,6 +137,10 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	// Workspace writes are bounded by the provider's sandbox. Escalations
 	// requested by Codex still require an explicit user decision.
 	args := map[string]any{"cwd": c.Cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
+	if c.consult {
+		args["ephemeral"], args["sandbox"], args["approvalPolicy"] = true, "read-only", "never"
+		args["environments"] = []any{}
+	}
 	if len(c.MCP) > 0 {
 		overrides := map[string]any{}
 		for _, m := range c.MCP {
@@ -136,8 +152,16 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 		args["config"] = overrides
 	}
 	var opened struct {
-		Thread struct{ ID string }
-		Model  string
+		Thread struct {
+			ID        string
+			Ephemeral bool
+		}
+		ApprovalPolicy json.RawMessage
+		Sandbox        struct {
+			Type          string
+			NetworkAccess *bool
+		}
+		Model string
 	}
 	if err = s.rpc.call(ctx, "thread/start", args, &opened); err != nil {
 		return nil, fmt.Errorf("Codex thread/start: %w", err)
@@ -145,11 +169,25 @@ func (codexDriver) Open(ctx context.Context, c Config) (Session, error) {
 	if opened.Thread.ID == "" {
 		return nil, errors.New("Codex 未返回线程 ID")
 	}
+	if c.consult {
+		if !opened.Thread.Ephemeral || string(opened.ApprovalPolicy) != "\"never\"" || opened.Sandbox.Type != "readOnly" || opened.Sandbox.NetworkAccess == nil || *opened.Sandbox.NetworkAccess {
+			return nil, errors.New("Codex 未确认临时只读模式")
+		}
+		var servers struct {
+			Data       []json.RawMessage
+			NextCursor *string
+		}
+		if err = s.rpc.call(ctx, "mcpServerStatus/list", map[string]string{"threadId": opened.Thread.ID}, &servers); err != nil || servers.Data == nil || len(servers.Data) != 0 || servers.NextCursor != nil {
+			return nil, errors.New("无法确认 Codex 子会话未启用 MCP")
+		}
+	}
 	s.turnMu.Lock()
 	s.thread, s.threadModel = opened.Thread.ID, opened.Model
 	s.turnMu.Unlock()
-	s.catalog, _ = s.readCatalog(ctx)
-	s.catalog.Commands = s.skills(ctx, c.Cwd)
+	if !c.consult {
+		s.catalog, _ = s.readCatalog(ctx)
+		s.catalog.Commands = s.skills(ctx, c.Cwd)
+	}
 	ok = true
 	return s, nil
 }
@@ -289,6 +327,11 @@ func (s *codexSession) PromptWithImages(ctx context.Context, text string, settin
 	args := map[string]any{"threadId": s.thread, "input": input}
 	if err := codexPermissionArgs(args, settings.Permission); err != nil {
 		return err
+	}
+	if s.consult {
+		args["approvalPolicy"] = "never"
+		args["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
+		args["environments"] = []any{}
 	}
 	if settings.Model != "" {
 		args["model"] = settings.Model

@@ -12,6 +12,7 @@ import (
 type mcpSettings struct {
 	managed         func(providerID, cwd string) ([]agent.MCPServer, error)
 	managedRevision func() [32]byte
+	checkBuiltIn    func(providerID, cwd string) error
 	builtIn         bool
 	generation      uint64
 }
@@ -24,6 +25,13 @@ func (h *Host) SetManagedMCP(load func(providerID, cwd string) ([]agent.MCPServe
 	h.managed, h.managedRevision = load, revision
 }
 
+// SetBuiltInMCPGuard installs a passive collision check before first use.
+func (h *Host) SetBuiltInMCPGuard(check func(providerID, cwd string) error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.checkBuiltIn = check
+}
+
 func (h *Host) SetMYadeMCP(enabled bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -32,6 +40,15 @@ func (h *Host) SetMYadeMCP(enabled bool) {
 	}
 	h.builtIn = enabled
 	h.generation++
+	if !enabled {
+		for _, e := range h.entries {
+			if e.consult != nil {
+				e.consult.cancel()
+			}
+			e.bridge.close()
+			e.bridge = nil
+		}
+	}
 }
 
 func (h *Host) mcpRevision(r agent.ConfigRevision) agent.ConfigRevision {

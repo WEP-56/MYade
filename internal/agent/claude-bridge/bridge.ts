@@ -7,7 +7,7 @@ type Server = { name: string } & (
   | { type?: "stdio", command: string, args?: string[], env?: Record<string,string> }
   | { type: "http" | "sse", url: string, headers?: Record<string,string> }
 )
-type Open = { cli: string, cwd: string, catalog: boolean, servers: Server[] | null }
+type Open = { cli: string, cwd: string, catalog: boolean, consult?: boolean, servers: Server[] | null }
 type Prompt = { text: string, images?: { mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: string }[], model: string, effort: EffortLevel | null, mode: "default" | "plan" }
 type Turn = {
   id: number, uuid: ReturnType<typeof randomUUID>, sent: boolean, cancelled: boolean, streamed: boolean, hasText: boolean
@@ -121,6 +121,15 @@ async function open(id: number, params: Open) {
       mcpServers: servers,
       includePartialMessages: true,
       canUseTool,
+      ...(params.consult ? {
+        // Like Kettu's hidden utility sessions: no filesystem settings,
+        // built-ins, third-party MCPs, skills, or persistent session.
+        tools: [], skills: [], mcpServers: {}, strictMcpConfig: true,
+        settingSources: [], settings: { disableAllHooks: true },
+        persistSession: false, maxTurns: 1,
+        systemPrompt: "Answer the user's question as a coding consultant using only the supplied text.",
+        canUseTool: async () => ({ behavior: "deny" as const, message: "No tools in consultations" }),
+      } : {}),
     }
   })
   const models = await session.supportedModels()

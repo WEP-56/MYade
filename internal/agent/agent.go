@@ -24,6 +24,7 @@ type MCPServer struct {
 }
 
 type Config struct {
+	consult         bool // private single-turn worker, never inherited from configuration
 	env             map[string]string
 	Executable, Cwd string
 	MCP             []MCPServer

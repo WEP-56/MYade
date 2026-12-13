@@ -114,6 +114,9 @@ func openClaude(ctx context.Context, c Config, catalogOnly bool) (*claudeSession
 		}
 	}
 	opts := map[string]any{"cli": c.Executable, "cwd": c.Cwd, "servers": c.MCP, "catalog": catalogOnly}
+	if c.consult {
+		opts["consult"] = true
+	}
 	if err := s.rpc.call(ctx, "open", opts, &reply); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("Claude SDK 启动失败：%w", err)

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"myade/internal/app"
+	"myade/internal/myademcp"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -16,6 +17,12 @@ import (
 var appIcon []byte
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == myademcp.Flag {
+		if myademcp.Run() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	var a *app.App
 	preview := slices.Contains(os.Args[1:], "--timeline-preview")
 	if preview {

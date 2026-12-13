@@ -211,7 +211,12 @@ func (a *App) timelineCard(t design.Tokens, entry func() data.TimelineEntry, chi
 				})
 			})
 		})
-		ui.Show(func() bool { return entry().Text != "" }, func() { a.timelineMarkdown(t, func() string { return entry().Text }, nil) })
+		ui.Show(func() bool { return entry().Text != "" }, func() {
+			ui.Show(func() bool { return strings.HasPrefix(entry().ID, "myade:consult:") }, func() {
+				// Approval must show the entire literal task, not rendered links or HTML.
+				ui.Text(func() string { return entry().Text }).Selectable().Style(s.MinWidth(0), s.FontSize(12), s.TextColor(t.TextPrimary))
+			}, func() { a.timelineMarkdown(t, func() string { return entry().Text }, nil) })
+		})
 		ui.Show(func() bool { e := entry(); return e.Card != nil && len(e.Card.Items) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.PaddingLeft(22)).Children(func() {
 				ui.ForStore(func() []data.CardItem { return entry().Card.Items }, func(item data.CardItem) string { return item.Label + "\x00" + item.Value + "\x00" + item.Target }, func(item *ui.Store[data.CardItem]) {

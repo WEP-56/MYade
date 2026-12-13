@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"myade/internal/agent"
@@ -14,13 +15,17 @@ import (
 
 type Host struct {
 	mcpSettings
-	captures map[*turnCapture]bool // active captures; false after overlapping work
-	mu       sync.Mutex
-	entries  map[string]*entry
-	closed   bool
-	open     func(context.Context, agent.Provider, string) (agent.Session, error)
+	captures   map[*turnCapture]bool // active captures; false after overlapping work
+	mu         sync.Mutex
+	entries    map[string]*entry
+	closed     bool
+	open       func(context.Context, agent.Provider, string) (agent.Session, error)
+	openWorker func(context.Context, string, string) (agent.Session, error)
 }
 type entry struct {
+	generation        uint64
+	bridge            *desktopBridge
+	consult           *consultation
 	providerID, cwd   string
 	session           agent.Session
 	revision          agent.ConfigRevision
@@ -51,7 +56,7 @@ type TurnRequest struct {
 	Diff                          func(*workspace.TurnDiff) // delivered by the prompt worker before finish
 }
 
-func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string) (agent.Session, error) {
+func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string, b *desktopBridge) (agent.Session, error) {
 	if h.open != nil {
 		return h.open(ctx, p, cwd)
 	}
@@ -61,6 +66,14 @@ func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string) (a
 	}
 	if err := h.appendManaged(p.ID, &cfg); err != nil {
 		return nil, err
+	}
+	if b != nil {
+		for _, server := range cfg.MCP {
+			if strings.EqualFold(server.Name, "myade") {
+				return nil, errors.New("已启用内置 MYade MCP，请先重命名同名外部服务")
+			}
+		}
+		cfg.MCP = append(cfg.MCP, b.Config)
 	}
 	return p.Driver.Open(ctx, cfg)
 }
@@ -119,13 +132,30 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		return context.Canceled
 	}
 	s, text, settings := e.session, r.Text, r.Settings
-	changed := e.revision != (agent.ConfigRevision{}) && revision != e.revision
+	changed := (e.revision != (agent.ConfigRevision{}) && revision != e.revision) || e.generation != h.generation
 	e.opening = e.providerID != r.Provider || s == nil || !s.Alive() || changed
 	open := e.opening
+	enabled, generation := h.builtIn, h.generation
+	guard := h.checkBuiltIn
+	bridge := e.bridge
 	h.mu.Unlock()
 	if open {
-		candidate, err := h.openSession(ctx, p, r.Cwd)
+		var next *desktopBridge
+		if enabled {
+			if guard != nil {
+				if err := guard(p.ID, r.Cwd); err != nil {
+					return err
+				}
+			}
+			var err error
+			next, err = h.newBridge(e, p.ID)
+			if err != nil {
+				return err
+			}
+		}
+		candidate, err := h.openSession(ctx, p, r.Cwd, next)
 		if err != nil {
+			next.close()
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -137,15 +167,24 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		h.mu.Lock()
 		if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
 			h.mu.Unlock()
+			next.close()
 			candidate.Close()
 			return context.Canceled
 		}
 		// Commit only after Open succeeds. A prompt error belongs to the new session.
 		e.session, e.providerID, e.opening = candidate, p.ID, false
+		if generation != h.generation {
+			next.close()
+			next = nil
+		}
+		e.bridge = next
+		e.generation = generation
 		// Record the pre-open snapshot: an edit during the handshake must
 		// still cause a reload on the following turn.
 		e.revision = revision
 		h.mu.Unlock()
+		bridge.close()
+		bridge = next
 		if r.Opened != nil {
 			r.Opened()
 		}
@@ -164,6 +203,9 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+	}
+	if bridge != nil && sink != nil {
+		defer h.beginConsult(ctx, e, bridge, sink)()
 	}
 	if len(r.Attachments) != 0 {
 		// The Agent may have taken time to start. Recheck @ paths after
@@ -205,6 +247,10 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 }
 func (h *Host) Respond(id, approval, option string) error {
 	h.mu.Lock()
+	if strings.HasPrefix(approval, approvalPrefix) {
+		defer h.mu.Unlock()
+		return h.decide(h.entries[id], approval, option)
+	}
 	var s agent.Session
 	if e := h.entries[id]; e != nil && e.cancel != nil && !e.stopping && !e.opening {
 		s = e.session
@@ -242,6 +288,7 @@ func (h *Host) Drop(id string) {
 	delete(h.entries, id)
 	var s agent.Session
 	if e != nil {
+		e.bridge.close()
 		if e.cancel != nil {
 			e.cancel()
 		}
@@ -257,6 +304,7 @@ func (h *Host) Close() {
 	h.closed = true
 	var closing []agent.Session
 	for id, e := range h.entries {
+		e.bridge.close()
 		if e.cancel != nil {
 			e.cancel()
 		}
