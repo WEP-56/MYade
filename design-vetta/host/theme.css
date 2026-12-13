@@ -1,0 +1,28 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/preflight.css" layer(base);
+@import "../src/style.css";
+@source "../src";
+@source "./";
+:root {
+	color-scheme: light;
+	--background: #fff; --foreground: #18191b;
+	--muted: #f4f5f7; --muted-foreground: #717680;
+	--card: #fff; --card-foreground: var(--foreground);
+	--popover: #fff; --popover-foreground: var(--foreground);
+	--border: #e5e6ea; --primary: #26282b; --primary-foreground: #fff;
+	--accent: #eff0f3; --accent-foreground: var(--foreground);
+	--secondary: #ececef; --secondary-foreground: var(--foreground);
+	--destructive: #da344d; --ring: #687cfa;
+}
+:root[data-mode="dark"] {
+	color-scheme: dark;
+	--background: #17181b; --foreground: #f2f3f6;
+	--muted: #24262b; --muted-foreground: #a2a5ad;
+	--card: #1d1e22; --popover: #212227;
+	--border: #34363d; --primary: #f4f5f8; --primary-foreground: #17181b;
+	--accent: #303238; --secondary: #25262a;
+}
+html,body,#root { height:100%; overflow:hidden; }
+body { background: var(--background); color:var(--foreground); font:14px/1.45 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; }
+button:not(:disabled),select:not(:disabled) {cursor:pointer}
+* { scrollbar-width:thin; scrollbar-color:color-mix(in oklab,var(--foreground) 22%,transparent) transparent }
