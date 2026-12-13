@@ -218,3 +218,22 @@ func TestSkillSymlinksAndBounds(t *testing.T) {
 		t.Fatal("copied excess data")
 	}
 }
+
+func TestSkillsNeverCopiesEnvironmentSecretFiles(t *testing.T) {
+	_, _ = skillTestHome(t)
+	base := filepath.Join(t.TempDir(), "documentation")
+	skillTestWrite(t, filepath.Join(base, "SKILL.md"), "# Allowed manifest")
+	skillTestWrite(t, filepath.Join(base, ".env.example"), "TOKEN=example")
+	first, err := ImportSkill(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := skillTestRead(t, filepath.Join(filepath.Dir(first.Path), ".env.example")); got != "TOKEN=example" {
+		t.Fatal("safe example was not preserved")
+	}
+	skillTestWrite(t, filepath.Join(base, "scripts", ".ENV.LOCAL"), "secret value")
+	if _, err := ImportSkill(base); err == nil || strings.Contains(err.Error(), "secret value") {
+		t.Fatalf("expected a sanitized package rejection, got %v", err)
+	}
+	skillTestAbsent(t, filepath.Join(filepath.Dir(first.Path), "scripts", ".ENV.LOCAL"))
+}

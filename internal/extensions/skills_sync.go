@@ -181,8 +181,8 @@ func skillSnapshot(dir *os.Root) (skillPackage, error) {
 			if skillLink(info) || (!info.IsDir() && !info.Mode().IsRegular()) {
 				return fmt.Errorf("不复制链接或特殊文件：%s", relative)
 			}
-			switch strings.ToLower(name) {
-			case ".git", ".env", ".ssh", "node_modules":
+			lower := strings.ToLower(name)
+			if lower == ".git" || lower == ".env" || lower == ".ssh" || lower == "node_modules" || (strings.HasPrefix(lower, ".env.") && lower != ".env.example") {
 				return fmt.Errorf("请只选择技能目录，不要包含 %s", name)
 			}
 			item := skillFile{path: relative, mode: info.Mode()}
