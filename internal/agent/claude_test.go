@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"testing"
 )
 
 // Stand in for the CLI, leaving the bundled SDK and MYade bridge in the test.
@@ -66,7 +69,16 @@ func claudeFixture() int {
 				result()
 				continue
 			}
-			if mode != "default" || !mcp || (model != "" && model != "default") || effort != "" {
+			if msg.Message.Content == "consult-fixture" {
+				if mcp || os.Getenv("MYADE_MCP_SERVERS") != "" {
+					return 20
+				}
+				for _, flag := range []string{"--tools=", "--setting-sources=", "--max-turns=1", "--strict-mcp-config", "--no-session-persistence"} {
+					if !slices.Contains(os.Args, flag) {
+						return 21
+					}
+				}
+			} else if mode != "default" || !mcp || (model != "" && model != "default") || effort != "" {
 				return 5
 			}
 			if msg.Message.Content == "cancel-me" {
@@ -89,4 +101,35 @@ func claudeFixture() int {
 		}
 	}
 	return 0
+}
+
+func TestConsultClaudeSDK(t *testing.T) {
+	if _, err := claudeNode(); err != nil {
+		t.Skip(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MYADE_TEST_PROVIDER", Claude)
+	t.Setenv("MYADE_CLAUDE_CLI_PATH", exe)
+	t.Setenv("MYADE_MCP_SERVERS", "must not reach worker")
+	dir := filepath.Join(t.TempDir(), "咨询 空间")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenConsultant(t.Context(), Claude, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var output string
+	if err := s.Prompt(t.Context(), "consult-fixture", func(e Event) {
+		if e.Approval != nil {
+			t.Error("consultant passed an approval up to the host")
+		}
+		output += e.Text
+	}); err != nil || output != "hello" {
+		t.Fatalf("reply %q err %v", output, err)
+	}
 }
