@@ -151,4 +151,3 @@ describe("设计工具闸门", () => {
 		expect(operation.block.content).not.toContain("You are the visual design specialist");
 	});
 });
-

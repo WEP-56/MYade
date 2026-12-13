@@ -76,6 +76,22 @@ const registerShortcutScope: PluginUiApi["registerShortcutScope"] = scope => {
 	return { dispose: () => window.removeEventListener("keydown", handler) };
 };
 
+// A missing capture provider is permanent for a host lifetime. Let Vetta
+// fall back to live frames instead of retrying another native capture for
+// each tile. Transient failures retain the upstream scheduler backoff.
+let captureAvailable = true;
+const capture = {
+	async offscreen(args: unknown) {
+		if (!captureAvailable) throw new Error("宿主不支持离屏截图");
+		try { return await rpc("capture", args); }
+		catch (err) {
+			if (err instanceof Error && err.message.includes("离屏截图不可用")) captureAvailable = false;
+			throw err;
+		}
+	},
+	// MYade's ephemeral native capture surface is already released after each call.
+	async releaseOffscreen() {},
+};
 export function installBridge() {
 	const conversation = {
 		on(listener: (event: unknown) => void) {
@@ -126,6 +142,7 @@ export function installBridge() {
 			async archive(path: string) {
 				const hidden: string[] = JSON.parse(await storage.readFile("gallery-hidden.json", "utf8") || "[]");
 				await storage.writeFile("gallery-hidden.json", JSON.stringify([...new Set([...hidden, path])]), "utf8");
+				window.dispatchEvent(new Event("myade:archived"));
 			},
 		},
 		sessions: {
@@ -141,7 +158,7 @@ export function installBridge() {
 	};
 	const context = {
 		fs, storage, conversation, official, ui, network: { request },
-		agent: { registerTool }, capture: { offscreen: (args: unknown) => rpc("capture", args) },
+		agent: { registerTool }, get capture() { return captureAvailable ? capture : undefined; },
 		i18n: { locale }, plugin: { iconUrl: new URL("../icon.png", import.meta.url).href },
 	} as unknown as PluginContext;
 	__setPluginHostBridge({

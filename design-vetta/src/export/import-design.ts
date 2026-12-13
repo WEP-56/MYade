@@ -18,7 +18,25 @@ export interface PackagedVetd {
 }
 
 export function parsePackagedVetd(bytes: Uint8Array): PackagedVetd {
-	const entries = unzipSync(bytes);
+	// MYade accepts archives dragged in from outside the workspace. Check the
+	// complete directory before any file is created; bound decompression too.
+	if (bytes.length > 100 * 1024 * 1024) throw new Error("分享包超过 100 MB");
+	let expanded = 0;
+	let count = 0;
+	const entries = unzipSync(bytes, { filter(entry) {
+		expanded += entry.originalSize;
+		if (++count > 10000 || expanded > 256 * 1024 * 1024 || entry.originalSize > 64 * 1024 * 1024) {
+			throw new Error("分享包展开后过大");
+		}
+		if (entry.name.startsWith("design/") && !entry.name.endsWith("/")) {
+			const parts = entry.name.slice(7).split("/");
+			if (parts.some(part => !part || /[\\:\x00]/.test(part) || /[. ]$/.test(part) ||
+				/^(?:node_modules|\.git|\.history|\.vetd-build|\.npmrc|\.env(?:\..*)?)$/i.test(part))) {
+				throw new Error("分享包中包含不支持的路径");
+			}
+		}
+		return true;
+	} });
 	const manifest = entries["manifest.json"];
 	if (!manifest) throw new Error("share file missing manifest.json");
 	const designFiles = new Map<string, Uint8Array>();

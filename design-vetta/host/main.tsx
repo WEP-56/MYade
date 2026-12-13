@@ -7,7 +7,7 @@ import { GalleryView } from "../src/gallery/GalleryView";
 import { installBridge } from "./bridge";
 import { rpc } from "./rpc";
 import { serve, saveVersion } from "./tools";
-import { loadProjects, locale, select, snapshot, subscribe, toast, attach, type Projects } from "./session";
+import { loadProjects, locale, select, snapshot, subscribe, toast, attach, openProject, trustLocal, type Projects } from "./session";
 import "./theme.css";
 
 const Canvas = lazy(async () => ({ default: (await import("../src/canvas/CanvasTab")).CanvasTab }));
@@ -25,6 +25,22 @@ function App() {
 	const [trust, setTrust] = useState<Trust | null>(null);
 	const [notice, setNotice] = useState("");
 	const [about, setAbout] = useState("");
+	const [archived, setArchived] = useState(false);
+	const [revision, refresh] = useState(0);
+	useEffect(() => {
+		function read() {
+			void rpc<string | null>("storage.readFile", ["gallery-hidden.json", "utf8"])
+				.then(value => setArchived(JSON.parse(value || "[]").length > 0)).catch(() => {});
+		}
+		read();
+		window.addEventListener("myade:archived", read);
+		return () => window.removeEventListener("myade:archived", read);
+	}, []);
+	async function restore() {
+		await rpc("storage.writeFile", ["gallery-hidden.json", "[]", "utf8"]);
+		setArchived(false);
+		refresh(count => count + 1);
+	}
 	useLayoutEffect(() => {
 		let timer = 0;
 		function show(ev: Event) {
@@ -70,10 +86,18 @@ function App() {
 				state.path ?
 				<__ActivityTabContext.Provider value={{ cwd: state.cwd, active: true }}>
 					<Suspense fallback={<div className="grid h-full place-items-center">正在载入画布…</div>}>
-						<Canvas key={state.cwd}/><Mockup/>
+						<Canvas key={state.cwd} binding={{
+							current: state.path,
+							open(path, local) {
+								if (local) trustLocal(path);
+								attempt(openProject(state.cwd, path));
+							},
+						}}/><Mockup/>
 					</Suspense>
 				</__ActivityTabContext.Provider> :
-				<GalleryView key={state.generation}/>}
+				<GalleryView key={state.generation + ":" + revision}/>}
+			{!state.path && archived && <button className={btn + " absolute bottom-2 right-36 z-30 bg-card/95 shadow-sm"}
+				onClick={() => attempt(restore())}>显示已归档项目</button>}
 			{!state.path && <button className={btn + " absolute bottom-2 right-4 z-30 bg-card/95 shadow-sm"}
 				onClick={() => attempt(licenses())} title="开源许可">Open Vetta · 许可</button>}
 			</div>

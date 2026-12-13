@@ -35,15 +35,18 @@ type Phase =
 	| { kind: "ready"; port: number }
 	| { kind: "error"; message: string };
 
-/** 暂时隐藏顶栏「导出分享」入口（导入/导出链路本身保留）。 */
+// MYade exposes the upstream share action alongside material export.
 const SHOW_EXPORT_SHARE = true;
-import { openProject, toast, trustLocal, select, snapshot } from "../../host/session";
+interface CanvasBinding {
+	current: string;
+	open: (path: string, local?: boolean) => void;
+}
 
 function storageKey(cwd: string): string {
 	return `vetta-ui-design:file:${cwd}`;
 }
 
-export function CanvasTab() {
+export function CanvasTab({ binding }: { binding?: CanvasBinding } = {}) {
 	const { cwd, active } = useActivityTab();
 	// 「打开画布」turn 卡据此隐藏：画布已在用户眼前就不必再引导。
 	useEffect(() => {
@@ -114,18 +117,20 @@ export function CanvasTab() {
 		let cancelled = false;
 		void refreshFiles().then((found) => {
 			if (cancelled) return;
-			const pending = takePendingDesignPath(cwd ?? undefined) || snapshot().path;
-			const remembered = snapshot().path;
+			const pending = takePendingDesignPath(cwd ?? undefined);
+			const remembered = cwd ? localStorage.getItem(storageKey(cwd)) : null;
 			const candidate =
 				(pending && found.includes(pending) ? pending : null) ??
 				(remembered && found.includes(remembered) ? remembered : null) ??
-				null;
-			setSelectedPath(candidate);
+				found[0] ?? null;
+			// A native binding is set only after the user trusted the design.
+			// Never fall through to a different design if this one vanished.
+			setSelectedPath(binding ? (found.includes(binding.current) ? binding.current : null) : candidate);
 		});
 		return () => {
 			cancelled = true;
 		};
-	}, [cwd, refreshFiles]);
+	}, [cwd, refreshFiles, binding?.current]);
 
 	// 画布开着时的打开请求（vetd_create、画廊、文件树右键）：目标多半是刚落盘的新设计，
 	// 先重扫再切，否则下拉里没有它、选中也会被当成无效路径。
@@ -133,7 +138,7 @@ export function CanvasTab() {
 		let disposed = false;
 		const unsubscribe = onPendingDesignPath(() => {
 			const pending = takePendingDesignPath(cwd ?? undefined);
-			if (!pending || pending !== snapshot().path) return;
+			if (!pending || binding) return;
 			void refreshFiles().then((found) => {
 				if (!disposed && found.includes(pending)) setSelectedPath(pending);
 			});
@@ -142,7 +147,7 @@ export function CanvasTab() {
 			disposed = true;
 			unsubscribe();
 		};
-	}, [cwd, refreshFiles]);
+	}, [cwd, refreshFiles, !!binding]);
 
 	// Open the selected design: session + engine server; teardown on switch.
 	useEffect(() => {
@@ -262,8 +267,8 @@ export function CanvasTab() {
 			const result = await scaffoldDesign(ctx.fs, cwd, "design");
 			notify({ message: t("create.done", { path: result.vetdPath }), variant: "success", durationMs: 4000 });
 			await refreshFiles();
-			trustLocal(result.vetdPath);
-			await select(cwd, result.vetdPath);
+			if (binding) binding.open(result.vetdPath, true);
+			else setSelectedPath(result.vetdPath);
 		} catch (error) {
 			notify({ message: t("create.failed"), error });
 		}
@@ -349,7 +354,7 @@ export function CanvasTab() {
 			<>
 				<select
 					value={selectedPath ?? ""}
-					onChange={(event) => void openProject(cwd!, event.target.value).catch(err => toast("打开失败", err))}
+					onChange={(event) => binding ? binding.open(event.target.value) : setSelectedPath(event.target.value)}
 					title={t("canvas.picker.label")}
 					aria-label={t("canvas.picker.label")}
 					className="h-7 min-w-0 max-w-52 truncate rounded-md border-none bg-transparent px-1 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent focus:outline-none"
@@ -372,7 +377,7 @@ export function CanvasTab() {
 				) : null}
 			</>
 		),
-		[cwd, selectedPath, files, exporting, isReady, runExport, t],
+		[binding, selectedPath, files, exporting, isReady, runExport, t],
 	);
 
 	if (files.length === 0) {

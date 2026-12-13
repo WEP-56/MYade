@@ -1,0 +1,2 @@
+# Vite preserves mandatory PDF xref padding inside JS template literals.
+dist/assets/pdf-*.js -whitespace

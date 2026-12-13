@@ -86,4 +86,3 @@ export async function findVetdFiles(fs: PluginFsApi, cwd: string): Promise<strin
  * Agent 顺手留下的说明文件。
  */
 const PURE_PROJECT_META_FILES = new Set(["readme.md", "readme", "license", "license.md", "agents.md", "claude.md"]);
-

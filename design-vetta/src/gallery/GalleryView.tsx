@@ -108,10 +108,7 @@ export function GalleryView() {
 		[refresh],
 	);
 
-	/**
-	 * 新建：只落一个空项目，然后把用户送到它的新建会话页，输入框里预置好设计 skill 的
-	 * badge。设计本身由用户的第一句提示词交给 agent 建，建完画廊自动扫出这张卡。
-	 */
+	// MYade owns workspace creation. New designs live directly in the selected workspace.
 	const onCreate = useCallback(
 		async (name: string) => {
 			setBusy(true);
@@ -193,6 +190,7 @@ export function GalleryView() {
 				notify({ message: t("gallery.import.wrongType", { ext: SHARE_EXTENSION }) });
 				return;
 			}
+			if (file.size > 100 * 1024 * 1024) { toast("分享包超过 100 MB"); return; }
 			// 拖进来的 File 直接就能读字节，不需要任何宿主授权。
 			await importBytes(file.name, new Uint8Array(await file.arrayBuffer()));
 		},
@@ -422,7 +420,7 @@ export function GalleryView() {
 					anchor={menu}
 					onExport={(design) => void onExport(design)}
 					onReveal={() => {
-						const target = menu.card.cwd;
+						const target = menu.card.cover.vetdPath;
 						setMenu(null);
 						void revealProject(target).catch((error: unknown) => {
 							notify({ message: t("gallery.reveal.failed"), error });

@@ -1,5 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { DesignSystemPreview } from "../canvas/DesignSystemPreview";
 import { designSystemCategoryLabel, designSystemTagline } from "../design-systems/labels";
 import { parsePreviewTokens } from "../design-systems/preview-tokens";
@@ -7,7 +7,7 @@ import type { DesignSystem } from "../design-systems/types";
 import { getPluginCtx, notify } from "../plugin-context";
 import { PluginPortal } from "../plugin-portal";
 import { DesignSystemDemo, designSystemDemoHtml } from "./DesignSystemDemo";
-import { openDemoInBrowser } from "./open-demo";
+
 
 interface DesignSystemDetailDialogProps {
 	system: DesignSystem;
@@ -26,7 +26,6 @@ const PALETTE_KEYS = ["primary", "accent", "surface", "surface-raised", "surface
  */
 export function DesignSystemDetailDialog({ system, busy, onUse, onClose }: DesignSystemDetailDialogProps) {
 	const { t, locale } = useTranslation();
-	const [opening, setOpening] = useState(false);
 	const hasDemo = designSystemDemoHtml(system) !== null;
 	const palette = useMemo(() => {
 		const { colors } = parsePreviewTokens(system.themeCss);
@@ -48,17 +47,26 @@ export function DesignSystemDetailDialog({ system, busy, onUse, onClose }: Desig
 		return () => window.removeEventListener("keydown", onKeyDown, true);
 	}, [onClose]);
 
-	const onOpenDemo = async (): Promise<void> => {
-		setOpening(true);
-		try {
-			if (await openDemoInBrowser(system)) {
-				notify({ message: t("gallery.detail.openDemo.hint"), durationMs: 4000 });
-			}
-		} catch (error) {
-			notify({ message: t("gallery.detail.openDemo.failed"), error });
-		} finally {
-			setOpening(false);
-		}
+	// A catalog preview stays scriptless and never receives a native command bridge.
+	const onOpenDemo = (): void => {
+		const html = designSystemDemoHtml(system);
+		if (!html) return;
+		const dialog = document.createElement("dialog");
+		const frame = document.createElement("iframe");
+		frame.setAttribute("sandbox", "");
+		frame.referrerPolicy = "no-referrer";
+		frame.title = system.name;
+		frame.srcdoc = html;
+		frame.style.cssText = "width:90vw;height:82vh;border:0";
+		const close = document.createElement("button");
+		close.textContent = "关闭 ×";
+		close.style.cssText = "padding:8px 16px";
+		close.onclick = () => dialog.close();
+		dialog.style.cssText = "margin:auto;border:0;border-radius:12px;color:var(--foreground);background:var(--card)";
+		dialog.append(close, frame);
+		document.body.append(dialog);
+		dialog.onclose = () => dialog.remove();
+		dialog.showModal();
 	};
 
 	const onOpenSource = (): void => {
@@ -169,13 +177,9 @@ export function DesignSystemDetailDialog({ system, busy, onUse, onClose }: Desig
 						{hasDemo ? (
 							<button
 								type="button"
-								disabled={opening}
-								onClick={() => void onOpenDemo()}
+								onClick={onOpenDemo}
 								className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40"
 							>
-								{opening ? (
-									<span className="size-3 animate-spin rounded-full border-[1.5px] border-muted-foreground/40 border-t-muted-foreground" />
-								) : null}
 								{t("gallery.detail.openDemo")}
 							</button>
 						) : null}
