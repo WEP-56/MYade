@@ -76,7 +76,7 @@ func mcpReadNative(path string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		if !st.IsDir() || skillLink(st) {
 			return nil, errors.New("目录不是本机普通目录")
 		}
 	}
@@ -92,6 +92,15 @@ type mcpNative struct {
 
 func (n mcpNative) has(provider, name string) bool {
 	return n.names[provider][strings.ToLower(name)]
+}
+
+// CheckNativeMCP protects separately registered built-ins as well as names
+// reserved in disabled or partially supported native configurations.
+func CheckNativeMCP(cwd, providerID, name string) error {
+	if !SupportsMCP(providerID, "stdio") || !mcpName.MatchString(name) {
+		return errors.New("无效的 MCP 目标或名称")
+	}
+	return mcpDiscover(cwd, providerID).checkTarget(providerID, name)
 }
 
 func (n mcpNative) checkTarget(provider, name string) error {

@@ -252,7 +252,7 @@ func mcpParseServer(name string, raw any) (MCPEntry, error) {
 				if !mcpEnvKey.MatchString(s) {
 					return e, mcpMalformed
 				}
-				s = "$" + "{" + s + "}"
+				s = "${" + s + "}"
 			}
 			(*dst)[k] = s
 		}
@@ -268,7 +268,7 @@ func mcpParseServer(name string, raw any) (MCPEntry, error) {
 		if _, duplicate := e.Headers["Authorization"]; duplicate {
 			return e, mcpMalformed
 		}
-		e.Headers["Authorization"] = "Bearer $" + "{" + k + "}"
+		e.Headers["Authorization"] = "Bearer ${" + k + "}"
 	}
 	if vars, ok := v["env_vars"]; ok {
 		names, err := mcpStrings(vars)
@@ -282,7 +282,7 @@ func mcpParseServer(name string, raw any) (MCPEntry, error) {
 			if _, found := e.Env[k]; found {
 				return e, mcpMalformed
 			}
-			e.Env[k] = "$" + "{" + k + "}"
+			e.Env[k] = "${" + k + "}"
 		}
 	}
 	return e, mcpCheck(e)

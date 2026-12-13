@@ -120,6 +120,26 @@ func mcpCheck(e MCPEntry) error {
 	return nil
 }
 
+// A global definition runs in arbitrarily many workspaces. A relative path
+// would silently select a different executable in each one. Keep this check
+// out of paste/discovery: the user chooses the scope after reviewing a draft.
+func mcpCheckManaged(e MCPEntry) error {
+	if err := mcpCheck(e); err != nil {
+		return err
+	}
+	if e.Type != "stdio" {
+		return nil
+	}
+	cmd := strings.TrimSpace(e.Command)
+	if strings.HasPrefix(cmd, "//") || strings.HasPrefix(cmd, `\\`) {
+		return errors.New("MCP 命令不支持网络路径")
+	}
+	if e.Project == "" && !mcpLocal(cmd) && (strings.ContainsAny(cmd, `/\:`) || cmd == "." || cmd == "..") {
+		return errors.New("全局 MCP 请使用命令名或本机绝对路径；相对路径仅限项目配置")
+	}
+	return nil
+}
+
 func mcpPreview(e MCPEntry) MCPEntry {
 	view := e
 	view.private = &e
@@ -165,7 +185,7 @@ func mcpReadFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > mcpLimit {
+	if !st.Mode().IsRegular() || skillLink(st) || st.Size() > mcpLimit {
 		return nil, errors.New("配置不是普通文件或大于 2 MiB")
 	}
 	f, err := os.Open(path)
@@ -208,7 +228,7 @@ func mcpLoad(dir string) ([]MCPEntry, error) {
 	for _, record := range doc.Entries {
 		e := record.Server
 		e.Agents, e.Project = record.Agents, record.Project
-		if seen[mcpKey(e)] || mcpCheck(e) != nil {
+		if seen[mcpKey(e)] || mcpCheckManaged(e) != nil {
 			return nil, errors.New("MYade 中有无效或同名 MCP 配置，未覆盖")
 		}
 		seen[mcpKey(e)] = true
@@ -303,7 +323,7 @@ func SaveMCPBatch(dir string, items []MCPEntry) error {
 				e.Type = "http"
 			}
 		}
-		if err := mcpCheck(e); err != nil {
+		if err := mcpCheckManaged(e); err != nil {
 			return err
 		}
 		if e.Project != "" {
