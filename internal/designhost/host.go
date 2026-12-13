@@ -23,15 +23,16 @@ import (
 )
 
 type Options struct {
-	Assets   fs.FS
-	DataDir  string
-	Projects []string
-	CWD      string
-	Capture  func(context.Context, string, json.RawMessage) (any, error)
-	Attach   func(context.Context, string, string) error
-	Reveal   func(context.Context, string) error
-	SaveAs   func(context.Context, string) (string, error)
-	Selected func(cwd, path string)
+	Assets     fs.FS
+	DataDir    string
+	Projects   []string
+	CWD        string
+	Capture    func(context.Context, string, json.RawMessage) (any, error)
+	Attach     func(context.Context, string, string) error
+	Reveal     func(context.Context, string) error
+	SaveAs     func(context.Context, string) (string, error)
+	Selected   func(cwd, path string)
+	Registered func(ready bool)
 }
 
 type Host struct {
@@ -44,6 +45,7 @@ type Host struct {
 	projects             []string
 	cwd, active, binding string
 	tools                []myademcp.DesignTool
+	toolsChanged         chan struct{}
 	calls                map[string]*pendingTool
 	events               chan event
 	engineMu             sync.Mutex
@@ -71,7 +73,7 @@ func Start(o Options) (*Host, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Host{opts: o, ctx: ctx, cancel: cancel, dir: dir, origin: "http://" + ln.Addr().String(), prefix: "/" + rand.Text() + "/",
-		events: make(chan event, 128), calls: make(map[string]*pendingTool), engines: make(map[string]*engine)}
+		toolsChanged: make(chan struct{}), events: make(chan event, 128), calls: make(map[string]*pendingTool), engines: make(map[string]*engine)}
 	h.mu.Lock()
 	h.setProjects(o.Projects, o.CWD)
 	h.mu.Unlock()
@@ -146,6 +148,16 @@ func (h *Host) Open(path string) error {
 	}
 	return h.notify("$open", target.root, map[string]string{"path": filepath.ToSlash(target.absolute())})
 }
+
+// Surface changes presentation only: do not rebind tools, reload a design
+// or stop its Vite process when moving the same page to the other pane.
+func (h *Host) Surface(surface string) error {
+	if surface != "dock" && surface != "gallery" {
+		return errors.New("无效的设计视图")
+	}
+	return h.notify("$surface", "", map[string]string{"surface": surface})
+}
+
 func (h *Host) Turn(cwd string, running bool) {
 	h.mu.Lock()
 	ok := same(cwd, h.cwd) && h.cwd != ""

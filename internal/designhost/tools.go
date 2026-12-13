@@ -46,6 +46,10 @@ func (h *Host) notify(name, cwd string, params any) error {
 // new workspace, or expose a stale tool call to a reloaded page.
 func (h *Host) rebind(creator string) {
 	h.binding = rand.Text()
+	if h.toolsChanged != nil {
+		close(h.toolsChanged)
+	}
+	h.toolsChanged = make(chan struct{})
 	for id, c := range h.calls {
 		if id == creator {
 			c.next = h.binding
@@ -55,6 +59,35 @@ func (h *Host) rebind(creator string) {
 		c.result <- response{Error: errInactive.Error()}
 	}
 }
+
+// WaitDesignTools can be called immediately after opening the native dock,
+// before the embedded page has registered its inventory. Wake on selection
+// changes as well as registration; never poll or follow a different project.
+func (h *Host) WaitDesignTools(ctx context.Context, cwd string) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		active := cwd != "" && same(cwd, h.cwd)
+		changed, ready := h.toolsChanged, len(h.tools) > 0
+		h.mu.Unlock()
+		if !active || h.ctx.Err() != nil {
+			return errInactive
+		}
+		if ready {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.ctx.Done():
+			return errInactive
+		case <-changed:
+		}
+	}
+}
+
 func (h *Host) DesignBinding(cwd string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -148,6 +181,9 @@ func (h *Host) toolRPC(ctx context.Context, method string, args json.RawMessage)
 		h.tools = list
 		h.rebind("")
 		h.mu.Unlock()
+		if h.opts.Registered != nil {
+			h.opts.Registered(len(list) > 0)
+		}
 		return nil, nil
 	case "tools.next":
 		timer := time.NewTimer(25 * time.Second)
