@@ -47,10 +47,31 @@
 
 Android 的 `versionName` 读取根目录 `mygo.json` 的 `version`，`versionCode` 为 `major × 1000000 + minor × 1000 + patch`。后续正式升级需递增版本并沿用原应用 ID 和原签名密钥。**APK 签名密钥与每台 Windows 的 TLS 证书完全独立**。应将签名密钥库和口令分开备份，不能只保存在构建机上。
 
-若后续启用 GitHub Actions，可在受保护的发布环境配置以下值。这里说明约定，不会自动创建工作流或上传密钥。
+[双端发布工作流](../.github/workflows/release.yml) 仅在新建正式版本标签时签名和发布。请在仓库 **Settings → Secrets and variables → Actions** 配置下列值：
 
 - `ANDROID_KEYSTORE_BASE64`：密钥库文件的单行 Base64，作为 Secret。Base64 不是加密。
 - `ANDROID_KEYSTORE_PASSWORD`：密钥库口令，作为独立 Secret。
 - `ANDROID_KEY_ALIAS`：`myade-release`，可用普通变量。
 
-只对已审核的发布提交启用受保护签名步骤，PR、外部贡献和普通测试只构建无签名包或调试包。构建与签名分开；签名步骤在临时私有目录还原密钥库，不回显变量，不把口令写入命令行、日志、产物或缓存；用 `apksigner` 的 `env:` 方式提供口令。完成后使用 `apksigner verify --verbose --print-certs` 对照首次签名证书的 SHA-256，清理临时密钥文件，只发布 APK。参考 [Android 签名说明](https://developer.android.com/studio/publish/app-signing)、[apksigner](https://developer.android.com/tools/apksigner) 和 [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)。
+请限制仓库写权限，并用标签规则保护 `v*` 的创建、修改和删除。签名密钥与密钥库使用同一口令。构建与签名分开；签名步骤在临时私有目录还原密钥库，不回显变量，不把口令写入命令行、日志、产物或缓存；用 `apksigner` 的 `env:` 方式提供口令。完成后使用 `apksigner verify --verbose --print-certs` 对照首次签名证书的 SHA-256，清理临时密钥文件，只发布 APK。参考 [Android 签名说明](https://developer.android.com/studio/publish/app-signing)、[apksigner](https://developer.android.com/tools/apksigner) 和 [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)。
+
+### 发布流程
+
+1. 在 `mygo.json` 递增三段版本号（无前导零，次版本号和补丁号各不超过 999），提交并推送到 `main`。
+2. 可先在 **Actions → MYade release → Run workflow** 选择 `main` 演练。只编译和测试 Windows 安装包、未签名 APK，不读取签名密钥，不发 Release。普通提交不触发构建。
+3. 确认本地是已审核且已推送的目标提交，再手动创建并推送同版本标签。例如版本为 `0.1.2`：
+
+   ```sh
+   git tag -a v0.1.2 -m "MYade 0.1.2"
+   git push origin refs/tags/v0.1.2
+   ```
+
+新标签必须为 `v主.次.补丁`，指向 `origin/main` 历史中的提交，且与该提交的版本完全一致。Windows 使用 Go（见 `go.mod`）、Node.js 24.24.0、NSIS，先按锁文件重建 Claude bridge 和 Open Vetta；若画布构建结果有变化，需按[画布说明](../design-vetta/README.md)同步提交生成物。Android 使用 JDK 21、API 35、Build Tools 35.0.0，复用 `bash android/release.sh` 并校验依赖。
+
+两个平台都通过后才在隔离的 runner 中签名，核对 APK 身份、版本和原签名证书 SHA-256（`9449c701d1c3c22870b7959dd60ac52247b8359360b19c3dc614f0d1b52070d9`）。仅发布任务有仓库写权限。它先创建草稿，确认以下三个文件均已上传且散列一致，才公开发布：
+
+- `MYade-0.1.2-Windows-x64-setup.exe`（NSIS 安装包，未做 Authenticode 签名）
+- `MYade-0.1.2-Android.apk`（原密钥签名，可覆盖安装）
+- `SHA256SUMS`（在同一目录运行 `sha256sum -c SHA256SUMS` 核验两个安装包）
+
+构建失败且尚无草稿时，修好环境或密钥后可重跑该次任务。若同标签已有草稿或已发布版本，工作流不会覆盖；请先核实状态并人工处理未完成的草稿。若需修改代码，使用新版本号和新标签，不要移动已发布的标签。
