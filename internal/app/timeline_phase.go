@@ -50,15 +50,24 @@ func dotOpacity(kind data.ActivityKind, index int, ms int64) float32 {
 
 func workDots(t design.Tokens) { phaseDots(t, "") }
 
-func phaseDots(t design.Tokens, kind data.ActivityKind) {
-	ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-		ms := p.Now().UnixMilli()
+func phaseDots(t design.Tokens, kind data.ActivityKind) ui.Element {
+	c := ui.Current()
+	active, hidden := c.WindowActive(), c.WindowHidden()
+	animate := ui.NewMemo(func() bool { return active.Get() && !hidden.Get() })
+	dots := ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+		var ms int64
+		if animate.Peek() && !p.ReduceMotion() {
+			ms = p.Now().UnixMilli()
+			p.RepaintAfter(60 * time.Millisecond)
+		}
 		for i := 0; i < 9; i++ {
 			dot := ui.Rect{X: r.X + float32(i%3)*4 + .5, Y: r.Y + float32(i/3)*4 + .5, W: 3, H: 3}
 			p.Fill(dot, t.Accent.Alpha(dotOpacity(kind, i, ms)), 1.5)
 		}
-		p.RepaintAfter(60 * time.Millisecond)
 	})
+	// Restart only the painted region when the foreground window returns.
+	ui.Watch(animate.Get, func(_, _ bool) { dots.Repaint() })
+	return dots
 }
 
 func currentPhase(turn *data.Turn) data.ActivityKind {

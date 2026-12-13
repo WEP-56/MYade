@@ -59,6 +59,7 @@ type App struct {
 	projRev   *ui.Signal[int]
 	convs     []data.Conversation
 	convRev   *ui.Signal[int]
+	unread    *ui.Set[string]
 	usageOpen *ui.Signal[bool]
 	usageRev  *ui.Signal[int]
 
@@ -139,6 +140,7 @@ func New() *App {
 		agents:    append([]data.Agent(nil), data.Agents...),
 		projRev:   ui.NewSignal(0),
 		convRev:   ui.NewSignal(0),
+		unread:    ui.NewSet[string](),
 		usageOpen: ui.NewSignal(false), usageRev: ui.NewSignal(0),
 
 		activeConv: ui.NewSignal(""), draftProject: ui.NewSignal(""), draftAgent: ui.NewSignal(data.Agents[0].ID), draftModel: ui.NewSignal("default"), draftEffort: ui.NewSignal("default"), permission: ui.NewSignal(data.PermissionSupervised), draft: ui.NewSignal(""), attachRev: ui.NewSignal(0),
@@ -288,6 +290,7 @@ func (a *App) View() {
 	c := ui.Current()
 	a.post = c.Post
 	a.watchPreferences(c)
+	a.watchReadConversation(c)
 	a.startAgentSync()
 	vibrant := c.Vibrancy()
 	ui.Effect(func() {

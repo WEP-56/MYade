@@ -404,6 +404,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			}
 			row.Turn = t
 			if !row.Unsent {
+				if t.State == data.TurnDone {
+					a.unread.Add(id)
+				}
 				a.recordUsage(conv, next.agent, started, recorded, models)
 			}
 			if !row.Unsent && configChanged(revision, a.probes[next.agent].revision(project)) {

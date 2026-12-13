@@ -81,21 +81,54 @@ func (a *App) projectRow(t design.Tokens, p *ui.Store[data.Project]) {
 	})
 }
 
+// Follow the page actually in front, not just the last selected ID.
+// The usage view and modal dialogs keep the underlying chat selected.
+// This watcher lives above the sidebar so collapsed rows can be read too.
+func (a *App) watchReadConversation(c *ui.Context) {
+	active, hidden := c.WindowActive(), c.WindowHidden()
+	ui.Watch(func() string {
+		id := a.activeConv.Get()
+		if id == "" || !a.unread.Has(id) || !active.Get() || hidden.Get() || a.usageOpen.Get() ||
+			a.settingsOpen.Get() || a.hubOpen.Get() || a.commandOpen.Get() || a.fullAccessOpen.Get() ||
+			a.addProjectOpen.Get() || a.renameOpen.Get() || a.removal.Get() != (removalTarget{}) || a.editTarget.Get() != (editTarget{}) {
+			return ""
+		}
+		return id
+	}, func(id, _ string) {
+		if id != "" {
+			a.unread.Delete(id)
+		}
+	})
+}
+
 func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 	id := c.Peek().ID
-	busy := func() bool { return runningTurnFor(a.convByID(id)) != nil }
+	busy := ui.NewMemo(func() bool { return runningTurnFor(a.convByID(id)) != nil }).Get
+	status := func() string {
+		if busy() {
+			return "运行中"
+		}
+		if a.unread.Has(id) {
+			return "已完成，未读"
+		}
+		return ""
+	}
 	ui.Row().Style(s.Height(31), s.Width(s.Fill), s.Radius(design.RadiusControl), s.Align(s.Center), s.Gap(1), s.PaddingRight(3), s.Background(func() s.Color {
 		if !a.usageOpen.Get() && a.activeConv.Get() == id {
 			return t.AccentSoft
 		}
 		return s.Transparent
 	}), s.Hover(s.Background(t.SurfaceHover))).Children(func() {
-		row := ui.ButtonBase().Style(treeRowStyle(t, 31, 7), s.Grow(1), s.Width(s.Px(0)), s.MinWidth(0)).Label(func() string { return "会话：" + c.Get().Title }).Tooltip(func() string {
+		row := ui.ButtonBase().Style(treeRowStyle(t, 31, 7), s.Grow(1), s.Width(s.Px(0)), s.MinWidth(0)).Label(func() string { return "会话：" + c.Get().Title }).Description(status).Tooltip(func() string {
 			v := c.Get()
+			tip := v.Title
 			if ag := a.agent(v.AgentID); ag != nil {
-				return v.Title + " · " + ag.Name
+				tip += " · " + ag.Name
 			}
-			return v.Title
+			if state := status(); state != "" {
+				tip += " · " + state
+			}
+			return tip
 		}).OnClick(func() { a.selectConversation(id) })
 		row.Children(func() {
 			ui.DynamicOn(func() string { return c.Get().AgentID }, func(id string) {
@@ -104,6 +137,15 @@ func (a *App) threadRow(t design.Tokens, c *ui.Store[data.Conversation]) {
 				}
 			})
 			ui.Text(func() string { return c.Get().Title }).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1), s.FontSize(12.5))
+			ui.Show(busy, func() {
+				phaseDots(t, "").Label(func() string { return "运行中：" + c.Get().Title })
+			}, func() {
+				ui.Show(func() bool { return a.unread.Has(id) }, func() {
+					ui.Box().Label(func() string { return "已完成，未读：" + c.Get().Title }).Style(
+						s.Width(7), s.Height(7), s.NoShrink(true), s.Margin(0, 2.5), s.Radius(4), s.Background(t.Accent),
+					)
+				})
+			})
 		})
 		menu := ui.ContextMenuBase(row, ui.NewSignal(false))
 		menu.Popup(func(panel ui.Element) {

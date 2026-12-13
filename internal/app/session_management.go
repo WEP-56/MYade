@@ -53,6 +53,7 @@ func (a *App) deleteConversation(id string) {
 	delete(a.handoffs, id)
 	delete(a.catalogs, id)
 	delete(a.usage, id)
+	a.unread.Delete(id)
 	a.convs = slices.Delete(a.convs, i, i+1)
 	a.bump(a.usageRev)
 	a.forgetAttachmentDraft(id)
