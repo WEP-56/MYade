@@ -1,0 +1,5 @@
+MYade Android includes:
+- ZXing Core 3.5.3, Copyright ZXing authors, https://github.com/zxing/zxing
+- Kotlin standard library 2.1.20, Copyright JetBrains s.r.o. and Kotlin contributors, https://github.com/JetBrains/kotlin
+Both are licensed under the Apache License 2.0 (see Apache-2.0.txt).
+MYade camp illustrations and character sprites are from this project's Windows client.
