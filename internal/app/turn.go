@@ -81,6 +81,8 @@ func (a *App) restoreComposer() {
 }
 
 func (a *App) leaveComposer() {
+	a.cancelHistoryRead()
+	a.releaseIdleCodex(a.activeConversation())
 	a.parkComposer()
 	a.resetComposer()
 }

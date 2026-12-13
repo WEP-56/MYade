@@ -32,6 +32,7 @@ func TestEditLastTurnUndoAndReplace(t *testing.T) {
 	host := &editTestHost{liveTestHost: v.host}
 	a.host = host
 	first := v.send(t, "保留的前文")
+	first.sink(agent.Event{NativeID: "original"})
 	first.sink(agent.Event{Text: "保留的回答"})
 	first.finish(nil)
 	v.Frame()
@@ -79,7 +80,7 @@ func TestEditLastTurnUndoAndReplace(t *testing.T) {
 	v.Frame()
 	v.click(t, "会话：保留的前文")
 	v.click(t, "放回原处")
-	if lastMessage(a.activeConversation()).ID != prev || a.draft.Peek() != "下一步草稿" || len(a.attachments) != 1 || a.attachments[0] != draft || len(host.drops) != 0 || len(host.starts) != 2 {
+	if a.activeConversation().Native.ID != "original" || lastMessage(a.activeConversation()).ID != prev || a.draft.Peek() != "下一步草稿" || len(a.attachments) != 1 || a.attachments[0] != draft || len(host.drops) != 0 || len(host.starts) != 2 {
 		t.Fatal("undo did not restore the old draft and transcript without sending")
 	}
 	v.visible(t, "将被取代的回复", true)
@@ -94,7 +95,7 @@ func TestEditLastTurnUndoAndReplace(t *testing.T) {
 		t.Fatal("resend reused a stale host or opened more than one turn")
 	}
 	replacement := host.starts[2]
-	if replacement.id != first.id || replacement.text != "重做排版" || len(replacement.request.Attachments) != 1 || replacement.request.Attachments[0].Path != original.Path {
+	if a.activeConversation().Native.ID != "" || !replacement.request.Branch || replacement.request.Native.ID != "" || replacement.id != first.id || replacement.text != "重做排版" || len(replacement.request.Attachments) != 1 || replacement.request.Attachments[0].Path != original.Path {
 		t.Fatal("wrong replacement turn")
 	}
 	history := replacement.request.History()

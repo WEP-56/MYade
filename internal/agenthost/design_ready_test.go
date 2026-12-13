@@ -136,7 +136,7 @@ enabled = false
 	}
 	defer b.close()
 	p, _ := agent.Lookup(agent.Codex)
-	s, err := h.openSession(t.Context(), p, d.cwd, b)
+	s, err := h.openSession(t.Context(), p, d.cwd, "", b)
 	if err != nil {
 		t.Fatal(err)
 	}

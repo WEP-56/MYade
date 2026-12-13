@@ -406,6 +406,7 @@ func TestLiveBackgroundTurnAndHistory(t *testing.T) {
 	}
 	first.sink(agent.Event{Text: "第一个后台结果"})
 	first.finish(nil)
+	second.sink(agent.Event{NativeID: "external-session", NativeTurnID: "external-turn"})
 	second.sink(agent.Event{Text: "第二个部分结果"})
 	second.finish(errors.New("测试连接中断"))
 	v.Frame()
@@ -430,8 +431,8 @@ func TestLiveBackgroundTurnAndHistory(t *testing.T) {
 		t.Fatal("opening history launched an agent")
 	}
 	fresh := restored.send(t, "继续上次对话")
-	if fresh.id != second.id || fresh.request.History == nil || !strings.Contains(fresh.request.History(), "第二个部分结果") {
-		t.Fatal("missing history on resume")
+	if fresh.id != second.id || fresh.request.History != nil || fresh.request.Native.ID != "external-session" || fresh.request.Native.TurnID != "external-turn" || fresh.request.Native.Cwd != root || fresh.request.Native.Provider != second.provider {
+		t.Fatal("missing native binding or unexpected handoff on resume")
 	}
 	fresh.finish(nil)
 	restored.Frame()

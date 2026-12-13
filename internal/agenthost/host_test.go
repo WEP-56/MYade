@@ -11,11 +11,13 @@ import (
 )
 
 type testSession struct {
-	closed  atomic.Bool
-	prompts []string
-	fail    error
+	nativeID string
+	closed   atomic.Bool
+	prompts  []string
+	fail     error
 }
 
+func (s *testSession) NativeID() string             { return s.nativeID }
 func (s *testSession) Alive() bool                  { return !s.closed.Load() }
 func (s *testSession) Close()                       { s.closed.Store(true) }
 func (s *testSession) Respond(string, string) error { return nil }
@@ -93,7 +95,7 @@ func TestSwitchCommitAndReconnect(t *testing.T) {
 	if old.closed.Load() || opened != 0 {
 		t.Fatal("failed Open changed original session")
 	}
-	target := &testSession{fail: failure}
+	target := &testSession{nativeID: "claude-original", fail: failure}
 	h.open = func(context.Context, agent.Provider, string) (agent.Session, error) { return target, nil }
 	awaitTurn(t, beginTestTurn(t, h, r), failure)
 	if !old.closed.Load() || opened != 1 || len(target.prompts) != 1 || target.prompts[0] != "history new" {
@@ -110,9 +112,10 @@ func TestSwitchCommitAndReconnect(t *testing.T) {
 		t.Fatal("replayed context on live session")
 	}
 	target.Close()
-	target = &testSession{}
+	r.HasHistory = true
+	target = &testSession{nativeID: "claude-original"}
 	awaitTurn(t, beginTestTurn(t, h, r), nil)
-	if opened != 2 || target.prompts[0] != "history follow up" {
+	if opened != 2 || target.prompts[0] != "follow up" {
 		t.Fatal("no reconnect after disconnection")
 	}
 	r.Cwd = "changed"

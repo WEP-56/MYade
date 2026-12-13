@@ -154,7 +154,7 @@ func TestManagedMCPCollisions(t *testing.T) {
 	t.Setenv("MYADE_CODEX_PATH", exe)
 	t.Setenv("MYADE_MCP_SERVERS", `[{"name":"MYade","command":"unused"}]`)
 	h.SetMYadeMCP(true)
-	if _, err = h.openSession(t.Context(), agent.Provider{ID: agent.Codex}, cwd, &desktopBridge{}); err == nil {
+	if _, err = h.openSession(t.Context(), agent.Provider{ID: agent.Codex}, cwd, "", &desktopBridge{}); err == nil {
 		t.Fatal("legacy collision")
 	}
 	cfg := agent.Config{Cwd: cwd, MCP: []agent.MCPServer{{Name: "old"}}}

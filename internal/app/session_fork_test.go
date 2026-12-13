@@ -14,7 +14,7 @@ func TestForkCompletedReply(t *testing.T) {
 	v := newLiveTestUI(t, t.TempDir())
 	a := v.app
 	first := v.send(t, "请给我两个方案")
-	first.sink(agent.Event{Text: "方案甲和方案乙"})
+	first.sink(agent.Event{NativeID: "original", NativeTurnID: "t1", Text: "方案甲和方案乙"})
 	first.finish(nil)
 	v.Frame()
 	const action = "从此分支：请给我两个方案"
@@ -51,14 +51,16 @@ func TestForkCompletedReply(t *testing.T) {
 	}
 	v.capture(t, "conversation-fork")
 	third := v.send(t, "选择乙")
-	if third.id != c.ID || third.provider != first.provider || third.request.History == nil || third.request.From != "" || len(third.request.Attachments) > 0 {
+	if !third.request.Branch || third.request.Native.ID != "" || third.id != c.ID || third.provider != first.provider || third.request.History == nil || third.request.From != "" || len(third.request.Attachments) > 0 {
 		t.Fatalf("wrong fork start: %#v", third)
 	}
 	prefix := third.request.History()
-	if !strings.Contains(prefix, "请给我两个方案") || !strings.Contains(prefix, "方案甲和方案乙") ||
+	if !strings.Contains(prefix, "<branch-context>") || strings.Contains(prefix, "chat-history-summary") || !strings.Contains(prefix, "请给我两个方案") || !strings.Contains(prefix, "方案甲和方案乙") ||
 		strings.Contains(prefix, "选择甲") || strings.Contains(prefix, "细化甲") || strings.Contains(prefix, "选择乙") || strings.Contains(prefix, "保留这份草稿") {
 		t.Fatal(prefix)
 	}
+	third.request.Opened()
+	third.sink(agent.Event{NativeID: "copy"})
 	third.finish(nil)
 	v.Frame()
 	v.click(t, "会话：请给我两个方案")
@@ -74,7 +76,7 @@ func TestForkCompletedReply(t *testing.T) {
 	reopened := newLiveTestUI(t, v.root)
 	reopened.click(t, "会话：分支 · 请给我两个方案")
 	b := reopened.app
-	if len(b.convs) != 2 || b.activeConv.Peek() != third.id || lastMessage(b.activeConversation()).Content != "选择乙" || lastMessage(b.convByID(first.id)).Content != "选择甲" {
+	if len(b.convs) != 2 || b.activeConversation().Native.ID != "copy" || b.activeConversation().BranchPending || b.convByID(first.id).Native.ID != "original" || b.activeConv.Peek() != third.id || lastMessage(b.activeConversation()).Content != "选择乙" || lastMessage(b.convByID(first.id)).Content != "选择甲" {
 		t.Fatal("branch history failed to persist independently")
 	}
 }

@@ -262,6 +262,10 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	if a.host == nil {
 		return true
 	}
+	if a.readingCodexHistory(c.ID) {
+		a.pushToast("正在同步 Codex 历史，请稍后再发送", "neutral")
+		return false
+	}
 	if c.ProjectID != "" && a.designs.creating.Peek() == c.ProjectID {
 		a.pushToast("设计工程正在创建，请稍后发送", "neutral")
 		return false
@@ -309,7 +313,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 		}
 		mu.Lock()
 		schedule := len(events) == 0
-		if n := len(events); n > 0 && ev.Text != "" && events[n-1].Text != "" {
+		if n := len(events); n > 0 && ev.Text != "" && ev.NativeID == "" && ev.NativeTurnID == "" && events[n-1].Text != "" {
 			events[n-1].Text += ev.Text
 		} else {
 			events = append(events, delivery{Event: ev, media: output})
@@ -327,7 +331,16 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				}
 				turn := *row.Turn
 				turn.Entries = slices.Clone(turn.Entries)
+				before := conv.Native
 				for _, e := range batch {
+					if conv.AgentID == next.agent {
+						if e.NativeID != "" && e.NativeID != conv.Native.ID {
+							conv.Native = data.NativeBinding{Provider: next.agent, Cwd: cwd, ID: e.NativeID}
+						}
+						if e.NativeTurnID != "" && conv.Native.ID != "" {
+							conv.Native.TurnID = e.NativeTurnID
+						}
+					}
 					if e.Recorded.Total > 0 {
 						recorded, models = e.Recorded, e.ByModel
 					}
@@ -421,7 +434,7 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				a.bump(a.convRev)
 				// Persist media and outstanding approval cards promptly; streamed text is flushed
 				// on completion/close instead of rewriting history for every delta.
-				if slices.ContainsFunc(batch, func(e delivery) bool { return e.Approval != nil || e.media != nil }) {
+				if before != conv.Native || slices.ContainsFunc(batch, func(e delivery) bool { return e.Approval != nil || e.media != nil }) {
 					a.saveLocal()
 				}
 			})
@@ -470,6 +483,9 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 				delete(a.catalogs, id)
 			}
 			a.settleQueue(conv, row)
+			if a.activeConv.Peek() != conv.ID {
+				a.releaseIdleCodex(conv)
+			}
 			a.bump(a.convRev)
 			a.saveLocal()
 		})
@@ -487,10 +503,18 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	m.Turn = &data.Turn{State: data.TurnRunning, StartedAt: started}
 	req := agenthost.TurnRequest{ID: id, Provider: next.agent, Cwd: cwd, Text: m.Content, Attachments: files, Settings: cfg}
 	req.Diff = func(snapshot *workspace.TurnDiff) { diff = snapshot }
-	// On a fresh connection a history prefix would disable native command
-	// parsing. Never append conversation history as command arguments either.
-	skippedHistory := command && len(c.Messages) > 0
-	if len(c.Messages) > 0 && !command {
+	editing := a.edits[id] != nil
+	req.Native = c.Native
+	req.HasHistory = len(c.Messages) > 0
+	req.Branch = editing || c.BranchPending
+	if req.Branch {
+		req.Native = data.NativeBinding{}
+	}
+	// Normal sends and retries never build or replay a handoff snapshot.
+	// A branch is a deliberate local copy, not a resume of the parent thread.
+	projectHistory := req.HasHistory && (switching || req.Branch)
+	skippedHistory := command && projectHistory
+	if projectHistory && !command {
 		snapshot := *c
 		snapshot.Messages = slices.Clone(c.Messages)
 		req.History = func() string { return historyPrefix(snapshot, next.agent, cwd) }
@@ -507,10 +531,17 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 			}
 			delete(a.catalogs, id)
 			delete(a.usage, id)
+			if req.Branch {
+				conv.BranchPending = false
+				if !switching {
+					a.saveLocal()
+				}
+			}
 			if skippedHistory {
 				a.pushToast("新连接中的命令不会附带历史对话", "neutral")
 			}
 			if switching {
+				conv.Native = data.NativeBinding{}
 				row.HandoffFrom, row.Unsent = conv.AgentID, false
 				conv.AgentID, conv.Model, conv.Effort, conv.PermissionMode = next.agent, next.model, next.effort, next.permission
 				delete(a.handoffs, id)
@@ -525,17 +556,21 @@ func (a *App) startLive(c *data.Conversation, m *data.Message, cwd string) bool 
 	}
 	// A revised turn must use the cut history, not a runtime which still
 	// remembers the removed reply. Keep that runtime intact until resend.
-	editing := a.edits[id] != nil
 	if editing {
 		a.host.Drop(id)
 	}
 	if err := a.host.StartTurn(req, sink, finish); err != nil {
-		if editing || a.queued[id] != nil && a.queued[id].after {
+		if editing || errors.Is(err, agenthost.ErrNoNative) || errors.Is(err, agenthost.ErrNativeScope) || a.queued[id] != nil && a.queued[id].after {
 			a.pushToast("未能发送："+err.Error(), "warn")
 			return false
 		}
 		finish(err)
 	} else {
+		if editing {
+			// Commit the cut only once accepted. Undo/rejected edits keep the
+			// original native handle; an accepted edit can never mutate it.
+			c.Native, c.BranchPending = data.NativeBinding{}, true
+		}
 		designEnd = a.designs.beginTurn(cwd)
 	}
 	return true

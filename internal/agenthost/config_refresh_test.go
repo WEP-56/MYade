@@ -36,7 +36,8 @@ func TestConfigRefreshAtTurnBoundary(t *testing.T) {
 	h := NewHost()
 	defer h.Close()
 	old := &heldSession{started: make(chan struct{}), release: make(chan struct{})}
-	fresh := &testSession{}
+	old.nativeID = "same-thread"
+	fresh := &testSession{nativeID: old.nativeID}
 	failed := errors.New("simulated invalid config")
 	opens := 0
 	h.open = func(context.Context, agent.Provider, string) (agent.Session, error) {
@@ -45,6 +46,9 @@ func TestConfigRefreshAtTurnBoundary(t *testing.T) {
 		case 1:
 			return old, nil
 		case 2:
+			if !old.closed.Load() {
+				t.Error("competing writers during reload")
+			}
 			return nil, failed
 		default:
 			return fresh, nil
@@ -69,15 +73,16 @@ func TestConfigRefreshAtTurnBoundary(t *testing.T) {
 	}
 	close(old.release)
 	awaitTurn(t, first, nil)
-	r.History = func() string { return "recent history: " }
+	r.HasHistory = true
+	r.History = func() string { t.Error("unexpected summary"); return "recent history: " }
 	r.Text = "next"
 	awaitTurn(t, beginTestTurn(t, h, r), failed)
-	if old.closed.Load() || len(old.prompts) != 1 {
-		t.Fatal("failed replacement destroyed old session or sent a prompt")
+	if !old.closed.Load() || len(old.prompts) != 1 || h.entries[r.ID].nativeID != "same-thread" {
+		t.Fatal("failed replacement did not release writer, lost handle or sent a prompt")
 	}
 	awaitTurn(t, beginTestTurn(t, h, r), nil)
-	if !old.closed.Load() || len(fresh.prompts) != 1 || fresh.prompts[0] != "recent history: next" {
-		t.Fatal("replacement did not restore history once")
+	if !old.closed.Load() || len(fresh.prompts) != 1 || fresh.prompts[0] != "next" {
+		t.Fatal("replacement silently replayed a summary")
 	}
 	write(filepath.Join(home, ".claude.json"), "ordinary CLI bookkeeping")
 	r.Text = "unchanged"

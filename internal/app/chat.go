@@ -51,6 +51,13 @@ func (a *App) chat(t design.Tokens) {
 					ui.Text(func() string { return a.activeProject().Name }).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.SingleLine(true))
 				})
 			})
+			ui.Show(func() bool { return a.codexHistoryTarget() != nil }, func() {
+				ui.Show(func() bool { return a.readingCodexHistory(a.activeConv.Get()) }, func() {
+					workDots(t)
+				}, func() {
+					iconButton(t, BtnGhost, BtnIconSM, icons.RefreshCw, 14, "同步 Codex 历史", "从 Codex 读取新消息，不会发送请求给模型", func() { a.syncCodexHistory(true) })
+				})
+			})
 			ui.Show(func() bool { return !a.workspaceOpen.Get() }, func() {
 				iconButton(t, BtnGhost, BtnIconSM, icons.PanelRight, 15, "展开右侧面板", "展开右侧面板", a.toggleWorkspace)
 			})

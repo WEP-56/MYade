@@ -133,6 +133,7 @@ func TestLiveHandoff(t *testing.T) {
 	a := v.app
 	a.permission.Set(data.PermissionAuto)
 	first := v.send(t, "原始需求")
+	first.sink(agent.Event{NativeID: "original", NativeTurnID: "before-switch"})
 	first.sink(agent.Event{Text: "原始结果"})
 	first.sink(agent.Event{Usage: &agent.Usage{Total: 123}})
 	first.sink(agent.Event{Catalog: &agent.Catalog{Models: []agent.Model{{ID: "old", Label: "源模型"}}}})
@@ -164,6 +165,7 @@ func TestLiveHandoff(t *testing.T) {
 		t.Fatal(history)
 	}
 	run.request.Opened()
+	run.sink(agent.Event{NativeID: "target"})
 	run.sink(agent.Event{Text: "新的回复"})
 	run.finish(errors.New("目标首轮失败"))
 	first.sink(agent.Event{Text: "过期事件"})
@@ -188,7 +190,7 @@ func TestLiveHandoff(t *testing.T) {
 	restored.click(t, "会话：原始需求")
 	restored.visible(t, "已交接", true)
 	resume := restored.send(t, "继续")
-	if resume.id != first.id || resume.provider != agent.Claude || !strings.Contains(resume.request.History(), "新的回复") {
+	if resume.id != first.id || resume.provider != agent.Claude || resume.request.History != nil || resume.request.Native.ID != "target" || resume.request.Native.Provider != agent.Claude || resume.request.Native.TurnID != "" {
 		t.Fatal("wrong resume")
 	}
 	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
@@ -211,7 +213,7 @@ func TestLiveHandoffOpenFailure(t *testing.T) {
 	v.visible(t, "保留原 Agent", true)
 	v.visible(t, "已交接", false)
 	next := v.send(t, "继续原任务")
-	if next.provider != agent.Codex || strings.Contains(next.request.History(), "不应转发") {
+	if next.provider != agent.Codex || next.request.History != nil {
 		t.Fatal("failed handoff leaked")
 	}
 }

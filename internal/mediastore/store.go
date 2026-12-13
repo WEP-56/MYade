@@ -391,3 +391,15 @@ func Inspect(raw []byte) (string, error) {
 	}
 	return videoType(raw)
 }
+
+// Discard releases an unpublished file from a cancelled history projection.
+// Never remove a file already published in a durable conversation.
+func (s *Store) Discard(a data.Attachment) {
+	s.mu.Lock()
+	_, pending := s.pending[a.Path]
+	delete(s.pending, a.Path)
+	s.mu.Unlock()
+	if pending {
+		s.Remove(a)
+	}
+}

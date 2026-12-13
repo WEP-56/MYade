@@ -53,7 +53,7 @@ func (a *App) editDialog(t design.Tokens) {
 		if target.retries {
 			note = "这一轮消息、回复和重试记录会从对话中移除，原文和附件会回到输入框。"
 		}
-		ui.Text(note+"重发前可以放回原处。").Style(s.FontSize(13), s.MinWidth(0))
+		ui.Text(note+"重发前可以放回原处。重发将用此前的记录开启独立会话。").Style(s.FontSize(13), s.MinWidth(0))
 		if target.hasDraft {
 			ui.Text("当前草稿会暂存，放回或重发后恢复。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
 		}

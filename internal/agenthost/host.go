@@ -10,8 +10,21 @@ import (
 	"sync"
 
 	"myade/internal/agent"
+	"myade/internal/data"
 	"myade/internal/workspace"
 )
+
+var (
+	ErrNoNative    = errors.New("此会话没有可恢复的原生 ID，请从已完成的回复创建分支，或新建会话")
+	ErrNativeScope = errors.New("原生会话与当前 Agent 或工作区不匹配，消息未发送")
+)
+
+func nativeHandle(s agent.Session) string {
+	if native, ok := s.(agent.NativeSession); ok {
+		return native.NativeID()
+	}
+	return ""
+}
 
 type Host struct {
 	mcpSettings
@@ -29,6 +42,7 @@ type entry struct {
 	design            *consultation
 	selection         designSelection
 	providerID, cwd   string
+	nativeID          string // retained if a closed writer cannot be reopened
 	session           agent.Session
 	revision          agent.ConfigRevision
 	cancel            context.CancelFunc
@@ -38,7 +52,7 @@ type entry struct {
 func NewHost() *Host { return &Host{entries: map[string]*entry{}} }
 
 // Start runs one turn at a time per conversation. It owns the connection;
-// the UI does not see native IDs or RPC, and callbacks run off the UI thread.
+// only opaque resume handles reach the UI. Callbacks run off the UI thread.
 func (h *Host) Start(id, providerID, cwd, text string, sink agent.Sink, finish func(error)) error {
 	return h.StartWithSettings(id, providerID, cwd, text, agent.Settings{}, sink, finish)
 }
@@ -48,9 +62,12 @@ func (h *Host) StartWithSettings(id, providerID, cwd, text string, settings agen
 }
 
 // From explicitly authorizes a handoff from the expected source. History is
-// evaluated only for a fresh connection, from an immutable display snapshot.
+// evaluated only on an explicit provider switch or local branch.
 type TurnRequest struct {
 	ID, Provider, From, Cwd, Text string
+	Native                        data.NativeBinding
+	HasHistory                    bool
+	Branch                        bool // intentional local fork or edit, never an automatic fallback
 	Settings                      agent.Settings
 	Attachments                   []agent.Attachment
 	History                       func() string
@@ -58,7 +75,7 @@ type TurnRequest struct {
 	Diff                          func(*workspace.TurnDiff) // delivered by the prompt worker before finish
 }
 
-func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string, b *desktopBridge) (agent.Session, error) {
+func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd, nativeID string, b *desktopBridge) (agent.Session, error) {
 	if h.open != nil {
 		return h.open(ctx, p, cwd)
 	}
@@ -66,6 +83,7 @@ func (h *Host) openSession(ctx context.Context, p agent.Provider, cwd string, b 
 	if err != nil {
 		return nil, err
 	}
+	cfg.NativeID = nativeID
 	if err := h.appendManaged(p.ID, &cfg); err != nil {
 		return nil, err
 	}
@@ -98,8 +116,14 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 		source = r.Provider
 	}
 	e := h.entries[r.ID]
+	if r.Native != (data.NativeBinding{}) && (r.Native.Provider != source || r.Native.Cwd != r.Cwd || strings.TrimSpace(r.Native.ID) == "" || r.Branch) {
+		return ErrNativeScope
+	}
 	if e == nil {
-		e = &entry{providerID: source, cwd: r.Cwd}
+		if r.HasHistory && r.Native.ID == "" && source == r.Provider && !r.Branch {
+			return ErrNoNative
+		}
+		e = &entry{providerID: source, cwd: r.Cwd, nativeID: r.Native.ID}
 		h.entries[r.ID] = e
 	}
 	if e.cancel != nil {
@@ -107,6 +131,9 @@ func (h *Host) StartTurn(r TurnRequest, sink agent.Sink, finish func(error)) err
 	}
 	if e.providerID != source || e.cwd != r.Cwd {
 		return errors.New("此对话的 Agent 或工作目录已改变，请重新选择")
+	}
+	if (r.Native.ID != "" && e.nativeID != r.Native.ID) || (r.Branch && (e.session != nil || e.nativeID != "")) {
+		return ErrNativeScope
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel, e.stopping = cancel, false
@@ -144,6 +171,15 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	enabled, generation := h.builtIn, h.generation
 	guard := h.checkBuiltIn
 	bridge := e.bridge
+	switching := e.providerID != p.ID
+	resume := ""
+	if open && !switching && !r.Branch {
+		resume = e.nativeID
+		if resume == "" && r.HasHistory {
+			h.mu.Unlock()
+			return ErrNoNative
+		}
+	}
 	h.mu.Unlock()
 	if open {
 		var next *desktopBridge
@@ -159,20 +195,45 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 				return err
 			}
 		}
-		candidate, err := h.openSession(ctx, p, r.Cwd, next)
+		// A native thread may allow just one writer, even when idle. Release
+		// it before reacquiring the same handle (as Paseo does on reload).
+		// Preserve the old connection on a failed cross-provider handoff.
+		if resume != "" && s != nil {
+			h.mu.Lock()
+			if h.entries[r.ID] != e || h.closed || ctx.Err() != nil {
+				h.mu.Unlock()
+				next.close()
+				return context.Canceled
+			}
+			e.session, e.bridge = nil, nil
+			h.mu.Unlock()
+			bridge.close()
+			s.Close()
+			s, bridge = nil, nil
+		}
+		candidate, err := h.openSession(ctx, p, r.Cwd, resume, next)
 		if err != nil {
 			next.close()
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if resume != "" {
+				return fmt.Errorf("未能恢复 %s 原会话，消息未发送：%w", p.Name, err)
+			}
 			return err
+		}
+		nativeID := nativeHandle(candidate)
+		if resume != "" && nativeID != resume {
+			next.close()
+			candidate.Close()
+			return ErrNativeScope
 		}
 		if err := h.verifyDesign(ctx, p.ID, r.Cwd, candidate, next, selection, tools); err != nil {
 			next.close()
 			candidate.Close()
 			return err
 		}
-		if r.History != nil {
+		if (switching || r.Branch) && r.History != nil {
 			text = r.History() + text
 		}
 		h.mu.Lock()
@@ -189,7 +250,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			return errDesignChanged
 		}
 		// Commit only after Open succeeds. A prompt error belongs to the new session.
-		e.session, e.providerID, e.opening = candidate, p.ID, false
+		e.session, e.providerID, e.opening, e.nativeID = candidate, p.ID, false, nativeID
 		if generation != h.generation {
 			next.close()
 			next = nil
@@ -206,13 +267,16 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		if r.Opened != nil {
 			r.Opened()
 		}
+		if nativeID != "" && (switching || nativeID != r.Native.ID) && sink != nil {
+			sink(agent.Event{NativeID: nativeID})
+		}
 		if s != nil {
 			s.Close()
 		}
 		s = candidate
 	} else if err := h.verifyDesign(ctx, p.ID, r.Cwd, s, bridge, selection, tools); err != nil {
 		// A stale provider inventory cannot become valid by retrying a
-		// model call. Reconnect on the next send and replay history once.
+		// model call. Resume the same handle on the next send.
 		s.Close()
 		bridge.close()
 		return err
@@ -220,6 +284,15 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Some providers learn their handle during the first prompt. Their
+	// binding event is persisted by the UI; retain it here for hot reloads.
+	defer func() {
+		if id := nativeHandle(s); id != "" {
+			h.mu.Lock()
+			e.nativeID = id
+			h.mu.Unlock()
+		}
+	}()
 	canUseDesktop := bridge != nil && sink != nil // A diff observer alone is not a human approval channel.
 	if r.Diff != nil {
 		var complete func()

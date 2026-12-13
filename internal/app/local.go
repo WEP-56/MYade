@@ -74,6 +74,7 @@ func NewDesktop() (*App, error) {
 	a := New()
 	host := agenthost.NewHost()
 	a.bindHost(host)
+	a.readCodexHistory = readCodexHistory
 	a.starting.Set(true)
 	root, err := os.UserConfigDir()
 	if err != nil {
@@ -167,6 +168,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	a.cancelHistoryRead()
 	a.designs.release()
 	a.sweepPictures()
 	a.closePanelResources()

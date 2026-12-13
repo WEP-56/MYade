@@ -58,7 +58,7 @@ func TestTurnDiffCardAndReview(t *testing.T) {
 	restored.click(t, "会话：调整工作区主题")
 	check(restored)
 	next := restored.send(t, "下一轮")
-	if strings.Contains(next.request.History(), "newTheme") {
+	if next.request.History != nil || strings.Contains(next.text, "newTheme") {
 		t.Fatal("local diff leaked into handoff")
 	}
 	next.finish(nil)

@@ -85,7 +85,7 @@ func (a *App) createFork(source *data.Conversation, i int) {
 	a.selectConversation(fork.ID)
 	a.saveLocal()
 	a.composerInput.Focus()
-	a.pushToast("已创建会话分支，原会话保持不变", "success")
+	a.pushToast("已创建独立分支，首次发送将附上分支前的对话记录", "success")
 }
 
 // A branch is local display history, not a provider session. startLive opens
@@ -93,8 +93,9 @@ func (a *App) createFork(source *data.Conversation, i int) {
 func forkSnapshot(source *data.Conversation, index int) data.Conversation {
 	anchor := source.Messages[index]
 	c := data.Conversation{
-		ProjectID: source.ProjectID,
-		AgentID:   source.AgentID, Model: source.Model, Effort: source.Effort,
+		BranchPending: true,
+		ProjectID:     source.ProjectID,
+		AgentID:       source.AgentID, Model: source.Model, Effort: source.Effort,
 		PermissionMode: data.PermissionSupervised,
 		Messages:       slices.Clone(source.Messages[:index+1]),
 		// The standalone canvas is not versioned per turn. Copy its current
