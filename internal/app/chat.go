@@ -6,8 +6,10 @@ import (
 	"myade/internal/data"
 	"myade/internal/design"
 	"myade/internal/icons"
+	"myade/internal/scenes"
 	"slices"
 	"strings"
+	"time"
 )
 
 type choice struct{ id, name string }
@@ -62,8 +64,15 @@ func (a *App) chat(t design.Tokens) {
 }
 
 func (a *App) welcome(t design.Tokens) {
-	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(14), s.Padding(16)).Children(func() {
-		ui.Box().Style(s.Width(50), s.Height(50), s.Radius(15), s.Background(t.AccentSoft), s.TextColor(t.Accent), s.Align(s.Center), s.Justify(s.Center)).Children(func() { treeIcon(icons.SquareTerminal, 24) })
+	body := ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16), s.Overflow(s.Clip))
+	id := scenes.Select(a.appearance.Peek().Scene, time.Now())
+	show := id != "" && sceneBackdrop(body, t, id, false)
+	body.Children(func() {
+		if show {
+			ui.Box().Style(s.Height(func() float32 { r := body.Size().Get(); return max(0, sceneWidth(r.Width, r.Height)*.48-22) }))
+		} else {
+			ui.Box().Style(s.Width(50), s.Height(50), s.Radius(15), s.Background(t.AccentSoft), s.TextColor(t.Accent), s.Align(s.Center), s.Justify(s.Center)).Children(func() { treeIcon(icons.SquareTerminal, 24) })
+		}
 		ui.Text("我们要构建什么？").Style(s.TextColor(t.TextPrimary), s.FontSize(27), s.FontWeight(s.Semibold))
 		ui.Text("选择工作区和 Agent，开始一段新会话。").Style(s.TextColor(t.TextSecondary), s.FontSize(13))
 	})

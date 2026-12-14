@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"myade/internal/design"
 	"myade/internal/icons"
+	"myade/internal/scenes"
 )
 
 // The folded mark in docs/assets/icon.svg (not the old placeholder emblem).
@@ -24,7 +25,11 @@ func setupRise(delay time.Duration) s.Attr {
 
 func (g *setupGuide) view(t design.Tokens) {
 	a := g.app
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
+	if a.appearance.Peek().Scene != scenes.Off {
+		sceneBackdrop(page, t, scenes.Guide, true)
+	}
+	page.Children(func() {
 		ui.Row().DragWindow().OnWindowDoubleClick(a.toggleMaximize).Style(s.Height(titleBarHeight), s.Align(s.Center), s.NoShrink(true), s.PaddingLeft(16)).Children(func() {
 			ui.Text("MYade").Style(s.FontWeight(s.Semibold), s.TextColor(t.TextSecondary), s.FontSize(12), s.Grow(1))
 			ui.Row().Style(s.Height(s.Fill)).OnWindowDoubleClick(func() {}).Children(func() { a.windowControls(t) })

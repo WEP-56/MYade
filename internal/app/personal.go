@@ -17,6 +17,7 @@ import (
 	"myade/internal/agent"
 	"myade/internal/data"
 	"myade/internal/design"
+	"myade/internal/scenes"
 )
 
 // Separate from sessions.json: a few keystrokes must not rewrite years of
@@ -195,6 +196,9 @@ func (a *App) loadPreferences(file string) error {
 	}
 	a.setupPending = a.starting.Peek() && p.OnboardingPending
 	ap := p.Appearance
+	if ap.Scene != scenes.Off && scenes.Name(ap.Scene) == "" {
+		ap.Scene = ""
+	}
 	if !slices.Contains(design.ThemeOrder, ap.Theme) {
 		ap.Theme = design.DefaultAppearance.Theme
 	}

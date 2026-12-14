@@ -169,6 +169,7 @@ var AccentSwatches = []struct{ Name, Value string }{
 
 // Appearance is what the user configures; Tokens is what it comes to.
 type Appearance struct {
+	Scene       string `json:",omitempty"` // empty: local seasonal selection, off, or a fixed scene ID
 	Theme       ThemeID
 	Accent      string // hex
 	AmbientTint float32

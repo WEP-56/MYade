@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"myade/internal/design"
 	"myade/internal/icons"
+	"myade/internal/scenes"
 )
 
 const releasesURL = "https://github.com/WEP-56/MYade/releases"
@@ -37,5 +38,8 @@ func settingsAbout(t design.Tokens) {
 			}).Label("检查更新").Tooltip(releasesURL)
 		})
 		ui.Text("在系统浏览器中查看 GitHub 发布页，不会自动下载或安装更新。").Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 6, 4))
+		show := ui.NewSignal(false)
+		button(t, BtnGhost, BtnSM, func() { show.Set(!show.Peek()) }, func() { ui.Text("ASCII 场景 · ascii.rest · MIT 许可") }).Label("ASCII 场景许可")
+		ui.Show(show.Get, func() { ui.Text(scenes.License).Selectable().Style(s.FontSize(11), s.TextColor(t.TextMuted)) })
 	})
 }

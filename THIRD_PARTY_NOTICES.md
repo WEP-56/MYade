@@ -47,3 +47,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+## ascii.rest
+
+新建会话和首次引导使用 [ascii.rest 场景](https://github.com/bas3line/ascii/tree/5f46144f3071fa83353db60fa50902520ae1eabc/src/pieces)。
+Copyright (c) 2026 bas3line (https://github.com/bas3line)。[完整 MIT 许可](internal/scenes/LICENSE-ascii.rest)随应用内置，可在「关于」中查看。
+24 个场景在构建前由原作采样并压缩，运行时在本地按需读取，不下载素材或执行外部脚本。

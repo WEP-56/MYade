@@ -130,7 +130,7 @@ func (a *App) settingsDialog(t design.Tokens) {
 						}
 					})
 				})
-				ui.Text("MYade · " + desktopVersionLabel()).Style(s.FontSize(9.5), s.TextColor(t.TextMuted), s.Padding(5, 4, 0, 4))
+				ui.Text("MYade · "+desktopVersionLabel()).Style(s.FontSize(9.5), s.TextColor(t.TextMuted), s.Padding(5, 4, 0, 4))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Radius(design.RadiusCard), s.Background(t.PaneMain), s.Shadow(t.ShadowPane), s.Overflow(s.Clip)).Children(func() {
 				ui.Row().Style(s.Height(54), s.NoShrink(true), s.Padding(0, 18, 0, 20), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
@@ -297,6 +297,7 @@ func (a *App) settingsAppearance(t design.Tokens) {
 			})
 		})
 
+		a.sceneSettings(t, ap)
 		settingsCard(t, func() {
 			settingChoice(t, "界面字号缩放", "高分屏或小笔记本都能调到舒服的视距", []string{"紧凑", "标准", "舒展"}, intFontScale(ap.FontScale), func(i int) {
 				next := a.appearance.Peek()
