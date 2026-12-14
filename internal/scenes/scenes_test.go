@@ -31,6 +31,9 @@ func TestAllScenePacks(t *testing.T) {
 	if _, err := Load("../invalid"); err == nil {
 		t.Fatal("invalid path")
 	}
+	if Name("night-highway") != "" {
+		t.Fatal("Night Highway is not in this catalog")
+	}
 	if Select(Off, time.Now(), true) != "" {
 		t.Fatal("disabled scene")
 	}
@@ -43,6 +46,9 @@ func TestLocalSelection(t *testing.T) {
 			for _, h := range []int{6, 13, 18, 23} {
 				now := at.Add(time.Hour * time.Duration(h))
 				id := Select("", now, dark)
+				if (id == "salt-flat" || id == "planet-scale") && (!dark || (id == "salt-flat" && h != 6) || (id == "planet-scale" && h != 23)) {
+					t.Fatal("rare scene in wrong slot", now, id)
+				}
 				if id == "" || !suited(id, dark) || id != Select("unknown", now.Add(50*time.Minute), dark) || Name(id) == "" {
 					t.Fatal("unstable period", now, id)
 				}
@@ -57,6 +63,12 @@ func TestLocalSelection(t *testing.T) {
 		at = at.AddDate(0, 0, 1)
 	}
 	for _, s := range Catalog {
+		if s.ID == "storm-plains" || s.ID == "volcano-night" {
+			if seen[s.ID] {
+				t.Errorf("flashing scene selected automatically: %s", s.ID)
+			}
+			continue
+		}
 		if !seen[s.ID] {
 			t.Errorf("unreachable %s", s.ID)
 		}

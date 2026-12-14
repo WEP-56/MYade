@@ -60,6 +60,12 @@ var Catalog = []Scene{
 	{"amer-fort", "琥珀堡", night, 0},
 	{"gangaur-ghat", "湖畔石阶", night, 0},
 	{"marine-drive", "滨海大道", night, 0},
+	{"planet-scale", "行星尺度", 0, 0},
+	{"salt-flat", "盐原", 0, 0},
+	// These contain flashes in the upstream animation. Keep them in
+	// the explicit picker, never in the automatic scene pools.
+	{"storm-plains", "风暴平原（含闪电）", 0, 0},
+	{"volcano-night", "火山之夜（含闪电）", 0, 0},
 	{"snow-train", "雪夜列车", 0, 0},
 	{"lantern-lake", "灯影湖", 0, 0},
 	{"kite-festival", "风筝节", 0, 0},
@@ -95,7 +101,7 @@ func suited(id string, dark bool) bool {
 	switch id {
 	case "jal-mahal", "taj-dawn", "jungle-falls", "lake-pichola", "varanasi-ghats", "amer-fort", "gangaur-ghat", "kite-festival":
 		return !dark
-	case "deep-reef", "prism-city", "aurora-fjord", "tokyo-rain", "desert-night", "marine-drive", "earthrise", "saturn-rise":
+	case "deep-reef", "prism-city", "aurora-fjord", "tokyo-rain", "desert-night", "marine-drive", "earthrise", "saturn-rise", "planet-scale", "salt-flat":
 		return dark
 	}
 	return true
@@ -123,11 +129,10 @@ func Select(pref string, now time.Time, dark bool) string {
 			return "snow-train"
 		case period == day && season == winter && !dark:
 			return "kite-festival"
+		case period == dawn && dark:
+			return "salt-flat"
 		case period == night && dark && (now.Hour() >= 22 || now.Hour() < 5):
-			if seed/10%2 == 0 {
-				return "earthrise"
-			}
-			return "saturn-rise"
+			return [...]string{"earthrise", "saturn-rise", "planet-scale"}[seed/10%3]
 		}
 	}
 	var pool, fallback []string

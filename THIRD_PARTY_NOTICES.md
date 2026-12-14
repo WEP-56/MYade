@@ -52,4 +52,6 @@ THE SOFTWARE.
 
 新建会话和首次引导使用 [ascii.rest 场景](https://github.com/bas3line/ascii/tree/5f46144f3071fa83353db60fa50902520ae1eabc/src/pieces)。
 Copyright (c) 2026 bas3line (https://github.com/bas3line)。[完整 MIT 许可](internal/scenes/LICENSE-ascii.rest)随应用内置，可在「关于」中查看。
-24 个场景在构建前由原作采样并压缩，运行时在本地按需读取，不下载素材或执行外部脚本。
+28 个场景在构建前由原作采样并压缩，运行时在本地按需读取，不下载素材或执行外部脚本。
+
+原作：ascii.rest / bas3line。[行星尺度](https://ascii.rest/planet-scale/)借用 PlanetScale 标记，[盐原](https://ascii.rest/salt-flat/)借用 Vercel 标记；[风暴平原](https://ascii.rest/storm-plains/)和[火山之夜](https://ascii.rest/volcano-night/)含闪电，仅可手动选用。商标归对应权利人所有。

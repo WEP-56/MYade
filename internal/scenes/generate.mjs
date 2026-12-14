@@ -7,8 +7,12 @@ import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 
-const names = 'misty-forest alpine-dawn jal-mahal taj-dawn deep-reef jungle-falls kyoto-dusk ocean-sunset cloud-sea lake-pichola prism-city varanasi-ghats aurora-fjord tokyo-rain desert-night night-coast amer-fort gangaur-ghat marine-drive snow-train lantern-lake kite-festival earthrise saturn-rise'.split(' ')
-for (const name of names) {
+const names = 'misty-forest alpine-dawn jal-mahal taj-dawn deep-reef jungle-falls kyoto-dusk ocean-sunset cloud-sea lake-pichola prism-city varanasi-ghats aurora-fjord tokyo-rain desert-night night-coast amer-fort gangaur-ghat marine-drive snow-train lantern-lake kite-festival earthrise saturn-rise planet-scale salt-flat storm-plains volcano-night'.split(' ')
+// With no optional IDs, regenerate the entire catalog. The subset path
+// keeps incremental additions quick and leaves existing assets unchanged.
+const requested = process.argv.slice(3)
+for (const name of requested) assert(names.includes(name), `unknown scene: ${name}`)
+for (const name of requested.length ? requested : names) {
   const {default: scene, meta} = await import(pathToFileURL(resolve(process.argv[2], 'src/pieces', name + '.ts')))
   assert.deepEqual([meta.cols, meta.rows, meta.cell, meta.fps], [200, 100, 1, 15])
   const n = meta.cols * meta.rows
