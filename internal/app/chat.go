@@ -65,8 +65,8 @@ func (a *App) chat(t design.Tokens) {
 
 func (a *App) welcome(t design.Tokens) {
 	body := ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16), s.Overflow(s.Clip))
-	id := scenes.Select(a.appearance.Peek().Scene, time.Now())
-	show := id != "" && sceneBackdrop(body, t, id, false)
+	id := scenes.Select(a.appearance.Peek().Scene, time.Now(), t.IsDark)
+	show := id != "" && sceneBackdrop(body, t, id, false, func() bool { return !a.settingsOpen.Get() })
 	body.Children(func() {
 		if show {
 			ui.Box().Style(s.Height(func() float32 { r := body.Size().Get(); return max(0, sceneWidth(r.Width, r.Height)*.48-22) }))

@@ -27,7 +27,7 @@ func (g *setupGuide) view(t design.Tokens) {
 	a := g.app
 	page := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 	if a.appearance.Peek().Scene != scenes.Off {
-		sceneBackdrop(page, t, scenes.Guide, true)
+		sceneBackdrop(page, t, scenes.Guide, true, func() bool { return g.step.Get() == 0 })
 	}
 	page.Children(func() {
 		ui.Row().DragWindow().OnWindowDoubleClick(a.toggleMaximize).Style(s.Height(titleBarHeight), s.Align(s.Center), s.NoShrink(true), s.PaddingLeft(16)).Children(func() {

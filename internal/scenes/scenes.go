@@ -89,7 +89,18 @@ func periodAt(hour int) int {
 	}
 }
 
-func Select(pref string, now time.Time) string {
+// Backdrops tuned for a lighter page differ from the atmospheric ones
+// suited to a darker page. The shared group keeps every time slot viable.
+func suited(id string, dark bool) bool {
+	switch id {
+	case "jal-mahal", "taj-dawn", "jungle-falls", "lake-pichola", "varanasi-ghats", "amer-fort", "gangaur-ghat", "kite-festival":
+		return !dark
+	case "deep-reef", "prism-city", "aurora-fjord", "tokyo-rain", "desert-night", "marine-drive", "earthrise", "saturn-rise":
+		return dark
+	}
+	return true
+}
+func Select(pref string, now time.Time, dark bool) string {
 	if pref == Off {
 		return ""
 	}
@@ -110,16 +121,16 @@ func Select(pref string, now time.Time) string {
 			return "lantern-lake"
 		case period == night && season == winter:
 			return "snow-train"
-		case period == day && season == winter:
+		case period == day && season == winter && !dark:
 			return "kite-festival"
-		case period == night:
+		case period == night && dark && (now.Hour() >= 22 || now.Hour() < 5):
 			if seed/10%2 == 0 {
 				return "earthrise"
 			}
 			return "saturn-rise"
 		}
 	}
-	var pool []string
+	var pool, fallback []string
 	for _, v := range Catalog {
 		if v.period&period == 0 {
 			continue
@@ -132,8 +143,14 @@ func Select(pref string, now time.Time) string {
 			n += 3
 		}
 		for range n {
-			pool = append(pool, v.ID)
+			fallback = append(fallback, v.ID)
+			if suited(v.ID, dark) {
+				pool = append(pool, v.ID)
+			}
 		}
+	}
+	if len(pool) == 0 {
+		pool = fallback
 	}
 	return pool[int(seed/10)%len(pool)]
 }
