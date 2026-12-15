@@ -39,6 +39,7 @@ type voicePane struct {
 	state             *ui.Signal[*voice.State]
 	held, pending     *ui.Signal[bool]
 	editor            *ui.TextAreaElement
+	popups            int
 	take              *voiceTake
 }
 
@@ -194,10 +195,24 @@ func (a *App) ownsVoice(x *voiceTake) bool {
 		x.edit == a.editMessage.Peek() && x.config == a.currentComposerConfig() && a.voiceAvailable()
 }
 
+// Non-modal composer menus still dispatch window shortcuts. Suspend
+// dictation while any of their temporary layers has the keyboard.
+func (a *App) composerPopup() *ui.Signal[bool] {
+	open := ui.NewSignal(false)
+	ui.Watch(open.Get, func(show, _ bool) {
+		if show {
+			a.voice.popups++
+			a.cancelVoice()
+			ui.OnCleanup(func() { a.voice.popups-- })
+		}
+	})
+	return open
+}
+
 func (a *App) startVoice(card ui.Element) {
 	c, v := ui.Current(), a.voice
 	ed := v.editor
-	if c.ShortcutRepeated() || !a.voiceAvailable() || ed == nil || ed.Composing() || c.FocusTakesText() && !ed.Focused() {
+	if c.ShortcutRepeated() || v.popups > 0 || !a.voiceAvailable() || ed == nil || ed.Composing() || c.FocusTakesText() && !ed.Focused() {
 		return
 	}
 	if v.take != nil {

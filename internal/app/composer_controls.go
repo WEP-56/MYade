@@ -249,7 +249,7 @@ func (a *App) composerToolbar(t design.Tokens) {
 	row := ui.Row().Label("聊天工具栏").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Gap(4), s.Align(s.Center))
 	size := row.Size()
 	row.Children(func() {
-		attachments := ui.MenuBase(ui.NewSignal(false))
+		attachments := ui.MenuBase(a.composerPopup())
 		attachments.Trigger.Style(pickerStyle(t), s.Width(29), s.Padding(0), s.NoShrink(true), s.Justify(s.Center)).Label("添加附件").Tooltip("添加附件 · 也可拖入文件或粘贴图片").Children(func() { treeIcon(icons.Plus, 16) })
 		attachments.Popup(func(panel ui.Element) {
 			panel.Style(menuStyle(t), s.Width(180))
@@ -272,7 +272,7 @@ func (a *App) composerToolbar(t design.Tokens) {
 }
 
 func (a *App) permissionPicker(t design.Tokens, showLabel func() bool) {
-	menu := a.settingsMenu(ui.NewSignal(false))
+	menu := a.settingsMenu(a.composerPopup())
 	menu.Trigger.Style(pickerStyle(t), s.NoShrink(true)).Label("选择权限").Tooltip(func() string {
 		return "权限 · " + choiceName(a.composerPermissions(), string(a.currentComposerConfig().permission))
 	}).Children(func() {

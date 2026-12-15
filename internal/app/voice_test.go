@@ -346,3 +346,21 @@ func TestVoiceReducedMotion(t *testing.T) {
 		t.Fatal("didn't restore")
 	}
 }
+
+func TestVoiceComposerPopups(t *testing.T) {
+	v, f := voiceWindow(t, design.SlateDark)
+	defer v.Close()
+	for _, label := range []string{configPicker, "选择权限", "选择工作区", "添加附件"} {
+		v.click(t, label)
+		v.Key(0, ui.KeyF8)
+		if f.calls != 0 {
+			t.Fatalf("microphone activated over %s", label)
+		}
+		v.Key(0, ui.KeyEscape)
+		v.Frame()
+	}
+	v.Key(0, ui.KeyF8)
+	if f.calls != 1 {
+		t.Fatal("shortcut didn't resume on closing menu")
+	}
+}

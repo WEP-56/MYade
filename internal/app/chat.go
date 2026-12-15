@@ -221,7 +221,7 @@ func (a *App) projectPicker(t design.Tokens, projectID func() string, composer b
 	if !composer {
 		side = ui.SideBottom
 	}
-	open := ui.NewSignal(false)
+	open := a.composerPopup()
 	anchor := ui.ButtonBase().Style(pickerStyle(t), s.MaxWidth(205), s.NoShrink(true)).Label("选择工作区").Tooltip(func() string {
 		if p := a.projectByID(projectID()); p.ID != "" {
 			return p.Path
