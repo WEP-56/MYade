@@ -30,6 +30,7 @@ type uiSnapshot struct {
 	Version                           int
 	OnboardingPending                 bool `json:",omitempty"`
 	Appearance                        design.Appearance
+	Voice                             voicePreferences
 	FloatingPreview, LeftOpen         bool
 	LeftWidth, WorkspaceWidth         float32
 	CanvasBridge, AutoAttachSelection bool
@@ -75,7 +76,7 @@ func (a *App) savedDrafts() map[string]localDraft {
 func (a *App) preferencesSnapshot() *uiSnapshot {
 	ext := a.extensions.Peek()
 	p := &uiSnapshot{
-		Version: 1, Appearance: a.appearance.Peek(), FloatingPreview: a.floatingPreview.Peek(),
+		Version: 1, Voice: a.voice.preferences(), Appearance: a.appearance.Peek(), FloatingPreview: a.floatingPreview.Peek(),
 		LeftOpen: a.leftOpen.Peek(), LeftWidth: a.leftWidth.Peek(), WorkspaceWidth: a.workspaceWidth.Peek(),
 		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection, BuiltInMCP: ext.BuiltInMCP,
 		DesignMCP:      maps.Clone(a.designs.enabled.Peek()),
@@ -112,6 +113,10 @@ func (a *App) watchPreferences(c *ui.Context) {
 	first := true
 	ui.Effect(func() {
 		a.appearance.Get()
+		a.voice.enabled.Get()
+		a.voice.autoSend.Get()
+		a.voice.model.Get()
+		a.voice.shortcut.Get()
 		a.floatingPreview.Get()
 		a.leftOpen.Get()
 		a.leftWidth.Get()
@@ -210,6 +215,7 @@ func (a *App) loadPreferences(file string) error {
 	ap.FontScale = []design.FontScale{design.FontCompact, design.FontNormal, design.FontRelaxed}[intFontScale(ap.FontScale)]
 	ap.MonoFont = []design.MonoFont{design.MonoJetBrains, design.MonoCascadia, design.MonoConsolas}[intMonoFont(ap.MonoFont)]
 	a.appearance.Set(ap)
+	a.voice.load(p.Voice)
 	a.floatingPreview.Set(p.FloatingPreview)
 	a.leftOpen.Set(p.LeftOpen)
 	if p.LeftWidth > 0 {

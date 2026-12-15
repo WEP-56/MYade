@@ -37,6 +37,7 @@ func (a *App) mutateConv(id string, change func(*data.Conversation)) {
 	}
 }
 func (a *App) clearDraft() {
+	a.cancelVoice()
 	a.editMessage.Set("")
 	a.draft.Set("")
 	a.attachments = nil

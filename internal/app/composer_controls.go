@@ -263,6 +263,9 @@ func (a *App) composerToolbar(t design.Tokens) {
 			a.permissionPicker(t, func() bool { return size.Get().Width >= composerPermissionLabelWidth })
 		})
 		ui.Spacer().Style(s.MinWidth(0))
+		ui.Show(a.voice.pending.Get, func() {
+			iconButton(t, BtnGhost, BtnIconSM, icons.Radio, 15, "取消语音转写", "正在转写 · 点击或按 Esc 取消", a.cancelVoice)
+		})
 		ui.Show(func() bool { return size.Get().Width >= composerRingWidth }, func() { a.contextMeter(t) })
 		a.composerSend(t)
 	})

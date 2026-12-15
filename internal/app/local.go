@@ -173,6 +173,9 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.closed = true
+	if a.voice.engine != nil {
+		a.voice.engine.Close()
+	}
 	if a.phone.link != nil {
 		a.phone.link.Close()
 	}

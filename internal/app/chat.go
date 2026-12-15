@@ -78,14 +78,15 @@ func (a *App) welcome(t design.Tokens) {
 	})
 }
 func (a *App) composer(t design.Tokens) {
+	motion := a.voice.motion()
 	ui.Column().Style(s.Width(s.Fill), s.MaxWidth(700), s.MarginX(s.AutoMargin), s.Padding(0, 16, 22), s.NoShrink(true)).Children(func() {
 		ui.Show(func() bool { return a.activeConv.Get() == "" }, func() {
-			ui.Row().Style(s.MarginX(10), s.MarginBottom(4), s.Padding(4, 9), s.MinHeight(36), s.Align(s.Center), s.Gap(8), s.Background(t.Sunken), s.Radius(design.RadiusControl)).Children(func() {
+			ui.Row().Disabled(a.voice.held).DimDisabled(false).Style(s.Opacity(motion.content), s.MarginX(10), s.MarginBottom(4), s.Padding(4, 9), s.MinHeight(36), s.Align(s.Center), s.Gap(8), s.Background(t.Sunken), s.Radius(design.RadiusControl)).Children(func() {
 				a.workspacePicker(t)
 				ui.Text(func() string { return a.projectByID(a.draftProject.Get()).Path }).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0), s.Grow(1))
 			})
 		})
-		a.attachmentTarget(ui.Column(), t).Style(s.Width(s.Fill), s.Padding(11, 12, 9), s.Gap(8), s.Radius(design.RadiusPane), s.Background(t.Surface), s.Shadow(t.ShadowCardHover)).Children(func() {
+		a.composerCard(t, motion, func() {
 			ui.Show(func() bool { c := a.activeConversation(); return c != nil && c.Archived }, func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Text("此会话已归档。恢复后可继续记录内容。").Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.Grow(1), s.MinWidth(0))
@@ -145,7 +146,30 @@ func (a *App) composer(t design.Tokens) {
 				mentionKey, observeCaret := a.mentionSuggestions(t, func() *ui.TextAreaElement { return editor })
 				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
 				editor.ObserveInput(observeCaret)
+				a.voice.editor = editor
+				ui.Watch(editor.Composing, func(active, _ bool) {
+					if x := a.voice.take; x != nil && x.editor == editor {
+						x.send = false
+						if !active && a.voice.pending.Peek() {
+							// Wait for the subsequent text-commit event to land.
+							a.post(func() {
+								if !a.closed && a.voice.take == x {
+									a.refreshVoice()
+								}
+							})
+						}
+					}
+				})
+				ui.OnCleanup(func() {
+					if a.voice.editor == editor {
+						a.voice.editor = nil
+						a.cancelVoice()
+					}
+				})
 				editor.Placeholder(func() string {
+					if a.voice.pending.Get() {
+						return "正在本地转写… 按 Esc 取消"
+					}
 					if a.composerUnavailable() {
 						return "可以先写草稿…"
 					}

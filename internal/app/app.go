@@ -35,6 +35,7 @@ type App struct {
 	win               *mygo.Window
 	desktop           *desktopState
 	phone             *phonePane
+	voice             *voicePane
 	host              conversationHost
 	post              func(func())
 	handoffs          map[string]composerConfig
@@ -204,6 +205,7 @@ func New() *App {
 		edits:       make(map[string]*messageEdit),
 	}
 	a.phone = newPhonePane()
+	a.voice = newVoicePane()
 	a.onboarding = ui.NewSignal[*setupGuide](nil)
 	a.discoverSetup = discoverWorkspaces
 	a.designs = newDesignSession(a)

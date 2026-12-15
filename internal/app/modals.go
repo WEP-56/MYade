@@ -97,8 +97,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 						ui.Text("把 MYade 捏成你最顺手的样子").Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
 					})
 					ui.DynamicOn(a.settingsTab.Get, func(selected string) {
-						for _, id := range []string{"appearance", "desktop", "connections", "agents", "archive", "shortcuts", "about"} {
-							if id == "desktop" && a.desktop == nil {
+						for _, id := range []string{"appearance", "desktop", "voice", "connections", "agents", "archive", "shortcuts", "about"} {
+							if id == "desktop" && a.desktop == nil || id == "voice" && !a.supportsVoice() {
 								continue
 							}
 							tab := id
@@ -142,6 +142,8 @@ func (a *App) settingsDialog(t design.Tokens) {
 						switch tab {
 						case "desktop":
 							a.settingsDesktop(t)
+						case "voice":
+							a.settingsVoice(t)
 						case "connections":
 							a.settingsPhone(t)
 						case "agents":
@@ -166,6 +168,8 @@ func settingsTabIcon(id string) *ui.SVG {
 	switch id {
 	case "desktop":
 		return icons.Monitor
+	case "voice":
+		return icons.Radio
 	case "connections":
 		return icons.Smartphone
 	case "agents":
@@ -185,6 +189,8 @@ func settingsTabLabel(id string) string {
 	switch id {
 	case "desktop":
 		return "启动与托盘"
+	case "voice":
+		return "语音输入"
 	case "connections":
 		return "连接"
 	case "agents":
@@ -394,6 +400,9 @@ func (a *App) settingsAgents(t design.Tokens) {
 func (a *App) settingsShortcuts(t design.Tokens) {
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		ui.Text("快捷键").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		if a.supportsVoice() && a.voice.enabled.Peek() {
+			ui.Row().Style(s.Justify(s.SpaceBetween), s.Padding(8, 4)).Children(func() { ui.Text("按住说话").Style(s.FontSize(12)); keycap(t, a.voice.shortcut.Peek().String()) })
+		}
 		for _, row := range []struct{ keys, label string }{{"Ctrl K", "搜索项目、对话或 Agent"}, {"Ctrl N", "新建对话"}, {"Ctrl .", "收起 / 展开工作区"}, {"Ctrl ,", "打开设置"}, {"Enter", "发送消息"}, {"Esc", "关闭弹窗"}} {
 			row := row
 			ui.Row().Style(s.Justify(s.SpaceBetween), s.Padding(8, 4)).Children(func() { ui.Text(row.label).Style(s.FontSize(12)); keycap(t, row.keys) })
