@@ -55,3 +55,7 @@ Copyright (c) 2026 bas3line (https://github.com/bas3line)。[完整 MIT 许可](
 28 个场景在构建前由原作采样并压缩，运行时在本地按需读取，不下载素材或执行外部脚本。
 
 原作：ascii.rest / bas3line。[行星尺度](https://ascii.rest/planet-scale/)借用 PlanetScale 标记，[盐原](https://ascii.rest/salt-flat/)借用 Vercel 标记；[风暴平原](https://ascii.rest/storm-plains/)和[火山之夜](https://ascii.rest/volcano-night/)含闪电，仅可手动选用。商标归对应权利人所有。
+
+## Windows 本地听写
+
+Windows x64 版附带了从 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6) 源码构建的 CPU 转写程序（[MIT 许可](resources/windows-amd64/voice-licenses/whisper.cpp-LICENSE.txt)）。[OpenAI Whisper](https://github.com/openai/whisper) 多语言权重采用 [MIT 许可](resources/windows-amd64/voice-licenses/OpenAI-Whisper-LICENSE.txt)，由用户主动从 [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) 下载量化版本，安装包不含权重。安装目录的 `voice-licenses` 包含两项许可。

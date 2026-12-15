@@ -100,7 +100,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           # The Chinese UI interaction suite needs real CJK glyph metrics.
-          sudo apt-get install -y --no-install-recommends nsis fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends nsis fonts-noto-cjk cmake g++-mingw-w64-x86-64-posix
+          bash scripts/build-voice-windows.sh
           fc-list ':lang=zh' family | grep -F 'Noto Sans CJK' >/dev/null
           go mod download
           go mod verify
@@ -114,6 +115,10 @@ jobs:
           grep -F 'vcs.modified=false' <<< "$meta"
           file "$out/MYade.exe" | grep -E "PE32[+] executable.*GUI.*x86-64"
           test -s "$out/ghostty-vt.dll"
+          test -s "$out/myade-voice.exe"
+          test -s "$out/myade-voice-avx2.exe"
+          test -s "$out/voice-licenses/whisper.cpp-LICENSE.txt"
+          test -s "$out/voice-licenses/OpenAI-Whisper-LICENSE.txt"
           test -s "$out/myade-setup-$VERSION-amd64.exe"
           cp "$out/myade-setup-$VERSION-amd64.exe" "MYade-$VERSION-Windows-x64-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
