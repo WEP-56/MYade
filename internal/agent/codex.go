@@ -93,7 +93,7 @@ func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
 		}
 	}()
 	s.rpc.start(s.handle)
-	init := map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.1.0"}}
+	init := map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.2.0"}}
 	if c.consult {
 		init["capabilities"] = map[string]bool{"experimentalApi": true} // empty environment selection
 	}
