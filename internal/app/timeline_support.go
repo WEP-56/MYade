@@ -84,7 +84,7 @@ func timelineWork(t design.Tokens, row *ui.Store[timelineRow], target func() str
 		ui.Show(open.Get, func() {
 			ui.Column().Style(s.MarginLeft(10), s.PaddingLeft(9), s.BorderWidth(0, 0, 0, 1), s.BorderColor(t.SurfaceHover), s.Gap(4)).Children(func() {
 				ui.ForStore(func() []data.TimelineEntry { return row.Get().entries }, func(e data.TimelineEntry) string { return e.ID }, func(e *ui.Store[data.TimelineEntry]) {
-					expanded := ui.NewSignal(len(row.Peek().entries) == 1 || target() == e.Peek().ID)
+					expanded := ui.NewSignal(len(row.Peek().entries) == 1 || ui.Untrack(target) == e.Peek().ID)
 					ui.Watch(func() bool { return target() == e.Get().ID }, func(next, _ bool) {
 						if next {
 							expanded.Set(true)
@@ -99,7 +99,7 @@ func timelineWork(t design.Tokens, row *ui.Store[timelineRow], target func() str
 							return verb + workTitle(e.Get())
 						}).OnClick(func() { expanded.Set(!expanded.Peek()) }).Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Radius(5), s.Hover(s.Background(t.SurfaceHover))).Children(func() {
 							ui.Show(func() bool {
-								return e.Get().ActivityStatus == "failed" || e.Get().ActivityStatus == "incomplete" || e.Get().ActivityStatus == "cancelled"
+								return workFailed(e.Get().ActivityStatus)
 							}, func() {
 								ui.Icon(icons.AlertCircle).Style(s.Width(13), s.Height(13), s.TextColor(t.StatusDanger))
 							}, func() {

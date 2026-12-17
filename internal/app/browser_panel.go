@@ -12,9 +12,9 @@ import (
 )
 
 func (a *App) browserTab(t design.Tokens, p *panelProjectState) {
-	project := a.panelProject()
 	p.browser.openTab = func(url string) {
-		if a.panelProject() != project || project.dockPanel(project.activeTab.Peek()) != p || dockKind(project.activeTab.Peek()) != "browser" {
+		project := a.panelProject()
+		if project.dockPanel(project.activeTab.Peek()) != p || dockKind(project.activeTab.Peek()) != "browser" {
 			return
 		}
 		target := project.dockPanel(a.newDockInstance("browser"))
