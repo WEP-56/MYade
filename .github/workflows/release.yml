@@ -101,7 +101,15 @@ jobs:
           sudo apt-get update -qq
           # The Chinese UI interaction suite needs real CJK glyph metrics.
           sudo apt-get install -y --no-install-recommends nsis fonts-noto-cjk cmake g++-mingw-w64-x86-64-posix
-          bash scripts/build-voice-windows.sh
+          # Noble's MinGW 11 lacks the thread throttling declarations used by ggml.
+          # Both Win32 structures have the same three ULONG fields.
+          voice_flags=""
+          if ! echo '#include <windows.h>' | x86_64-w64-mingw32-gcc-posix -E -dM - | grep 'define THREAD_POWER_THROTTLING_CURRENT_VERSION ' >/dev/null; then
+            voice_flags="-DTHREAD_POWER_THROTTLING_STATE=PROCESS_POWER_THROTTLING_STATE"
+            voice_flags+=" -DTHREAD_POWER_THROTTLING_CURRENT_VERSION=1"
+            voice_flags+=" -DTHREAD_POWER_THROTTLING_EXECUTION_SPEED=1"
+          fi
+          CFLAGS="$voice_flags" bash scripts/build-voice-windows.sh
           fc-list ':lang=zh' family | grep -F 'Noto Sans CJK' >/dev/null
           go mod download
           go mod verify
