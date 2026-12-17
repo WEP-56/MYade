@@ -132,6 +132,13 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 		}
 		return nil
 	}, nil)
+	fold := ui.NewMemoFunc(func() turnFold {
+		return projectTurnFold(m.Get().Turn)
+	}, nil)
+	details := ui.NewSignal(false)
+	visibleRows := ui.NewMemoFunc(func() []timelineRow {
+		return foldedTimelineRows(rows.Get(), fold.Get(), details.Get())
+	}, nil)
 	// The anchor uses canonical entry IDs, even when its row isn't mounted yet.
 	type location struct {
 		row, entry string
@@ -148,6 +155,9 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 	jump := func(entry string) {
 		for _, row := range rows.Peek() {
 			if slices.ContainsFunc(row.entries, func(e data.TimelineEntry) bool { return e.ID == entry }) {
+				if f := fold.Peek(); f.available && f.hidden[row.id] {
+					details.Set(true)
+				}
 				target.Set(location{row.id, entry, target.Peek().visit + 1})
 				if reset != nil {
 					reset()
@@ -186,7 +196,11 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 				ui.Show(func() bool { return m.Get().RetryOf != "" }, func() { ui.Text("重试").Style(s.FontSize(11), s.TextColor(t.TextMuted)) })
 			})
 		})
-		ui.ForStore(rows.Get, func(row timelineRow) string { return row.id }, func(row *ui.Store[timelineRow]) {
+		ui.ForStore(visibleRows.Get, func(row timelineRow) string { return row.id }, func(row *ui.Store[timelineRow]) {
+			if len(row.Peek().entries) == 0 {
+				timelineFoldButton(t, func() int { return m.Get().Turn.ElapsedSeconds }, details)
+				return
+			}
 			first := row.Peek().entries[0]
 			if isWork(first) {
 				timelineWork(t, row, func() string {
@@ -215,7 +229,7 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 			})
 			trackAnchor(el, first.ID)
 		})
-		ui.Show(func() bool { return m.Get().Turn.State == data.TurnRunning }, func() { a.timelinePhase(t, m) }, func() { a.timelineEnd(t, m) })
+		ui.Show(func() bool { return m.Get().Turn.State == data.TurnRunning }, func() { a.timelinePhase(t, m) }, func() { a.timelineEnd(t, m, func() bool { return fold.Get().available }) })
 	})
 }
 
@@ -493,7 +507,7 @@ func turnStatus(turn *data.Turn) string {
 		return "已停止"
 	case data.TurnFailed:
 		return "未完成"
-	default:
+	case data.TurnDone:
 		if turn.ElapsedSeconds >= 60 {
 			return fmt.Sprintf("用时 %d 分 %d 秒", turn.ElapsedSeconds/60, turn.ElapsedSeconds%60)
 		}
@@ -501,5 +515,7 @@ func turnStatus(turn *data.Turn) string {
 			return fmt.Sprintf("用时 %d 秒", turn.ElapsedSeconds)
 		}
 		return "已完成"
+	default:
+		return "完成状态未知"
 	}
 }

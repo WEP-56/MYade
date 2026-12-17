@@ -236,7 +236,7 @@ func (a *App) replyText(t design.Tokens, text func() string, done func() bool) {
 	})
 }
 
-func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message]) {
+func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message], hasFold func() bool) {
 	turn := m.Peek().Turn
 	if turn == nil {
 		return
@@ -256,12 +256,14 @@ func (a *App) timelineEnd(t design.Tokens, m *ui.Store[data.Message]) {
 		if text := finalReply(turn); text != "" {
 			copyButton = copyTimeline(t, "复制 Agent 正文", func() string { return text }).Style(s.NoShrink(true))
 		}
-		if turn.State == data.TurnDone {
-			treeIcon(icons.CheckCircle2, 13)
-		} else {
-			treeIcon(icons.AlertCircle, 13)
-		}
-		ui.Text(title).Style(s.FontSize(11), s.TextColor(color), s.SingleLine(true), s.NoShrink(true))
+		ui.Show(func() bool { return !hasFold() }, func() {
+			if turn.State == data.TurnDone {
+				treeIcon(icons.CheckCircle2, 13)
+			} else {
+				treeIcon(icons.AlertCircle, 13)
+			}
+			ui.Text(title).Style(s.FontSize(11), s.TextColor(color), s.SingleLine(true), s.NoShrink(true))
+		})
 		if duration > 0 && turn.State != data.TurnDone {
 			ui.Text(fmt.Sprintf("· %d:%02d", duration/60, duration%60)).Style(s.FontSize(10), s.TextColor(t.TextMuted))
 		}

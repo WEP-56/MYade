@@ -51,6 +51,11 @@ func TestTimelinePreviewFlow(t *testing.T) {
 		}
 	}
 	frame()
+	visible("展开本轮过程：用时 1 分 24 秒", true)
+	visible("下一步可以演练审批、询问和工作途中调整方向。", true)
+	visible("展开活动：读取文件 · 运行命令", false)
+	visible("我先检查了现有布局", false)
+	click("展开本轮过程：用时 1 分 24 秒")
 	visible("展开活动：读取文件 · 运行命令", true)
 	visible("查看布局、主题和现有组件的组织方式。", false)
 	visible("我先检查了现有布局", true)
@@ -66,6 +71,7 @@ func TestTimelinePreviewFlow(t *testing.T) {
 	} else {
 		t.Fatal("assistant prose is not mounted")
 	}
+	click("收起本轮过程：用时 1 分 24 秒")
 	click("跳转到 读取界面结构")
 	visible("查看布局、主题和现有组件的组织方式。", true)
 	capture("timeline-expanded")
