@@ -77,10 +77,18 @@ func TestFileTreeOpeningModes(t *testing.T) {
 	}
 	menu(rel)
 	v.click(t, "在 MYade 中预览")
+	first := p
+	p = first.dockPanel(first.activeTab.Peek())
+	if p == first || first.selected.Peek() != "other.txt" || first.document.Peek() == nil {
+		t.Fatal("opening a new preview must preserve other.txt in its own tab")
+	}
 	wait(func() bool { return p.document.Peek() != nil })
 	if p.selected.Peek() != rel || p.document.Peek().Text != "preview "+filepath.Base(full) {
 		t.Fatalf("wrong preview target: %q", p.selected.Peek())
 	}
+	a.openWorkspaceTab("files")
+	v.Advance(300 * time.Millisecond)
+	wait(func() bool { return v.HasText(filepath.Base(full)) })
 	openErr = errors.New("unavailable")
 	menu(rel)
 	v.click(t, "用系统默认应用打开")
