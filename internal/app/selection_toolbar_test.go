@@ -76,7 +76,7 @@ func TestSelectionToolbarDismiss(t *testing.T) {
 	ap := a.appearance.Peek()
 	ap.Theme = design.SlateDark
 	a.appearance.Set(ap)
-	v := ui.NewTester(a.View, 960, 820)
+	v := ui.NewTester(a.View, 960, 940)
 	defer v.Close()
 	frame := func() { v.Advance(220 * time.Millisecond) }
 	visible := func(want bool) ui.Rect {
@@ -135,6 +135,10 @@ func TestSelectionToolbarScroll(t *testing.T) {
 	frame := func() { v.Advance(220 * time.Millisecond) }
 	frame()
 	openPreviewTurnProcess(t, v)
+	if err := v.Click("跳到最新消息"); err != nil {
+		t.Fatal(err)
+	}
+	frame()
 	r, _ := v.Find(last)
 	at := ui.Point{X: r.X + 10, Y: r.Y + 10}
 	v.Drag(at, ui.Point{X: r.X + 110, Y: at.Y})
