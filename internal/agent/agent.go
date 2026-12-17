@@ -54,6 +54,7 @@ type Activity struct {
 	EditPaths               []string // Hints only: intersect with local changes, never open these paths.
 	ID, Kind, Title, Status string
 	Detail                  string
+	Input, Output           string
 }
 type Usage struct {
 	ContextUsed, ContextWindow, Total int64

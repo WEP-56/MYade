@@ -266,7 +266,7 @@ func piText(blocks []piBlock) string {
 }
 
 func (e piEvent) activity() *Activity {
-	a := &Activity{ID: e.ToolCallID, Kind: "command", Status: "running", Title: e.ToolName}
+	a := &Activity{ID: e.ToolCallID, Kind: "tool", Status: "running", Title: e.ToolName}
 	// Extension tools may use structured fields with the same names.
 	var args struct{ Path, Command, Pattern, Query string }
 	_ = json.Unmarshal(e.Args, &args)
@@ -283,20 +283,22 @@ func (e piEvent) activity() *Activity {
 			a.EditPaths = []string{args.Path}
 		}
 	case "bash":
+		a.Kind = "command"
 		arg = args.Command
 	}
 	if arg != "" {
+		a.Input = arg
 		a.Title += " · " + diagnostic(arg)
 	}
 	if e.Type == "tool_execution_update" {
-		a.Detail = diagnostic(piText(e.PartialResult.Content))
+		a.Output = piText(e.PartialResult.Content)
 	}
 	if e.Type == "tool_execution_end" {
 		a.Status = "completed"
 		if e.IsError {
 			a.Status = "failed"
 		}
-		a.Detail = diagnostic(piText(e.Result.Content))
+		a.Output = piText(e.Result.Content)
 	}
 	return a
 }

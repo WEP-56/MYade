@@ -415,9 +415,24 @@ func (a *App) dispatchLive(c *data.Conversation, m *data.Message, cwd string, ke
 						}
 						if work.Title != "" {
 							entry.Title = work.Title
+							if entry.Activity != data.ActivityPlan && entry.Activity != data.ActivityThought {
+								entry.Title = strings.Join(strings.Fields(agent.ToolPreview(work.Title)), " ")
+								if title := []rune(entry.Title); len(title) > 180 {
+									entry.Title = string(title[:180]) + "…"
+								}
+							}
 						}
 						if work.Detail != "" {
 							entry.Text = work.Detail
+							if entry.Activity != data.ActivityPlan && entry.Activity != data.ActivityThought {
+								entry.Text = agent.ToolPreview(work.Detail)
+							}
+						}
+						if work.Input != "" {
+							entry.ToolInput = agent.ToolPreview(work.Input)
+						}
+						if work.Output != "" {
+							entry.ToolOutput = agent.ToolPreview(work.Output)
 						}
 						if work.Status != "" {
 							entry.ActivityStatus = work.Status

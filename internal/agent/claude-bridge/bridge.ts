@@ -380,13 +380,24 @@ async function consume({imageLimits, resume, catalog, consult}: Open) {
             const plan = (block.input as { plan?: unknown } | null)?.plan
             if (typeof plan === "string") (t.plans ??= new Map()).set(block.id, plan)
           }
-          write({ method: "tool", params: { id: block.id, name: block.name, status: "running" } })
+          const input = block.input as Record<string, unknown> | null
+          const args = Object.fromEntries(["command", "path", "file_path", "pattern", "query", "url", "description"]
+            .flatMap(key => typeof input?.[key] === "string" ? [[key, (input[key] as string).slice(0, 2500)]] : []))
+          write({ method: "tool", params: { id: block.id, name: block.name, status: "running", args } })
         }
       }
     } else if (message.type === "user" && Array.isArray(message.message.content)) {
       for (const block of message.message.content) {
-        if (block.type !== "tool_result") continue
-        write({ method: "tool", params: { id: block.tool_use_id, status: block.is_error ? "failed" : "completed" } })
+        if (block.type !== "tool_result" || ("isReplay" in message && message.isReplay)) continue
+        let output = ""
+        if (typeof block.content === "string") output = block.content.slice(0, 4000)
+        else if (Array.isArray(block.content)) {
+          for (const part of block.content) {
+            if (output.length >= 4000) break
+            if (part.type === "text") output += (output ? "\n" : "") + part.text.slice(0, 4000 - output.length)
+          }
+        }
+        write({ method: "tool", params: { id: block.tool_use_id, status: block.is_error ? "failed" : "completed", output } })
         if (block.is_error || !block.tool_use_id || !Array.isArray(block.content) || ("isReplay" in message && message.isReplay)) continue
         // One JSONL notification per image, never stringify the whole tool
         // result. Send one extra item for Go's visible overflow indication.

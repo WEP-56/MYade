@@ -379,8 +379,10 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 			t.tools[d.ID] = d.Name
 		}
 		name := t.tools[d.ID]
-		a := &Activity{ID: d.ID, Kind: "command", Status: "running"}
+		a := &Activity{ID: d.ID, Kind: "tool", Status: "running"}
 		switch name {
+		case "bash", "shell":
+			a.Kind = "command"
 		case "read", "list":
 			a.Kind = "read"
 		case "glob", "grep", "websearch", "webfetch":
@@ -398,6 +400,7 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 				a.EditPaths = []string{in.FilePath}
 			}
 			a.Title = name
+			a.Input = toolArgumentPreview(d.Input)
 			for _, v := range []string{in.Command, in.FilePath, in.Pattern, in.Description} {
 				if v != "" {
 					a.Title += " · " + diagnostic(v)
@@ -408,7 +411,8 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 			var progress struct{ Title, Output, Message string }
 			_ = json.Unmarshal(d.Metadata, &progress)
 			a.Title = diagnostic(progress.Title)
-			a.Detail = diagnostic(progress.Message + " " + progress.Output)
+			a.Detail = diagnostic(progress.Message)
+			a.Output = progress.Output
 		case "session.tool.success", "session.tool.failed":
 			a.Status = "completed"
 			var content []string
@@ -421,7 +425,7 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 				a.Status = "failed"
 				content = append(content, d.Error.detail())
 			}
-			a.Detail = diagnostic(strings.Join(content, "\n"))
+			a.Output = strings.Join(content, "\n")
 		}
 		emit(Event{Activity: a})
 		// @opencode/client 2.5.1 SessionToolSuccess.content is text | file.

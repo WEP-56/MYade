@@ -451,6 +451,8 @@ func (s *codexSession) handle(m wire) {
 			Delivery                                             string
 			Questions                                            []codexAsyncQuestion
 			ID, Type, Text, Command, Status, Query, Server, Tool string
+			AggregatedOutput                                     string
+			Arguments                                            json.RawMessage
 			ExitCode                                             *int
 			Changes                                              []struct{ Path string }
 			Error                                                *struct{ Message string }
@@ -626,11 +628,12 @@ func (s *codexSession) handle(m wire) {
 			s.emit(Event{Text: p.Item.Text, Method: m.Method})
 			return
 		}
-		kind, title, detail := "", "", ""
+		kind, title, detail, input, output := "", "", "", "", ""
 		var paths []string
 		switch p.Item.Type {
 		case "commandExecution":
 			kind, title = "command", p.Item.Command
+			input, output = p.Item.Command, p.Item.AggregatedOutput
 			if p.Item.ExitCode != nil && *p.Item.ExitCode != 0 {
 				detail = fmt.Sprintf("退出码 %d", *p.Item.ExitCode)
 			}
@@ -644,6 +647,8 @@ func (s *codexSession) handle(m wire) {
 			kind, title = "search", p.Item.Query
 		case "mcpToolCall", "dynamicToolCall":
 			kind, title = "tool", p.Item.Tool
+			input = toolArgumentPreview(p.Item.Arguments)
+			output = p.Item.codexOutput.toolText(p.Item.Type)
 			if title == "" {
 				title = "调用工具"
 			}
@@ -670,7 +675,7 @@ func (s *codexSession) handle(m wire) {
 				}
 			}
 			s.turnMu.Unlock()
-			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail, EditPaths: paths}, Method: m.Method})
+			s.emit(Event{Activity: &Activity{ID: p.Item.ID, Kind: kind, Title: title, Status: status, Detail: detail, EditPaths: paths, Input: input, Output: output}, Method: m.Method})
 			// The JSONL reader dispatches notifications serially. Do not hold
 			// turnMu across media decoding, file imports or a UI callback.
 			if m.Method == "item/completed" && p.TurnID != "" && !s.consult && p.Item.Error == nil {

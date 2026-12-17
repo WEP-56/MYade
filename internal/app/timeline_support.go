@@ -7,6 +7,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"myade/internal/agent"
 	"myade/internal/data"
 	"myade/internal/design"
 	"myade/internal/icons"
@@ -58,20 +59,45 @@ func timelineWork(t design.Tokens, row *ui.Store[timelineRow], target func() str
 			})
 			ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.SingleLine(true))
 			ui.Text(func() string {
-				n := len(row.Get().entries)
+				n := workCount(row.Get().entries)
 				if n > 1 {
 					return fmt.Sprint(n)
 				}
 				return ""
 			}).Style(s.FontSize(10), s.TextColor(t.TextMuted))
+			ui.Show(func() bool {
+				return slices.ContainsFunc(row.Get().entries, func(e data.TimelineEntry) bool { return workFailed(e.ActivityStatus) })
+			}, func() {
+				ui.Text(func() string {
+					n := 0
+					for _, e := range row.Get().entries {
+						if workFailed(e.ActivityStatus) {
+							n++
+						}
+					}
+					return fmt.Sprintf("%d 项未完成", n)
+				}).Style(s.FontSize(10.5), s.TextColor(t.StatusDanger))
+			})
 			ui.Show(live, func() { ui.Text("进行中").Style(s.FontSize(10.5), s.TextColor(t.Accent)) })
 			ui.Show(open.Get, func() { treeIcon(icons.ChevronDown, 12) }, func() { treeIcon(icons.ChevronRight, 12) })
 		})
 		ui.Show(open.Get, func() {
 			ui.Column().Style(s.MarginLeft(10), s.PaddingLeft(9), s.BorderWidth(0, 0, 0, 1), s.BorderColor(t.SurfaceHover), s.Gap(4)).Children(func() {
 				ui.ForStore(func() []data.TimelineEntry { return row.Get().entries }, func(e data.TimelineEntry) string { return e.ID }, func(e *ui.Store[data.TimelineEntry]) {
+					expanded := ui.NewSignal(len(row.Peek().entries) == 1 || target() == e.Peek().ID)
+					ui.Watch(func() bool { return target() == e.Get().ID }, func(next, _ bool) {
+						if next {
+							expanded.Set(true)
+						}
+					})
 					line := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(3), s.Padding(5, 7), s.Radius(7), s.When(func() bool { return target() == e.Get().ID }, s.Background(t.AccentSoft))).Children(func() {
-						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.ButtonBase().Label(func() string {
+							verb := "展开详情："
+							if expanded.Get() {
+								verb = "收起详情："
+							}
+							return verb + workTitle(e.Get())
+						}).OnClick(func() { expanded.Set(!expanded.Peek()) }).Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Radius(5), s.Hover(s.Background(t.SurfaceHover))).Children(func() {
 							ui.Show(func() bool {
 								return e.Get().ActivityStatus == "failed" || e.Get().ActivityStatus == "incomplete" || e.Get().ActivityStatus == "cancelled"
 							}, func() {
@@ -83,30 +109,92 @@ func timelineWork(t design.Tokens, row *ui.Store[timelineRow], target func() str
 									ui.DynamicOn(func() data.ActivityKind { return e.Get().Activity }, func(kind data.ActivityKind) { treeIcon(activityIcon(kind), 13) })
 								})
 							})
-							ui.Text(func() string {
-								v := e.Get()
-								name := v.Title
-								if name == "" {
-									name = "工具操作"
-								}
-								if workRunning(v.ActivityStatus) {
-									return name + " · 进行中"
-								}
-								if v.ActivityStatus == "failed" || v.ActivityStatus == "incomplete" || v.ActivityStatus == "cancelled" {
-									return name + " · 未完成"
-								}
-								if v.DurationMS > 0 {
-									return fmt.Sprintf("%s · %.1f 秒", name, float64(v.DurationMS)/1000)
-								}
-								return name
-							}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(t.TextPrimary))
+							ui.Text(func() string { return workTitle(e.Get()) }).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextPrimary))
+							ui.Text(func() string { return workStatus(e.Get()) }).Style(s.FontSize(10.5), s.TextColor(t.TextMuted))
+							ui.Show(expanded.Get, func() { treeIcon(icons.ChevronDown, 12) }, func() { treeIcon(icons.ChevronRight, 12) })
 						})
-						ui.Show(func() bool { return e.Get().Text != "" }, func() {
-							ui.Text(func() string { return e.Get().Text }).Selectable().Style(s.MarginLeft(19), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0))
+						ui.Show(expanded.Get, func() {
+							ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.PaddingLeft(19), s.Gap(6)).Children(func() {
+								input := func() string { return workInput(e.Get()) }
+								output := func() string { return e.Get().ToolOutput }
+								detail := func() string { return agent.ToolPreview(e.Get().Text) }
+								workPreviewBlock(t, "输入", input)
+								workPreviewBlock(t, "输出", output)
+								workPreviewBlock(t, "详情", detail)
+								ui.Show(func() bool { return input() == "" && output() == "" && detail() == "" }, func() {
+									ui.Text("此工具未提供可显示的详情").Style(s.FontSize(11), s.TextColor(t.TextMuted))
+								})
+							})
 						})
 					})
 					anchor(line, e.Peek().ID)
 				})
+			})
+		})
+	})
+}
+
+func workFailed(status string) bool {
+	switch status {
+	case "failed", "error", "incomplete", "cancelled", "canceled", "declined", "rejected", "aborted":
+		return true
+	}
+	return false
+}
+
+func workTitle(e data.TimelineEntry) string {
+	name := strings.Join(strings.Fields(agent.ToolPreview(e.Title)), " ")
+	if name == "" {
+		name = activityName(e.Activity)
+	}
+	if name == "" {
+		name = "工具操作"
+	}
+	if r := []rune(name); len(r) > 120 {
+		return string(r[:119]) + "…"
+	}
+	return name
+}
+
+func workStatus(e data.TimelineEntry) string {
+	var status string
+	switch {
+	case workRunning(e.ActivityStatus):
+		status = "进行中"
+	case workFailed(e.ActivityStatus):
+		status = "未完成"
+	case e.ActivityStatus != "":
+		status = "已完成"
+	}
+	if e.DurationMS > 0 {
+		d := fmt.Sprintf("%.1f 秒", float64(e.DurationMS)/1000)
+		if status != "" {
+			return status + " · " + d
+		}
+		return d
+	}
+	return status
+}
+
+func workInput(e data.TimelineEntry) string {
+	if e.ToolInput != "" {
+		return e.ToolInput
+	}
+	if e.Activity == data.ActivityCommand {
+		return agent.ToolPreview(e.Title)
+	}
+	return ""
+}
+
+func workPreviewBlock(t design.Tokens, label string, text func() string) {
+	ui.Show(func() bool { return text() != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(5, 8), s.Gap(3), s.Radius(6), s.Background(t.Sunken)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text(label).Style(s.Grow(1), s.FontSize(11), s.TextColor(t.TextSecondary))
+				copyTimeline(t, "复制"+label, text)
+			})
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.MaxHeight(150), s.Overflow(s.Scroll)).Children(func() {
+				ui.Text(text).Selectable().Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(11.5), s.TextColor(t.TextPrimary))
 			})
 		})
 	})

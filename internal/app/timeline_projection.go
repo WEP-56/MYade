@@ -29,10 +29,33 @@ func timelineRows(entries []data.TimelineEntry) []timelineRow {
 	return rows
 }
 
+func workCount(entries []data.TimelineEntry) int {
+	n := 0
+	for _, e := range entries {
+		if e.Activity != data.ActivityThought {
+			n++
+		}
+	}
+	if n == 0 {
+		return len(entries)
+	}
+	return n
+}
+
 func activitySummary(entries []data.TimelineEntry) string {
 	counts := make(map[data.ActivityKind]int)
 	var kinds []data.ActivityKind
+	hasTools := false
+	for _, e := range entries {
+		if e.Activity != data.ActivityThought {
+			hasTools = true
+			break
+		}
+	}
 	for _, entry := range entries {
+		if hasTools && entry.Activity == data.ActivityThought {
+			continue
+		}
 		kind := entry.Activity
 		// Older turns stored both operations as "image" with distinct titles.
 		if kind == data.ActivityImage && entry.Title == "生成图片" {

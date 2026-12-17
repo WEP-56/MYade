@@ -306,7 +306,7 @@ func (s *claudeSession) handle(m wire) {
 	var p struct {
 		Usage
 		PromptID                     string
-		MIME, Data                   string
+		MIME, Data, Output           string
 		Index                        int
 		ModelUsage                   ModelTokens
 		Recorded                     TurnTokens
@@ -360,7 +360,7 @@ func (s *claudeSession) handle(m wire) {
 		default:
 			kind = "tool"
 		}
-		s.emit(Event{Activity: &Activity{ID: p.ID, Title: p.Name, Kind: kind, Status: p.Status}})
+		s.emit(Event{Activity: &Activity{ID: p.ID, Title: p.Name, Kind: kind, Status: p.Status, Input: toolArgumentPreview(p.Args), Output: ToolPreview(p.Output)}})
 	case "toolImage":
 		s.mu.Lock()
 		active := p.PromptID != "" && p.PromptID == s.steerID

@@ -86,27 +86,28 @@ const (
 // Display text is never a command or a navigation destination. JumpTo is an
 // entry ID within this turn, and request choices carry opaque IDs.
 type TimelineEntry struct {
-	Media          *Attachment `json:",omitempty"` // Output only; never a prompt attachment.
-	Card           *CardDetail `json:",omitempty"`
-	PreviewTarget  string      `json:",omitempty"`
-	StartedAt      time.Time   `json:"-"`
-	DurationMS     int64       `json:",omitempty"`
-	ID             string
-	Kind           EntryKind
-	Title, Text    string
-	Timestamp      string `json:",omitempty"`
-	Activity       ActivityKind
-	ActivityStatus string
-	Request        RequestState
-	Choices        []TimelineChoice // A question without choices accepts a free-text response.
-	FollowUp       string           `json:"-"`
-	FreeText       bool             `json:"-"`
-	MultiSelect    bool             `json:"-"`
-	Secret         bool             `json:"-"`
-	NonBlocking    bool             `json:"-"`
-	Placeholder    string           `json:"-"`
-	Prefill        string           `json:"-"`
-	Multiline      bool             `json:"-"`
-	Answer         string
-	JumpTo         string
+	Media                 *Attachment `json:",omitempty"` // Output only; never a prompt attachment.
+	Card                  *CardDetail `json:",omitempty"`
+	PreviewTarget         string      `json:",omitempty"`
+	StartedAt             time.Time   `json:"-"`
+	DurationMS            int64       `json:",omitempty"`
+	ID                    string
+	Kind                  EntryKind
+	Title, Text           string
+	ToolInput, ToolOutput string `json:"-"`
+	Timestamp             string `json:",omitempty"`
+	Activity              ActivityKind
+	ActivityStatus        string
+	Request               RequestState
+	Choices               []TimelineChoice // A question without choices accepts a free-text response.
+	FollowUp              string           `json:"-"`
+	FreeText              bool             `json:"-"`
+	MultiSelect           bool             `json:"-"`
+	Secret                bool             `json:"-"`
+	NonBlocking           bool             `json:"-"`
+	Placeholder           string           `json:"-"`
+	Prefill               string           `json:"-"`
+	Multiline             bool             `json:"-"`
+	Answer                string
+	JumpTo                string
 }
