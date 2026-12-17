@@ -13,24 +13,30 @@ import (
 	"time"
 )
 
+// Only decode the public failure fields. A response body or headers can
+// contain the request itself and must not enter a status or saved transcript.
 type ocError struct {
 	Type, Message string
 	Status        int
-	Response      struct{ Body string }
 }
 
 func (e ocError) detail() string {
-	message := e.Message
+	// Paseo #13228: prefer a real HTTP error, otherwise retain the provider
+	// discriminator even when there is also a human-readable message.
+	code, message := strings.TrimSpace(e.Type), strings.TrimSpace(e.Message)
+	if e.Status >= 400 && e.Status <= 599 {
+		if message == "" {
+			message = code
+		}
+		code = fmt.Sprintf("HTTP %d", e.Status)
+	}
+	if code == "" || code == message {
+		return diagnostic(message)
+	}
 	if message == "" {
-		message = e.Type
+		return diagnostic(code)
 	}
-	if e.Status > 0 {
-		message = fmt.Sprintf("HTTP %d · %s", e.Status, message)
-	}
-	if e.Response.Body != "" && !strings.Contains(message, e.Response.Body) {
-		message += " · " + e.Response.Body
-	}
-	return diagnostic(message)
+	return diagnostic(code + " · " + message)
 }
 
 type ocTokens struct {
@@ -57,7 +63,7 @@ type ocEvent struct {
 		At                                                 int64
 		Input, Metadata, Model                             json.RawMessage
 		Content                                            []struct{ Type, Text, URI, MIME string }
-		Tokens                                             ocTokens
+		Tokens                                             *ocTokens
 		Form                                               ocForm
 	}
 }
@@ -328,14 +334,11 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		if delta != "" {
 			emit(Event{Text: delta})
 		}
-	case "session.step.failed":
-		t.lastError = d.Error.detail()
-		emit(Event{Status: t.lastError})
 	case "session.retry.scheduled":
 		t.lastError = d.Error.detail()
 		wait := time.Until(time.UnixMilli(d.At)).Seconds()
 		emit(Event{Status: fmt.Sprintf("第 %d 次重试 · %.1f 秒后 · %s", d.Attempt, max(0, wait), t.lastError)})
-	case "session.step.ended":
+	case "session.step.ended", "session.step.failed":
 		// Only the envelope ID identifies a distinct event. Several valid
 		// steps can belong to one assistant message.
 		if e.ID != "" {
@@ -347,6 +350,18 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 			}
 			t.steps[e.ID] = true
 		}
+		if e.Type == "session.step.failed" {
+			// Paseo #13230: filtered/failed steps may still report a fresh
+			// snapshot. Do not estimate missing counts or add to the ledger.
+			if d.Tokens != nil {
+				t.reportContext(*d.Tokens, Event{})
+			}
+			if msg := d.Error.detail(); msg != "" {
+				t.lastError = msg
+				emit(Event{Status: msg})
+			}
+			return false, nil
+		}
 		if d.Finish == "length" {
 			emit(Event{Notice: "已达到模型输出长度上限"})
 		}
@@ -357,14 +372,16 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		// session snapshot, not another call.
 		model := t.stepModels[d.AssistantMessageID]
 		delete(t.stepModels, d.AssistantMessageID)
-		if v := d.Tokens; v.total() > 0 {
+		if v := d.Tokens; v != nil && v.total() > 0 {
 			t.models = t.models.appendCall(model, TurnTokens{Input: v.Input + v.Cache.Read + v.Cache.Write, Output: v.Output + v.Reasoning, Total: v.total(), Split: true})
 		}
-		t.usage.ContextUsed = d.Tokens.total()
-		t.usage.ContextWindow = s.windows[s.catalog.Current.Model]
-		snapshot := t.usage
-		emit(Event{Usage: &snapshot, Recorded: t.models.sum(), ByModel: t.models})
+		if d.Tokens != nil {
+			t.reportContext(*d.Tokens, Event{Recorded: t.models.sum(), ByModel: t.models})
+		}
 	case "session.usage.updated":
+		if d.Tokens == nil {
+			return false, nil
+		}
 		t.usage.Total = d.Tokens.total()
 		snapshot := t.usage
 		emit(Event{Usage: &snapshot})
@@ -467,4 +484,14 @@ func (t *ocTurn) handle(e ocEvent) (bool, error) {
 		return true, errors.New(msg)
 	}
 	return false, nil
+}
+
+// No additional catalog request: the UI can show observed counts even when
+// the model's window limit is unknown. Never mutate an earlier snapshot.
+func (t *ocTurn) reportContext(tokens ocTokens, e Event) {
+	t.usage.ContextUsed = tokens.total()
+	t.usage.ContextWindow = t.s.windows[t.s.catalog.Current.Model]
+	snapshot := t.usage
+	e.Usage = &snapshot
+	t.sink(e)
 }
