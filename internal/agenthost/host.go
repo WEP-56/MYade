@@ -328,21 +328,9 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 		}
 	}
 	if len(r.Attachments) != 0 {
-		// The Agent may have taken time to start. Recheck @ paths after
-		// connection, before handing off the prompt. Never send @ as bytes.
-		for _, f := range r.Attachments {
-			if f.WorkspaceOnly {
-				if f.Image {
-					return errors.New("工作区引用仅支持路径")
-				}
-				if _, err := workspace.ReferenceInfo(r.Cwd, f.Path); err != nil {
-					return err
-				}
-			}
-		}
 		media, ok := s.(agent.ImageSession)
 		native := ok && media.SupportsImages()
-		resolved, images, err := agent.ResolveAttachments(ctx, text, r.Attachments, native)
+		resolved, images, err := resolveTurnFiles(ctx, r.Cwd, text, r.Attachments, native)
 		if err != nil {
 			return err
 		}
@@ -415,6 +403,58 @@ func (h *Host) PrepareResponse(id, approval, option string) func() error {
 		return s.Respond(approval, option)
 	}
 }
+
+// Never send an @ reference as bytes or outside the workspace. Both initial
+// prompts and steers re-check it on the worker after connection negotiation.
+func resolveTurnFiles(ctx context.Context, cwd, text string, files []agent.Attachment, native bool) (string, []agent.PromptImage, error) {
+	for _, f := range files {
+		if f.WorkspaceOnly {
+			if f.Image {
+				return "", nil, errors.New("工作区引用仅支持路径")
+			}
+			if _, err := workspace.ReferenceInfo(cwd, f.Path); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return agent.ResolveAttachments(ctx, text, files, native)
+}
+
+// Bind a steer to this exact turn before opening any files. The second return
+// value tells the UI when an image can only be sent as a local reference.
+func (h *Host) PrepareSteerAttachments(id, text string, files []agent.Attachment) (func() error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entries[id]
+	unavailable := func() error { return errors.New("当前回合无法接收附件，补充消息未发送") }
+	if e == nil || h.closed || e.cancel == nil || e.stopping || e.opening || h.disabled[e.providerID] {
+		return unavailable, false
+	}
+	session, ok := e.session.(agent.SteerInputSession)
+	if !ok {
+		return unavailable, false
+	}
+	send := session.CaptureSteer()
+	media, ok := e.session.(agent.ImageSession)
+	native := ok && media.SupportsImages()
+	refs := !native && slices.ContainsFunc(files, func(f agent.Attachment) bool { return f.Image })
+	files = slices.Clone(files)
+	turn, cwd := e.turnNumber, e.cwd
+	return func() error {
+		resolved, images, err := resolveTurnFiles(context.Background(), cwd, text, files, native)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		valid := !h.closed && h.entries[id] == e && e.turnNumber == turn && e.cancel != nil && !e.opening && !e.stopping && !h.disabled[e.providerID]
+		h.mu.Unlock()
+		if !valid {
+			return unavailable()
+		}
+		return send(resolved, images)
+	}, refs
+}
+
 func (h *Host) PrepareSteer(id, text string) func() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

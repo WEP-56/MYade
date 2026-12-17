@@ -418,6 +418,19 @@ async function consume({imageLimits, resume, catalog, consult}: Open) {
   }
 }
 
+function userInput(uuid: Turn["uuid"], params: Pick<Prompt, "text" | "images">): SDKUserMessage {
+  return {
+    type: "user", uuid, session_id: "", parent_tool_use_id: null,
+    message: { role: "user", content: params.images?.length ? [
+      { type: "text", text: params.text },
+      ...params.images.map(({mimeType, data}) => ({
+        type: "image" as const,
+        source: {type: "base64" as const, media_type: mimeType, data},
+      })),
+    ] : params.text },
+  }
+}
+
 let previous: Pick<Prompt, "model" | "effort"> | undefined
 async function prompt(id: number, params: Prompt) {
   if (turn) return fail(id, "Claude Code 正忙")
@@ -431,16 +444,7 @@ async function prompt(id: number, params: Prompt) {
     previous = { model: params.model, effort: params.effort }
     if (t.cancelled) return finish(t)
     t.sent = true
-    input.write({
-      type: "user", uuid: t.uuid, session_id: "", parent_tool_use_id: null,
-      message: { role: "user", content: params.images?.length ? [
-        { type: "text", text: params.text },
-        ...params.images.map(({mimeType, data}) => ({
-          type: "image" as const,
-          source: {type: "base64" as const, media_type: mimeType, data},
-        })),
-      ] : params.text },
-    } satisfies SDKUserMessage)
+    input.write(userInput(t.uuid, params))
     write({ method: "steerReady", params: { id: t.uuid } })
   } catch (error) {
     // A partial settings change would make the next turn's defaults ambiguous.
@@ -471,10 +475,7 @@ async function dispatch(line: string) {
       const t = turn
       if (!t?.sent || t.cancelled || t.uuid !== params.turn) return fail(id, "当前回合已结束，补充消息未发送")
       const uuid = randomUUID()
-      input.write({
-        type: "user", uuid, priority: "next", session_id: "", parent_tool_use_id: null,
-        message: { role: "user", content: params.text },
-      } satisfies SDKUserMessage)
+      input.write({ ...userInput(uuid, params), priority: "next" } satisfies SDKUserMessage)
       t.steers ??= new Set()
       t.steers.add(uuid)
       write({ id, result: {} })

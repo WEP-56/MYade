@@ -77,7 +77,7 @@ func (a *App) applyDisabledAgents(disabled map[string]bool) {
 		}
 		delete(a.catalogs, c.ID)
 		// Re-enabling must not rearm a previously queued send.
-		if q := a.queued[c.ID]; q != nil {
+		if q := a.queued[c.ID]; q != nil && !q.sending {
 			a.queued[c.ID] = &queuedPrompt{localDraft: q.localDraft}
 		}
 	}

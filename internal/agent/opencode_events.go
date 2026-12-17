@@ -146,6 +146,17 @@ func (s *ocSession) PromptWithSettings(ctx context.Context, text string, cfg Set
 
 func (*ocSession) SupportsImages() bool { return true }
 
+func addOCImages(body map[string]any, images []PromptImage) {
+	if len(images) > 0 {
+		// OpenCode 2.5 PromptInput.FileAttachment accepts inline data: URIs.
+		files := make([]map[string]string, 0, len(images))
+		for _, img := range images {
+			files = append(files, map[string]string{"uri": img.dataURI()})
+		}
+		body["files"] = files
+	}
+}
+
 func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Settings, images []PromptImage, sink Sink) error {
 	s.serial.Lock()
 	defer s.serial.Unlock()
@@ -179,14 +190,7 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 		path = s.path + "/command"
 		body["name"], body["text"] = cmd.Name, args
 	}
-	if len(images) > 0 {
-		// OpenCode 2.5 PromptInput.FileAttachment accepts inline data: URIs.
-		files := make([]map[string]string, 0, len(images))
-		for _, img := range images {
-			files = append(files, map[string]string{"uri": img.dataURI()})
-		}
-		body["files"] = files
-	}
+	addOCImages(body, images)
 	anchor, err := s.submitOpenCode(ctx, path, body)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -212,7 +216,10 @@ func (s *ocSession) PromptWithImages(ctx context.Context, text string, cfg Setti
 				req.result <- steerUnavailable()
 				continue
 			}
-			req.result <- s.call(ctx, "POST", s.path+"/prompt", map[string]string{"text": req.text, "delivery": "steer"}, nil)
+			body := map[string]any{"text": req.text, "delivery": "steer"}
+			addOCImages(body, req.images)
+			_, err := s.submitOpenCode(ctx, s.path+"/prompt", body)
+			req.result <- err
 		case <-cancel:
 			cancel = nil
 			stopCtx, done := context.WithTimeout(context.Background(), stopTimeout)

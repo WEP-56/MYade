@@ -46,15 +46,24 @@ func (s *codexSession) requestInput(m wire) {
 }
 
 func (s *codexSession) PrepareSteer(text string) func() error {
+	send := s.CaptureSteer()
+	return func() error { return send(text, nil) }
+}
+
+func (s *codexSession) CaptureSteer() func(string, []PromptImage) error {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turn == nil || s.turn.id == "" {
-		return steerUnavailable
+		return noSteerInput
 	}
 	turnID := s.turn.id
-	return func() error {
+	return func(text string, images []PromptImage) error {
 		ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 		defer cancel()
-		return s.rpc.call(ctx, "turn/steer", map[string]any{"threadId": s.thread, "expectedTurnId": turnID, "input": []map[string]string{{"type": "text", "text": text}}}, nil)
+		input := []map[string]string{{"type": "text", "text": text}}
+		for _, img := range images {
+			input = append(input, map[string]string{"type": "image", "url": img.dataURI()})
+		}
+		return s.rpc.call(ctx, "turn/steer", map[string]any{"threadId": s.thread, "expectedTurnId": turnID, "input": input}, nil)
 	}
 }

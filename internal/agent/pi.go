@@ -376,7 +376,11 @@ func (t *piTurn) run(ctx context.Context) error {
 				continue
 			}
 			ack, cancel := context.WithTimeout(ctx, handshakeTimeout)
-			err := t.call(ack, "steer", map[string]any{"message": req.text}, nil)
+			body := map[string]any{"message": req.text}
+			if len(req.images) > 0 {
+				body["images"] = imageBlocks(req.images)
+			}
+			err := t.call(ack, "steer", body, nil)
 			cancel()
 			req.result <- err
 		}

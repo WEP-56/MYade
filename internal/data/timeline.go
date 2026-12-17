@@ -110,4 +110,5 @@ type TimelineEntry struct {
 	Multiline             bool             `json:"-"`
 	Answer                string
 	JumpTo                string
+	Attachments           []Attachment `json:",omitempty"` // User steer references, never the encoded image bytes.
 }

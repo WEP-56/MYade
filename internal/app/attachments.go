@@ -297,6 +297,14 @@ func (a *App) sweepPictures() {
 			}
 		}
 	}
+	markMessage := func(m data.Message) {
+		mark(m.Attachments)
+		if m.Turn != nil {
+			for _, e := range m.Turn.Entries {
+				mark(e.Attachments)
+			}
+		}
+	}
 	if !a.closed {
 		mark(a.attachments)
 		for _, edit := range a.edits {
@@ -317,12 +325,12 @@ func (a *App) sweepPictures() {
 		}
 		for _, edit := range a.edits {
 			for _, m := range edit.tail {
-				mark(m.Attachments)
+				markMessage(m)
 			}
 		}
 		for _, c := range a.convs {
 			for _, m := range c.Messages {
-				mark(m.Attachments)
+				markMessage(m)
 			}
 		}
 	}
@@ -429,9 +437,7 @@ func (a *App) attachmentTiles(t design.Tokens) {
 				})
 			})
 		})
-		ui.Show(func() bool { return a.host != nil && a.runningTurn() != nil }, func() {
-			ui.Text("含附件的消息可加入待发，不支持立即插话。").Style(s.FontSize(11), s.TextColor(t.TextMuted))
-		})
+
 	})
 }
 func attachmentSize(n int64) string {

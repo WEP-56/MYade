@@ -82,7 +82,7 @@ func TestQueueBackgroundContinuation(t *testing.T) {
 	first.sink(agent.Event{SteerReady: true})
 	v.Frame()
 	v.queue(t, "再验证一下")
-	v.checkDisabled(t, true, "立即插话")
+	v.checkDisabled(t, false, "立即插话")
 	v.Key(0, ui.KeyEnter)
 	v.Frame()
 	if len(v.host.cancels) != 0 || len(v.host.starts) != 1 {

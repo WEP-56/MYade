@@ -35,6 +35,9 @@ func (l *localStore) collectMedia(snapshot *localSnapshot) {
 				continue
 			}
 			for _, entry := range m.Turn.Entries {
+				for _, att := range entry.Attachments {
+					keep[att.Path] = true
+				}
 				a := entry.Media
 				if entry.Kind == data.EntryMedia && a != nil && l.media.Owns(*a) {
 					l.generated[a.Path] = *a

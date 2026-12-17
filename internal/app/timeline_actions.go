@@ -146,10 +146,10 @@ func (a *App) respondPreview(messageID, requestID, answer string) {
 	})
 }
 
-func (a *App) steerPreview(text string) {
-	if m := lastMessage(a.activeConversation()); m != nil && text != "" {
+func (a *App) steerPreview(text string, files []data.Attachment) {
+	if m := lastMessage(a.activeConversation()); m != nil && (text != "" || len(files) > 0) {
 		a.changePreviewTurn(m.ID, func(turn *data.Turn) bool {
-			turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("steer"), Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Request: data.RequestAnswered})
+			turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("steer"), Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Attachments: files, Request: data.RequestAnswered})
 			return true
 		})
 	}

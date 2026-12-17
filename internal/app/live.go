@@ -221,6 +221,7 @@ type conversationHost interface {
 	StartTurn(request agenthost.TurnRequest, sink agent.Sink, finish func(error)) error
 	PrepareResponse(id, request, option string) func() error
 	PrepareSteer(id, text string) func() error
+	PrepareSteerAttachments(id, text string, files []agent.Attachment) (func() error, bool)
 	Cancel(id string)
 	Drop(id string)
 	Close()
@@ -890,18 +891,43 @@ func (a *App) respondIn(id, message, request, option string) {
 
 // Keep the entry at the insertion point even when more output arrives before
 // the acknowledgement. Never take a draft from a different conversation.
-func (a *App) steerLive(c *data.Conversation, draft string) {
+func (a *App) steerLive(c *data.Conversation, q *queuedPrompt) {
 	if !a.agentEnabled(c.AgentID) {
 		return
 	}
+	draft := q.Text
 	text := strings.TrimSpace(draft)
 	m := lastMessage(c)
 	id, message, entry := c.ID, m.ID, a.uid("steer")
-	send := a.host.PrepareSteer(id, text)
+	var send func() error
+	var pathOnly bool
+	if len(q.Files) == 0 {
+		send = a.host.PrepareSteer(id, text)
+	} else {
+		// Disarm an earlier "send after" choice even when validation fails.
+		if q.after {
+			copy := *q
+			copy.after = false
+			q = &copy
+			a.queued[id] = q
+			a.bump(a.convRev)
+		}
+		if _, _, command := agent.ParseCommand(text); command {
+			a.pushToast("命令不支持附件，请先移除附件或改为普通消息", "warn")
+			return
+		}
+		files, ok := a.prepareAttachments(a.projectByID(c.ProjectID).Path, q.Files)
+		if !ok {
+			return
+		}
+		send, pathOnly = a.host.PrepareSteerAttachments(id, text, files)
+	}
+	pending := &queuedPrompt{localDraft: q.localDraft, turn: message, sending: true}
+	a.queued[id] = pending
 	t := *m.Turn
 	t.SendingSteer = entry
 	index := len(t.Entries)
-	t.Entries = append(slices.Clone(t.Entries), data.TimelineEntry{ID: entry, Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Title: "正在发送补充消息…", Request: data.RequestSending})
+	t.Entries = append(slices.Clone(t.Entries), data.TimelineEntry{ID: entry, Kind: data.EntrySteer, Timestamp: nowTime(), Text: text, Attachments: slices.Clone(q.Files), Title: "正在发送补充消息…", Request: data.RequestSending})
 	m.Turn = &t
 	a.bump(a.convRev)
 	post := a.post
@@ -910,6 +936,10 @@ func (a *App) steerLive(c *data.Conversation, draft string) {
 		post(func() {
 			if a.closed {
 				return
+			}
+			if a.queued[id] == pending {
+				delete(a.queued, id)
+				a.savePreferences()
 			}
 			conv := a.convByID(id)
 			if conv == nil {
@@ -931,15 +961,26 @@ func (a *App) steerLive(c *data.Conversation, draft string) {
 			e := &next.Entries[index]
 			if err == nil {
 				e.Request, e.Title = data.RequestAnswered, ""
+				if pathOnly {
+					a.pushToast("当前 Agent 未提供图片输入，已改用本地路径引用", "neutral")
+				}
 			} else {
 				e.Request, e.Title = data.RequestExpired, "补充消息发送失败 · "+err.Error()
 				if _, switching := a.handoffs[id]; lastMessage(conv) == row && !switching {
 					if a.activeConv.Peek() == id && a.draft.Peek() == "" && len(a.attachments) == 0 {
 						a.draft.Set(draft)
+						a.attachments = slices.Clone(q.Files)
+						a.bump(a.attachRev)
 					} else if a.activeConv.Peek() != id && a.drafts[id] == "" && len(a.attachmentDrafts[id]) == 0 {
 						a.drafts[id] = draft
+						if len(q.Files) != 0 {
+							if a.attachmentDrafts == nil {
+								a.attachmentDrafts = map[string][]data.Attachment{}
+							}
+							a.attachmentDrafts[id] = slices.Clone(q.Files)
+						}
 					} else if a.queued[id] == nil {
-						a.queued[id] = &queuedPrompt{localDraft: localDraft{Text: draft}, turn: message}
+						a.queued[id] = &queuedPrompt{localDraft: q.localDraft, turn: message}
 					}
 					a.savePreferences()
 				}

@@ -188,16 +188,25 @@ func (s *claudeSession) NativeID() string {
 }
 
 func (s *claudeSession) PrepareSteer(text string) func() error {
+	send := s.CaptureSteer()
+	return func() error { return send(text, nil) }
+}
+
+func (s *claudeSession) CaptureSteer() func(string, []PromptImage) error {
 	s.mu.Lock()
 	id := s.steerID
 	s.mu.Unlock()
 	if id == "" {
-		return steerUnavailable
+		return noSteerInput
 	}
-	return func() error {
+	return func(text string, images []PromptImage) error {
 		ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 		defer cancel()
-		return s.rpc.call(ctx, "steer", map[string]string{"turn": id, "text": text}, nil)
+		body := map[string]any{"turn": id, "text": text}
+		if len(images) > 0 {
+			body["images"] = images
+		}
+		return s.rpc.call(ctx, "steer", body, nil)
 	}
 }
 

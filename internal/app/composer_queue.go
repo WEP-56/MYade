@@ -15,13 +15,18 @@ import (
 // associate it with a running message and explicitly arm its completion.
 type queuedPrompt struct {
 	localDraft
-	turn  string
-	after bool
+	turn    string
+	after   bool
+	sending bool // keep the parked files until acknowledgement; never auto-send while in flight
 }
 
 func (a *App) pendingPrompt() *queuedPrompt {
 	a.convRev.Get()
-	return a.queued[a.activeConv.Get()]
+	q := a.queued[a.activeConv.Get()]
+	if q != nil && q.sending {
+		return nil
+	}
+	return q
 }
 
 func (a *App) queueDraft(c *data.Conversation) {
@@ -43,7 +48,7 @@ func (a *App) queueDraft(c *data.Conversation) {
 // different set of files) is parked in place of the withdrawn prompt.
 func (a *App) withdrawPrompt(q *queuedPrompt) {
 	c := a.activeConversation()
-	if c == nil || c.Archived || a.edits[c.ID] != nil || q == nil || a.queued[c.ID] != q {
+	if c == nil || c.Archived || a.edits[c.ID] != nil || q == nil || q.sending || a.queued[c.ID] != q {
 		return
 	}
 	delete(a.queued, c.ID)
@@ -62,7 +67,7 @@ func (a *App) withdrawPrompt(q *queuedPrompt) {
 func (a *App) queueTurn(q *queuedPrompt) *data.Turn {
 	c := a.activeConversation()
 	t := runningTurnFor(c)
-	if t == nil || !a.agentEnabled(c.AgentID) || t.Stopping || q == nil || a.queued[c.ID] != q || lastMessage(c).ID != q.turn {
+	if t == nil || !a.agentEnabled(c.AgentID) || t.Stopping || q == nil || q.sending || a.queued[c.ID] != q || lastMessage(c).ID != q.turn {
 		return nil
 	}
 	return t
@@ -73,8 +78,6 @@ func (a *App) queueSteerReason(q *queuedPrompt) string {
 	switch {
 	case t == nil:
 		return "本轮已结束"
-	case len(q.Files) != 0:
-		return "含附件，只能下一轮发送"
 	case t.SendingSteer != "" || a.handoffPending() || (a.host != nil && !t.SteerReady):
 		return "当前 Agent 暂不能插话"
 	}
@@ -86,11 +89,11 @@ func (a *App) steerQueued(q *queuedPrompt) {
 		return
 	}
 	c := a.activeConversation()
-	delete(a.queued, c.ID) // Never fall back to a new turn on a failed steer.
 	if a.host == nil {
-		a.steerPreview(strings.TrimSpace(q.Text))
+		delete(a.queued, c.ID)
+		a.steerPreview(strings.TrimSpace(q.Text), q.Files)
 	} else {
-		a.steerLive(c, q.Text)
+		a.steerLive(c, q)
 	}
 	a.savePreferences()
 }

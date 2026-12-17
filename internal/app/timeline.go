@@ -98,17 +98,7 @@ func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) ui.Ele
 					})
 				}
 			})
-			ui.ForStore(func() []data.Attachment { return m.Get().Attachments }, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
-				if att.Peek().Kind == "image" {
-					ui.ButtonBase().Label("预览附件 "+att.Peek().Label).Style(s.Padding(2), s.Gap(5), s.MinWidth(0), s.Radius(5), s.Hover(s.Background(t.SurfaceHover))).OnClick(func() { a.openInputImage(att.Peek()) }).ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Children(func() {
-						treeIcon(icons.Eye, 13)
-						ui.Text(func() string { return "附件 · " + att.Get().Label }).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextSecondary))
-					})
-					return
-				}
-				ui.Text(func() string { return "附件 · " + att.Get().Label }).Selectable().
-					ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
-			})
+			a.sentAttachments(t, func() []data.Attachment { return m.Get().Attachments })
 		}, func() {
 			ui.Text(func() string { return m.Get().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))
 			ui.Show(func() bool { return m.Get().Content != "" }, func() { copyTimeline(t, "复制消息", func() string { return m.Get().Content }) })
@@ -117,6 +107,20 @@ func (a *App) timelineMessage(t design.Tokens, m *ui.Store[data.Message]) ui.Ele
 			})
 		})
 		ui.Show(func() bool { return m.Get().Turn != nil }, func() { a.timelineTurn(t, m) })
+	})
+}
+
+func (a *App) sentAttachments(t design.Tokens, files func() []data.Attachment) {
+	ui.ForStore(files, func(att data.Attachment) string { return att.ID }, func(att *ui.Store[data.Attachment]) {
+		if att.Peek().Kind == "image" {
+			ui.ButtonBase().Label("预览附件 "+att.Peek().Label).Style(s.Padding(2), s.Gap(5), s.MinWidth(0), s.Radius(5), s.Hover(s.Background(t.SurfaceHover))).OnClick(func() { a.openInputImage(att.Peek()) }).ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Children(func() {
+				treeIcon(icons.Eye, 13)
+				ui.Text(func() string { return "附件 · " + att.Get().Label }).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(t.TextSecondary))
+			})
+			return
+		}
+		ui.Text(func() string { return "附件 · " + att.Get().Label }).Selectable().
+			ContextMenu(func(m *ui.Menu) { a.chatAttachmentMenu(m, att.Get()) }).Style(s.FontSize(12), s.TextColor(t.TextSecondary), s.MinWidth(0))
 	})
 }
 
@@ -227,9 +231,16 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 		return
 	}
 	if kind == data.EntrySteer {
-		messageBubble(t, true, func() { a.sentText(t, text) }, func() {
+		messageBubble(t, true, func() {
+			if first.Text != "" {
+				a.sentText(t, text)
+			}
+			a.sentAttachments(t, func() []data.Attachment { return entry().Attachments })
+		}, func() {
 			ui.Text(func() string { return entry().Timestamp }).Style(s.FontSize(10), s.TextColor(t.TextMuted), s.MarginRight(3))
-			copyTimeline(t, "复制补充消息", text)
+			if first.Text != "" {
+				copyTimeline(t, "复制补充消息", text)
+			}
 		})
 		ui.Show(func() bool { e := entry(); return e.Request == data.RequestSending || e.Request == data.RequestExpired }, func() {
 			ui.Text(func() string { return entry().Title }).Selectable().Style(s.AlignSelf(s.End), s.MaxWidth(s.Percent(90)), s.MinWidth(0), s.FontSize(11), s.TextColor(t.TextSecondary))

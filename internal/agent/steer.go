@@ -5,6 +5,14 @@ import (
 	"sync"
 )
 
+// SteerInputSession captures the provider turn before a worker opens local
+// files. The returned sender must never retarget a later turn.
+type SteerInputSession interface {
+	CaptureSteer() func(string, []PromptImage) error
+}
+
+func noSteerInput(string, []PromptImage) error { return steerUnavailable() }
+
 // Keep the protocol reader and all turn transitions on the prompt worker.
 // A delayed UI write can only reach the inbox captured for that exact turn.
 type steerInbox struct {
@@ -17,6 +25,7 @@ type steerTurn struct {
 }
 type steerRequest struct {
 	text   string
+	images []PromptImage
 	result chan error
 }
 
@@ -40,14 +49,19 @@ func (in *steerInbox) end() {
 }
 
 func (in *steerInbox) PrepareSteer(text string) func() error {
+	send := in.CaptureSteer()
+	return func() error { return send(text, nil) }
+}
+
+func (in *steerInbox) CaptureSteer() func(string, []PromptImage) error {
 	in.steerMu.Lock()
 	t := in.current
 	in.steerMu.Unlock()
 	if t == nil {
-		return steerUnavailable
+		return noSteerInput
 	}
-	return func() error {
-		req := steerRequest{text: text, result: make(chan error, 1)}
+	return func(text string, images []PromptImage) error {
+		req := steerRequest{text: text, images: images, result: make(chan error, 1)}
 		select {
 		case <-t.done:
 			return steerUnavailable()

@@ -397,7 +397,7 @@ func (s *agySession) PromptWithImages(ctx context.Context, text string, cfg Sett
 				return s.finish(m)
 			default:
 			}
-			next, release, err := prompt(req.text, nil)
+			next, release, err := prompt(req.text, req.images)
 			if err != nil {
 				req.result <- err
 				return err
