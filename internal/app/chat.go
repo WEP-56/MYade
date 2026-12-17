@@ -86,6 +86,7 @@ func (a *App) composer(t design.Tokens) {
 				ui.Text(func() string { return a.projectByID(a.draftProject.Get()).Path }).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextMuted), s.MinWidth(0), s.Grow(1))
 			})
 		})
+		a.queueBar(t, motion)
 		a.composerCard(t, motion, func() {
 			ui.Show(func() bool { c := a.activeConversation(); return c != nil && c.Archived }, func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
@@ -138,7 +139,6 @@ func (a *App) composer(t design.Tokens) {
 						})
 					})
 				}
-				a.queueBar(t)
 				a.editBanner(t)
 				a.attachmentTiles(t)
 				var editor *ui.TextAreaElement
@@ -178,9 +178,9 @@ func (a *App) composer(t design.Tokens) {
 					}
 					if a.runningTurn() != nil {
 						if a.pendingPrompt() != nil {
-							return "可继续写草稿，待发消息不会被覆盖…"
+							return "继续写…"
 						}
-						return "按 Enter 加入待发，再选择发送时机…"
+						return "Enter 加入待发…"
 					}
 					if ag := a.agent(a.currentComposerConfig().agent); ag != nil {
 						return "给 " + ag.Name + " 留个话…"

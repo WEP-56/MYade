@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"myade/internal/data"
 	"myade/internal/design"
+	"myade/internal/icons"
 )
 
 // The text and attachments are a parked draft. Only this process can
@@ -140,68 +141,79 @@ func (a *App) settleQueue(c *data.Conversation, row *data.Message) {
 	a.savePreferences()
 }
 
-func (a *App) queueBar(t design.Tokens) {
-	pending := ui.NewMemo(a.pendingPrompt)
+// Float above the editor on its own surface, not inside the voice plate. Its
+// one row stays in layout so wrapped drafts, IME and popovers still fit.
+func (a *App) queueBar(t design.Tokens, motion voiceMotion) {
+	pending := ui.NewMemo(func() *queuedPrompt {
+		if c := a.activeConversation(); c == nil || c.Archived {
+			return nil
+		}
+		return a.pendingPrompt()
+	})
 	ui.Dynamic(func() {
 		q := pending.Get()
 		if q == nil {
 			return
 		}
 		preview := strings.Join(strings.Fields(q.Text), " ")
-		if len(q.Files) > 0 {
-			if preview == "" {
-				preview = q.Files[0].Label
-			}
-			preview = fmt.Sprintf("%d 个附件  %s", len(q.Files), preview)
+		if len(q.Files) != 0 && preview == "" {
+			preview = q.Files[0].Label
 		}
-		row := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4), s.Padding(4, 6), s.Background(t.Sunken), s.Radius(8))
+		active := func() bool { return a.queueTurn(q) != nil }
+		row := ui.Row().Label("待发消息").Disabled(a.voice.held).DimDisabled(false).
+			OnShortcut(0, ui.KeyEscape, func() { a.composerInput.Focus() }).
+			Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Height(38), s.MarginBottom(7),
+				s.Align(s.Center), s.Gap(5), s.Padding(0, 5, 0, 12), s.Radius(design.RadiusPane),
+				s.Background(t.Surface), s.BorderWidth(1), s.BorderColor(t.TextMuted.Alpha(.16)),
+				s.Shadow(t.ShadowCard), s.Opacity(motion.content))
 		size := row.Size()
-		narrow := func() bool { return size.Get().Width < 430 }
-		row.Style(s.Align(s.Center), s.When(narrow, s.Direction(s.Vertical), s.Align(s.Stretch))).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-				ui.Text(func() string {
-					if a.queueTurn(q) == nil {
-						return "未发送 · 请放回输入框确认"
-					}
-					if q.after {
-						return "本轮成功后自动发送"
-					}
-					if why := a.queueSteerReason(q); why != "" {
-						return "待发 · " + why
-					}
-					return "待发 · 请选择发送时机"
-				}).Style(s.FontSize(11), s.TextColor(t.Accent), s.SingleLine(true), s.MinWidth(0))
-				ui.Text(preview).Tooltip(preview).Style(s.FontSize(12), s.TextColor(t.TextPrimary), s.SingleLine(true), s.MinWidth(0))
-			})
-			ui.Row().Style(s.Align(s.Center), s.Justify(s.End), s.NoShrink(true), s.Gap(2)).Children(func() {
-				ui.Show(func() bool { return a.queueTurn(q) != nil }, func() {
-					button(t, BtnGhost, BtnXS, func() { a.steerQueued(q) }, func() {
-						ui.Text("立即插话")
-					}).Label("立即插话").Disabled(func() bool { return a.queueSteerReason(q) != "" }).Tooltip(func() string {
-						if why := a.queueSteerReason(q); why != "" {
-							return why
-						}
-						return "补充到当前回合，不停止任务"
-					}).Style(s.Padding(0, 5), s.Disabled(s.Opacity(.45)))
-					label := "本轮结束后发"
-					if q.after {
-						label = "取消自动发送"
-					}
-					button(t, BtnSoft, BtnXS, func() { a.toggleQueue(q) }, func() {
-						ui.Text(label)
-					}).Label(label).Tooltip("仅在本轮成功后继续；停止或失败时保留待发消息").Style(s.Padding(0, 5))
+		compact := func() bool { return size.Get().Width < 325 }
+		row.Children(func() {
+			ui.Row().Style(s.MinWidth(0), s.Grow(1), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(5), s.TextColor(t.TextSecondary)).Children(func() {
+				if len(q.Files) > 0 {
+					treeIcon(icons.Paperclip, 13)
+					ui.Text(fmt.Sprint(len(q.Files))).Style(s.FontSize(11), s.NoShrink(true))
+				}
+				ui.Show(func() bool { return !active() }, func() {
+					ui.Text("未发送").Style(s.FontSize(11), s.TextColor(t.TextMuted), s.NoShrink(true))
 				})
-				button(t, BtnGhost, BtnXS, func() { a.withdrawPrompt(q) }, func() {
-					ui.Text(func() string {
-						if a.draft.Get() != "" || len(a.attachmentList()) > 0 {
-							return "交换草稿"
-						}
-						return "撤回"
-					})
-				}).Label("撤回到输入框").Tooltip("放回输入框；若已有草稿，两者交换，不合并").Disabled(func() bool {
-					return a.editMessage.Get() != ""
-				}).Style(s.Padding(0, 5), s.Disabled(s.Opacity(.45)))
+				ui.Text(preview).Tooltip(preview).Style(s.FontSize(12.5), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
 			})
+			ui.Show(active, func() {
+				button(t, BtnGhost, BtnXS, func() {
+					a.steerQueued(q)
+					a.composerInput.Focus()
+				}, func() {
+					ui.Show(func() bool { return !compact() }, func() { treeIcon(icons.ArrowUpRight, 13) })
+					ui.Text("插话")
+				}).Label("立即插话").Disabled(func() bool { return a.queueSteerReason(q) != "" }).Tooltip(func() string {
+					if why := a.queueSteerReason(q); why != "" {
+						return why
+					}
+					return "补充到当前回合，不停止任务"
+				}).Style(s.Padding(0, 6), s.Gap(3), s.NoShrink(true), s.TextColor(t.Accent), s.Disabled(s.Opacity(.45)))
+				label, caption, tip, variant := "本轮结束后发", "结束后发", "仅在本轮成功后继续，停止或失败时保留", BtnGhost
+				if q.after {
+					label, caption, tip, variant = "取消自动发送", "取消排队", "取消本轮结束后的自动发送，保留待发内容", BtnSoft
+				}
+				button(t, variant, BtnXS, func() {
+					a.toggleQueue(q)
+					a.composerInput.Focus()
+				}, func() {
+					if q.after {
+						ui.Show(func() bool { return !compact() }, func() { treeIcon(icons.Check, 13) })
+					}
+					ui.Text(caption)
+				}).Label(label).Tooltip(tip).Style(s.Padding(0, 6), s.Gap(3), s.NoShrink(true))
+			})
+			button(t, BtnGhost, BtnIconSM, func() { a.withdrawPrompt(q) }, func() {
+				treeIcon(icons.Undo2, 14)
+			}).Label("撤回到输入框").Tooltip(func() string {
+				if a.draft.Get() != "" || len(a.attachmentList()) > 0 {
+					return "与输入框中的草稿交换"
+				}
+				return "撤回到输入框"
+			}).Disabled(func() bool { return a.editMessage.Get() != "" }).Style(s.NoShrink(true), s.Disabled(s.Opacity(.45)))
 		})
 	})
 }
