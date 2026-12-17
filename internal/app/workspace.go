@@ -2,7 +2,10 @@ package app
 
 import (
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"myade/internal/design"
 	"myade/internal/icons"
@@ -26,6 +29,8 @@ var workspaceTabs = map[string]tabMeta{
 	"git":      {"变更", icons.GitBranch, "查看差异、暂存和提交更改"},
 	"terminal": {"终端", icons.SquareTerminal, "在项目目录中运行命令"},
 	"browser":  {"浏览器", icons.Globe, "预览本地服务和对话中的网页"},
+	"diff":     {"本轮差异", icons.FileText, ""},
+	"liveDiff": {"文件差异", icons.FileText, ""},
 	"design":   {"设计画布", icons.Frame, "新建、导入或编辑 .vetd 设计"},
 	"sketch":   {"会话草图", icons.PenTool, "查看此会话中保留的旧版草图"},
 }
@@ -34,8 +39,39 @@ var workspaceTabOrder = []string{"files", "git", "terminal", "browser", "design"
 
 // A launcher is a real tab. Choosing a tool consumes the active launcher,
 // while a direct jump from another tool leaves its neighbours alone.
+func dockKind(id string) string { kind, _, _ := strings.Cut(id, ":"); return kind }
+func repeatDockTab(kind string) bool {
+	switch kind {
+	case "files", "terminal", "browser", "diff", "liveDiff":
+		return true
+	}
+	return false
+}
+func (p *panelProjectState) dockPanel(id string) *panelProjectState {
+	if child := p.instances[id]; child != nil {
+		return child
+	}
+	return p
+}
+func (a *App) newDockInstance(kind string) string {
+	p := a.panelProject()
+	if kind != "diff" && kind != "liveDiff" && !slices.Contains(p.tabs.Peek(), kind) {
+		a.openWorkspaceTab(kind)
+		return kind
+	}
+	p.nextTab++
+	id := fmt.Sprintf("%s:%d", kind, p.nextTab)
+	if p.instances == nil {
+		p.instances = make(map[string]*panelProjectState)
+	}
+	child := newPanelProjectState(p.root)
+	child.tabID = id
+	p.instances[id] = child
+	a.openWorkspaceTab(id)
+	return id
+}
 func (a *App) openWorkspaceTab(kind string) {
-	if _, ok := workspaceTabs[kind]; !ok {
+	if _, ok := workspaceTabs[dockKind(kind)]; !ok {
 		return
 	}
 	p := a.panelProject()
@@ -69,6 +105,11 @@ func (a *App) closeWorkspaceTab(kind string) {
 	}
 	if kind == "design" && a.designs.project.Peek() == a.activeProjectID() {
 		a.designs.close()
+	}
+	tab := p.dockPanel(kind)
+	if tab != p {
+		tab.closeResources()
+		delete(p.instances, kind)
 	}
 	if kind == "files" {
 		if p.chatImage.Peek() != nil {
@@ -134,7 +175,7 @@ func (a *App) workspaceStrip(t design.Tokens, p *panelProjectState) {
 			})
 		})
 
-		ui.Spacer()
+		a.workspaceTabPicker(t, p)
 		a.addTabButton(t)
 		a.collapseButton(t)
 	})
@@ -143,8 +184,33 @@ func (a *App) workspaceStrip(t design.Tokens, p *panelProjectState) {
 // workspaceTab is one tab: its mark, its name, what waits in it and the
 // button that closes it. The open one is a block fused with the card
 // below; the others sit a little lower.
+func dockTabTitle(p *panelProjectState, id, label string) string {
+	pane := p.dockPanel(id)
+	switch dockKind(id) {
+	case "files":
+		if f := pane.selected.Get(); f != "" {
+			return filepath.Base(f)
+		}
+	case "browser":
+		if u, err := url.Parse(pane.browser.current.Get()); err == nil && u.Host != "" {
+			return u.Host + u.EscapedPath()
+		}
+	case "liveDiff":
+		if f := pane.liveDiff.Get(); f != nil {
+			if f.Staged {
+				return filepath.Base(f.Path) + " · 已暂存"
+			}
+			return filepath.Base(f.Path) + " · 未暂存"
+		}
+	}
+	return label
+}
+
 func (a *App) workspaceTab(t design.Tokens, p *panelProjectState, kind string) {
-	meta := workspaceTabs[kind]
+	meta := workspaceTabs[dockKind(kind)]
+	if _, n, ok := strings.Cut(kind, ":"); ok {
+		meta.Label += " " + n
+	}
 	active := func() bool { return p.activeTab.Get() == kind }
 	compact := func() bool {
 		return !active() && float32(len(p.tabs.Get())*105+100) > a.effectiveWorkspaceWidth()
@@ -173,7 +239,7 @@ func (a *App) workspaceTab(t design.Tokens, p *panelProjectState, kind string) {
 		s.Padding(0, 6, 0, 12), s.Gap(6), s.When(compact, s.Padding(0, 7)),
 		s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
-	).Label(meta.Label).Tooltip(meta.Label).
+	).Label(meta.Label).Tooltip(func() string { return dockTabTitle(p, kind, meta.Label) }).
 		OnClick(func() { p.activeTab.Set(kind) }).
 		OnPointer(func(ev ui.PointerEvent) {
 			// The middle button closes a tab, as in a browser.
@@ -215,7 +281,8 @@ func (a *App) workspaceTab(t design.Tokens, p *panelProjectState, kind string) {
 				}),
 			)
 			ui.Show(func() bool { return !compact() }, func() {
-				ui.Text(meta.Label).Style(
+				ui.Text(func() string { return dockTabTitle(p, kind, meta.Label) }).Style(
+					s.MaxWidth(126), s.SingleLine(true),
 					s.FontSize(12.5),
 					s.FontWeight(func() s.Weight {
 						if active() {
@@ -275,6 +342,23 @@ func (a *App) workspaceTab(t design.Tokens, p *panelProjectState, kind string) {
 	})
 }
 
+func (a *App) workspaceTabPicker(t design.Tokens, p *panelProjectState) {
+	ui.Show(func() bool { return len(p.tabs.Get()) > 2 }, func() {
+		menu := ui.MenuBase(ui.NewSignal(false))
+		menu.Trigger.Label("切换标签页").Tooltip("切换标签页").Style(s.Width(27), s.Height(28), s.MarginBottom(5), s.NoShrink(true), s.Radius(5), s.TextColor(t.TextSecondary), s.Hover(s.Background(t.SurfaceHover)), s.Cursor(s.CursorPointer)).Children(func() { treeIcon(icons.ChevronDown, 14) })
+		menu.Popup(func(panel ui.Element) {
+			panel.Style(menuStyle(t), s.Width(198), s.MaxHeight(380), s.Overflow(s.Scroll))
+			ui.For(p.tabs.Get, func(id string) string { return id }, func(id string) {
+				meta := workspaceTabs[dockKind(id)]
+				if _, n, ok := strings.Cut(id, ":"); ok {
+					meta.Label += " " + n
+				}
+				menuAction(t, menu, meta.Icon, dockTabTitle(p, id, meta.Label), func() { p.activeTab.Set(id) })
+			})
+		})
+	})
+}
+
 func (a *App) addTabButton(t design.Tokens) {
 	ui.ButtonBase().Style(
 		s.Width(28), s.Height(28), s.MarginBottom(5), s.NoShrink(true),
@@ -305,7 +389,13 @@ func (a *App) newWorkspaceTab(t design.Tokens, p *panelProjectState) {
 					s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Transparent),
 					s.Hover(s.BorderColor(t.Accent)), s.Focused(s.BorderColor(t.Accent)),
 					s.Pressed(s.Background(t.SurfaceAlt)), ui.Animate(&ui.Transition{Animation: fade}),
-				).Label("打开 " + meta.Label).OnClick(func() { a.openWorkspaceTab(kind) }).Children(func() {
+				).Label("打开 " + meta.Label).OnClick(func() {
+					if repeatDockTab(kind) {
+						a.newDockInstance(kind)
+					} else {
+						a.openWorkspaceTab(kind)
+					}
+				}).Children(func() {
 					ui.Box().Style(
 						s.Width(34), s.Height(34), s.NoShrink(true), s.Radius(9),
 						s.Align(s.Center), s.Justify(s.Center), s.Background(t.AccentSoft), s.TextColor(t.Accent),
@@ -316,7 +406,12 @@ func (a *App) newWorkspaceTab(t design.Tokens, p *panelProjectState) {
 						ui.Text(meta.Hint).Style(s.SingleLine(true), s.FontSize(11), s.TextColor(t.TextSecondary))
 					})
 					ui.Show(opened, func() {
-						ui.Text("已打开").Style(s.FontSize(10.5), s.TextColor(t.Accent), s.NoShrink(true))
+						ui.Text(func() string {
+							if repeatDockTab(kind) {
+								return "新开一个"
+							}
+							return "已打开"
+						}).Style(s.FontSize(10.5), s.TextColor(t.Accent), s.NoShrink(true))
 					})
 					ui.Icon(icons.ChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(t.TextMuted), s.GroupHover(s.TextColor(t.Accent)), s.NoShrink(true))
 				})
@@ -361,10 +456,9 @@ func (a *App) workspaceCard(t design.Tokens, p *panelProjectState) {
 				s.Position(s.Absolute),
 				s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 				s.Enter(s.Opacity(0), s.Scale(0.992)),
-				s.Exit(s.Opacity(0), s.Scale(0.992)),
 				ui.Animate(&ui.Transition{Animation: fade}),
 			).Children(func() {
-				a.workspaceBody(t, p, kind)
+				a.workspaceBody(t, p.dockPanel(kind), dockKind(kind))
 			})
 		})
 	})
@@ -383,13 +477,23 @@ func (a *App) workspaceBody(t design.Tokens, p *panelProjectState, kind string) 
 		a.sketchTab(t)
 	case "files":
 		a.filesTab(t, p)
+	case "liveDiff":
+		a.liveDiffTab(t, p)
+	case "diff":
+		ui.DynamicOn(func() reviewChoice { return a.reviewedDiff(p) }, func(choice reviewChoice) {
+			if choice.diff != nil {
+				a.turnDiffPanel(t, p, choice)
+			} else {
+				panelEmpty(t, "差异预览", "回到对应会话查看本轮变更。")
+			}
+		})
 	case "git":
 		ui.DynamicOn(func() reviewChoice { return a.reviewedDiff(p) }, func(choice reviewChoice) {
 			if choice.diff == nil {
 				a.gitTab(t, p)
 				return
 			}
-			turnDiffPanel(t, p, choice)
+			a.turnDiffPanel(t, p, choice)
 		})
 	case "terminal":
 		a.terminalTab(t, p)

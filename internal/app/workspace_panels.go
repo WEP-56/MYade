@@ -22,6 +22,10 @@ import (
 
 type panelProjectState struct {
 	review                      *ui.Signal[turnReview]
+	instances                   map[string]*panelProjectState
+	nextTab                     uint64
+	tabID                       string
+	liveDiff                    *ui.Signal[*workspace.Change]
 	root                        string
 	treeNote                    *ui.Signal[string]
 	treeCancel                  context.CancelFunc
@@ -49,6 +53,7 @@ type panelProjectState struct {
 func newPanelProjectState(root string) *panelProjectState {
 	return &panelProjectState{
 		review:        ui.NewSignal(turnReview{}),
+		liveDiff:      ui.NewSignal[*workspace.Change](nil),
 		root:          root,
 		tabs:          ui.NewSignalFunc([]string{newTab}, slices.Equal),
 		activeTab:     ui.NewSignal(newTab),
@@ -162,18 +167,17 @@ func (a *App) openProjectFile(p *panelProjectState, name string, line int) {
 
 func (a *App) activatePreview(dest string) {
 	if strings.HasPrefix(strings.ToLower(dest), "http://") || strings.HasPrefix(strings.ToLower(dest), "https://") {
-		p := a.panelProject()
 		address := webAddress(dest)
 		if address == "" {
 			a.pushToast("无法预览此网址，请检查地址或移除登录信息", "warn")
 			return
 		}
+		p := a.browserForAddress(address)
 		if p.browser.current.Peek() != address || p.browser.failure.Peek() != "" {
 			p.browser.navigate(a.win, address)
 		} else {
 			p.browser.input.Set(address)
 		}
-		a.openWorkspaceTab("browser")
 		return
 	}
 	root := a.projectRoot()
@@ -194,12 +198,71 @@ func (a *App) previewLocation(loc workspace.Location) {
 		a.designs.open(loc.Path)
 		return
 	}
-	a.openProjectFile(a.panelProject(), loc.Path, loc.Line)
-	a.openWorkspaceTab("files")
+	a.openProjectFile(a.fileForPath(loc.Path), loc.Path, loc.Line)
 }
 
 const fileSplitWidth = 520
 
+func (a *App) browserForAddress(address string) *panelProjectState {
+	p := a.panelProject()
+	empty := ""
+	for _, id := range p.tabs.Peek() {
+		if dockKind(id) != "browser" {
+			continue
+		}
+		state := p.dockPanel(id)
+		url := state.browser.current.Peek()
+		if url == address {
+			a.openWorkspaceTab(id)
+			return state
+		}
+		if empty == "" && url == "" && strings.TrimSpace(state.browser.input.Peek()) == "" {
+			empty = id
+		}
+	}
+	if empty != "" {
+		a.openWorkspaceTab(empty)
+		return p.dockPanel(empty)
+	}
+	return p.dockPanel(a.newDockInstance("browser"))
+}
+func (a *App) fileForPath(name string) *panelProjectState {
+	p := a.panelProject()
+	empty := ""
+	for _, id := range p.tabs.Peek() {
+		if dockKind(id) != "files" {
+			continue
+		}
+		state := p.dockPanel(id)
+		if state.chatImage.Peek() != nil {
+			continue
+		}
+		if state.selected.Peek() == name {
+			a.openWorkspaceTab(id)
+			return state
+		}
+		if empty == "" && state.selected.Peek() == "" {
+			empty = id
+		}
+	}
+	if empty != "" {
+		a.openWorkspaceTab(empty)
+		return p.dockPanel(empty)
+	}
+	return p.dockPanel(a.newDockInstance("files"))
+}
+func (a *App) liveDiffTab(t design.Tokens, p *panelProjectState) {
+	ui.DynamicOn(p.liveDiff.Get, func(change *workspace.Change) {
+		if change == nil {
+			return
+		}
+		f := *change
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8), s.Gap(8), s.Overflow(s.Scroll)).Children(func() {
+			ui.Text(f.Path).Style(s.FontWeight(s.Semibold), s.TextColor(t.TextPrimary))
+			gitDiff(t, f.Code)
+		})
+	})
+}
 func (a *App) fileTreeWidth(p *panelProjectState) float32 {
 	return clampF(p.fileTreeWidth.Get(), 150, a.effectiveWorkspaceWidth()-220)
 }
@@ -293,7 +356,7 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 				}
 				if !n.Dir {
 					// The literal tree path may include percent escapes or #L.
-					a.openProjectFile(p, n.Path, 0)
+					a.openProjectFile(a.fileForPath(n.Path), n.Path, 0)
 					return
 				}
 				next := maps.Clone(p.expanded.Peek())
@@ -318,6 +381,12 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 				menu.Popup(func(panel ui.Element) {
 					panel.Style(menuStyle(t), s.Width(198))
 					menuAction(t, menu, icons.Eye, "在 MYade 中预览", activate)
+					if !designPath(n.Path) {
+						menuAction(t, menu, icons.FileText, "在新标签页中打开", func() {
+							project := a.panelProject()
+							a.openProjectFile(project.dockPanel(a.newDockInstance("files")), n.Path, 0)
+						})
+					}
 					if canOpenDocument(n.Path) {
 						menuAction(t, menu, icons.ExternalLink, "用系统默认应用打开", func() { a.openDocument(p.root, n.Path) })
 					}
@@ -592,6 +661,7 @@ func (a *App) gitChangeRow(t design.Tokens, p *panelProjectState, f workspace.Ch
 
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0), s.BorderColor(t.SurfaceHover)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(39), s.Padding(0, 6), s.Gap(3), s.Align(s.Center), s.Hover(s.Background(t.SurfaceHover))).Children(func() {
+			iconButton(t, BtnGhost, BtnIconSM, icons.FileText, 15, "在新标签页预览差异 "+key, "新标签页预览", func() { state := p.dockPanel(a.newDockInstance("liveDiff")); state.liveDiff.Set(&f) })
 			ui.ButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(7), s.Cursor(s.CursorPointer)).
 				Label(func() string {
 					if expanded() {
@@ -707,6 +777,11 @@ func (a *App) closePanelResources() {
 }
 
 func (p *panelProjectState) closeResources() {
+	p.fileReq++
+	for id, child := range p.instances {
+		child.closeResources()
+		delete(p.instances, id)
+	}
 	if p.treeCancel != nil {
 		p.treeCancel()
 	}
@@ -719,4 +794,16 @@ func (p *panelProjectState) closeTerminal() {
 		_ = p.term.Close()
 		p.term = nil
 	}
+}
+
+func (p *panelProjectState) hasTerminal() bool {
+	if p.term != nil {
+		return true
+	}
+	for _, tab := range p.instances {
+		if tab.term != nil {
+			return true
+		}
+	}
+	return false
 }

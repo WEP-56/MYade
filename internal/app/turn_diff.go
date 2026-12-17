@@ -63,9 +63,14 @@ func (a *App) turnDiffCard(t design.Tokens, message, entry string, diff *workspa
 	}
 	open := func(index int) {
 		p := a.panelProject()
-		p.confirmDiscard.Set("")
-		p.review.Set(turnReview{a.activeConv.Peek(), message, entry, index})
-		a.openWorkspaceTab("git")
+		wanted := turnReview{a.activeConv.Peek(), message, entry, index}
+		for _, id := range p.tabs.Peek() {
+			if dockKind(id) == "diff" && p.dockPanel(id).review.Peek() == wanted {
+				a.openWorkspaceTab(id)
+				return
+			}
+		}
+		p.dockPanel(a.newDockInstance("diff")).review.Set(wanted)
 	}
 	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Background(t.Surface), s.BorderWidth(1), s.BorderColor(t.SurfaceHover), s.Radius(10), s.Padding(4)).Children(func() {
 		ui.ButtonBase().Label("查看变更").Tooltip("查看本轮变更快照").OnClick(func() { open(0) }).Style(
@@ -99,12 +104,12 @@ func (a *App) turnDiffCard(t design.Tokens, message, entry string, diff *workspa
 
 // Reuse the Git tab's diff renderer but never its live index, controls or
 // mutable selection state. The historical view needs no filesystem access.
-func turnDiffPanel(t design.Tokens, p *panelProjectState, choice reviewChoice) {
+func (a *App) turnDiffPanel(t design.Tokens, p *panelProjectState, choice reviewChoice) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(7), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(30), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			treeIcon(icons.GitBranch, 14)
 			ui.Text("本轮变更 · 只读快照").Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.TextColor(t.TextPrimary))
-			button(t, BtnSoft, BtnXS, func() { p.review.Set(turnReview{}) }, func() { ui.Text("工作区变更") }).Label("工作区变更")
+			button(t, BtnSoft, BtnXS, func() { a.openWorkspaceTab("git") }, func() { ui.Text("工作区变更") }).Label("工作区变更")
 		})
 		diff := choice.diff
 		if diff.Partial {

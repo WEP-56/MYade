@@ -28,8 +28,7 @@ func (a *App) openLocalImageInFiles(inputPath string) bool {
 	if _, err := workspace.DocumentPath(root, name, false); err != nil {
 		return false
 	}
-	a.openProjectFile(a.panelProject(), name, 0)
-	a.openWorkspaceTab("files")
+	a.openProjectFile(a.fileForPath(name), name, 0)
 	return true
 }
 

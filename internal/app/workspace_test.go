@@ -4,7 +4,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,13 +43,18 @@ func TestWorkspaceLauncher(t *testing.T) {
 	click("新建标签页")
 	click("新建标签页")
 	check(newTab, "files", newTab)
-	if !v.HasText("已打开") {
+	if !v.HasText("新开一个") {
 		t.Fatal("missing open panel indicator")
 	}
 	click("打开 变更")
 	click("新建标签页")
 	click("打开 文件")
-	check("files", "files", "git")
+	extra := a.panelProject().activeTab.Peek()
+	if extra == "files" || dockKind(extra) != "files" {
+		t.Fatal(extra)
+	}
+	a.closeWorkspaceTab(extra)
+	v.Advance(300 * time.Millisecond)
 	click("关闭变更")
 	check("files", "files")
 	click("收起工作区")
@@ -65,7 +72,8 @@ func TestWorkspaceLauncher(t *testing.T) {
 	check(newTab, "files", "git", "terminal", "browser", "design", newTab)
 	v.capture(t, "workspace-many-tabs")
 	click("文件")
-	click("关闭文件")
+	a.closeWorkspaceTab("files")
+	v.Advance(300 * time.Millisecond)
 	check("git", "git", "terminal", "browser", "design")
 	click("新建标签页")
 	click("打开 文件")
@@ -82,7 +90,7 @@ func TestWorkspaceLauncher(t *testing.T) {
 	check("files", "git", "terminal", "browser", "design", "files")
 	click("新建标签页")
 	click("打开 终端")
-	check("terminal", "git", "terminal", "browser", "design", "files")
+	check("terminal:2", "git", "terminal", "browser", "design", "files", "terminal:2")
 	a.draftProject.Set("other")
 	v.Advance(300 * time.Millisecond)
 	check(newTab, newTab)
@@ -98,7 +106,7 @@ func TestWorkspaceLauncher(t *testing.T) {
 	}
 	a.draftProject.Set("")
 	v.Advance(300 * time.Millisecond)
-	check("terminal", "git", "terminal", "browser", "design", "files")
+	check("terminal:2", "git", "terminal", "browser", "design", "files", "terminal:2")
 	if len(v.Untracked()) != 0 || len(v.StaticEffects()) != 0 {
 		t.Fatal(v.Untracked(), v.StaticEffects())
 	}
@@ -263,5 +271,57 @@ func TestWorkspaceFilePreviewAndCollapsedDiff(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+	}
+}
+
+func TestWorkspaceIndependentLocalShells(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires explicit native VT plugin on Linux")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("HOME", t.TempDir())
+	v := newLiveTestUI(t, t.TempDir())
+	a := v.app
+	a.openWorkspaceTab("terminal")
+	v.Advance(350 * time.Millisecond)
+	p := a.panelProject()
+	one := p.term
+	id := a.newDockInstance("terminal")
+	v.Advance(350 * time.Millisecond)
+	two := p.dockPanel(id).term
+	if one == nil || two == nil || one == two {
+		t.Fatal("expected two real terminals")
+	}
+	two.Send([]byte("export DOCKTEST=two\n"))
+	one.Send([]byte("export DOCKTEST=one\n"))
+	wait := func(read func() string, label string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !strings.Contains(read(), label) && time.Now().Before(deadline) {
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(read(), label) {
+			t.Fatalf("missing %q in %q", label, read())
+		}
+	}
+	one.Send([]byte("echo identity-$DOCKTEST\n"))
+	two.Send([]byte("echo identity-$DOCKTEST\n"))
+	wait(one.Text, "identity-one")
+	wait(two.Text, "identity-two")
+	a.closeWorkspaceTab("terminal")
+	v.Advance(350 * time.Millisecond)
+	select {
+	case <-one.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("closed shell still running")
+	}
+	if !p.hasTerminal() || p.activeTab.Peek() != id {
+		t.Fatal("remaining shell did not survive")
+	}
+	two.Send([]byte("echo alive-$DOCKTEST\n"))
+	wait(two.Text, "alive-two")
+	a.closeWorkspaceTab(id)
+	if p.hasTerminal() {
+		t.Fatal("shell retained after last instance closed")
 	}
 }

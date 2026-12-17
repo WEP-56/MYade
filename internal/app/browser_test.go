@@ -103,9 +103,16 @@ func TestBrowserWorkspace(t *testing.T) {
 	click("收起工作区")
 	a.activatePreview("https://example.org/new")
 	v.Advance(300 * time.Millisecond)
-	if !a.workspaceOpen.Peek() || p.activeTab.Peek() != "browser" || b.current.Peek() != "https://example.org/new" || !slices.Equal(p.tabs.Peek(), []string{"browser", "files"}) {
-		t.Fatalf("preview did not reuse browser: %v", p.tabs.Peek())
+	id := p.activeTab.Peek()
+	next := p.dockPanel(id)
+	if !a.workspaceOpen.Peek() || dockKind(id) != "browser" || next == p || next.browser.current.Peek() != "https://example.org/new" || b.current.Peek() != "https://example.org" || len(p.tabs.Peek()) != 3 {
+		t.Fatalf("preview did not open a separate browser: %v", p.tabs.Peek())
 	}
+	a.closeWorkspaceTab(id)
+	if b.current.Peek() != "https://example.org" {
+		t.Fatal("closing second browser reset first tab")
+	}
+
 	a.draftProject.Set("other")
 	v.Advance(300 * time.Millisecond)
 	if a.panelProject().browser.current.Peek() != "" {

@@ -59,6 +59,7 @@ func webAddress(raw string) string {
 // projects change; its page and native navigation history stay alive until
 // the browser tab is explicitly closed.
 type browserState struct {
+	openTab                 func(string)
 	view                    *ui.Signal[*mygo.WebView]
 	current, input, failure *ui.Signal[string]
 	loading, back, forward  *ui.Signal[bool]
@@ -174,12 +175,14 @@ func (b *browserState) bindPage(win *mygo.Window, view *mygo.WebView) {
 		b.fail("网页进程已退出，请重试。")
 	})
 	// Never create a new app window for web content. Adopt a deliberate
-	// target=_blank click in this same untrusted, isolated session instead.
+	// target=_blank click into another isolated workspace tab.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 		if req.UserInitiated && webAddress(req.URL) != "" {
 			win.Update(func() {
 				if b.view.Peek() == view && !view.IsDestroyed() {
-					b.navigate(win, req.URL)
+					if b.openTab != nil {
+						b.openTab(req.URL)
+					}
 				}
 			})
 		}

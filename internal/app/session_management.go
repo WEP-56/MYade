@@ -76,7 +76,7 @@ func (a *App) projectRemovalBlocked(id string) bool {
 		}
 	}
 	if p := a.panelStates[id]; p != nil {
-		if p.term != nil {
+		if p.hasTerminal() {
 			a.pushToast("请先关闭此工作区的终端标签", "warn")
 			return true
 		}
