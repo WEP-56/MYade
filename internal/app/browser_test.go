@@ -142,6 +142,9 @@ func TestBrowserTimelineLinks(t *testing.T) {
 			v := ui.NewTester(a.View, 1440, 900)
 			t.Cleanup(v.Close)
 			v.Advance(300 * time.Millisecond)
+			if source == "agent" {
+				openPreviewTurnProcess(t, v)
+			}
 			r, ok := v.Find(label)
 			if !ok {
 				t.Fatalf("cannot find link: %q", v.Texts())

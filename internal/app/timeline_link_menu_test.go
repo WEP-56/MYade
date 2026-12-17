@@ -44,6 +44,7 @@ func TestChatLinkMenuWeb(t *testing.T) {
 	v := ui.NewTester(a.View, 1440, 900)
 	t.Cleanup(v.Close)
 	v.Advance(300 * time.Millisecond)
+	openPreviewTurnProcess(t, v)
 
 	chatMenuAt(t, v, sent, 10)
 	chooseChatMenu(t, v, "复制地址")
@@ -109,6 +110,7 @@ func TestChatLinkMenuFiles(t *testing.T) {
 	v := ui.NewTester(a.View, 1440, 900)
 	t.Cleanup(v.Close)
 	v.Advance(300 * time.Millisecond)
+	openPreviewTurnProcess(t, v)
 	chatMenuAt(t, v, "附件 · 显示名", 12)
 	chooseChatMenu(t, v, "复制文件路径")
 	if v.Clipboard() != msg.Attachments[0].Path {
@@ -151,6 +153,7 @@ func TestChatLinkMenuLimits(t *testing.T) {
 	v := ui.NewTester(a.View, 1440, 900)
 	t.Cleanup(v.Close)
 	v.Advance(300 * time.Millisecond)
+	openPreviewTurnProcess(t, v)
 	for _, s := range []string{"外部", "登录", "其他", "run.cmd:7"} {
 		m := chatMenuAt(t, v, s, 10)
 		if slices.Contains(m, "用系统默认应用打开") || slices.Contains(m, "在系统浏览器中打开") || slices.Contains(m, "在 MYade 中预览") != (s == "run.cmd:7") {

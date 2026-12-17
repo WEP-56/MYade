@@ -28,6 +28,7 @@ func TestSelectionToolbar(t *testing.T) {
 		return ui.Rect{}
 	}
 	frame()
+	openPreviewTurnProcess(t, v)
 	before, after := find(first), find(last)
 	start, end := ui.Point{X: before.X + 2, Y: before.Y + 10}, ui.Point{X: before.X + 100, Y: before.Y + 10}
 	v.PressButton(start, 0, 1)
@@ -97,6 +98,7 @@ func TestSelectionToolbarDismiss(t *testing.T) {
 		return visible(true)
 	}
 	frame()
+	openPreviewTurnProcess(t, v)
 	drag(first)
 	v.Key(0, ui.KeyEscape)
 	visible(false)
@@ -132,6 +134,7 @@ func TestSelectionToolbarScroll(t *testing.T) {
 	defer v.Close()
 	frame := func() { v.Advance(220 * time.Millisecond) }
 	frame()
+	openPreviewTurnProcess(t, v)
 	r, _ := v.Find(last)
 	at := ui.Point{X: r.X + 10, Y: r.Y + 10}
 	v.Drag(at, ui.Point{X: r.X + 110, Y: at.Y})

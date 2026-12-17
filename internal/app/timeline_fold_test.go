@@ -85,3 +85,13 @@ func TestTurnFoldTransition(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The shared preview hides successful process prose by default. Tests that
+// exercise links/selection inside that prose must use its public disclosure.
+func openPreviewTurnProcess(t *testing.T, v *ui.Tester) {
+	t.Helper()
+	if err := v.Click("展开本轮过程：用时 1 分 24 秒"); err != nil {
+		t.Fatal(err)
+	}
+	v.Advance(300 * time.Millisecond)
+}
