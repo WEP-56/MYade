@@ -44,7 +44,7 @@ func TestPiRetryAndTools(t *testing.T) {
 	if !turn.settled || turn.failure != "" || text != "hello" {
 		t.Fatalf("final output %q error %q", text, turn.failure)
 	}
-	if len(tools) != 3 || tools[0].Kind != "read" || tools[1].Detail != "partial" || tools[2].ID != "a" || tools[2].Status != "failed" || tools[2].Detail != "missing" {
+	if len(tools) != 3 || tools[0].Kind != "read" || tools[1].Output != "partial" || tools[2].ID != "a" || tools[2].Status != "failed" || tools[2].Output != "missing" {
 		t.Fatalf("tool updates %+v", tools)
 	}
 }

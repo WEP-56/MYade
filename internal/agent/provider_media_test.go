@@ -60,7 +60,7 @@ func TestPiToolMedia(t *testing.T) {
 		}
 		turn.handle(event)
 	}
-	if out := toolOutputs(t, events, "a"); len(out) != 1 || events[2].Activity.Detail != "thumbnail" {
+	if out := toolOutputs(t, events, "a"); len(out) != 1 || events[2].Activity.Output != "thumbnail" {
 		t.Fatal("unexpected Pi activity, duplicate or non-final image")
 	}
 }
@@ -86,7 +86,7 @@ func TestOpenCodeToolMedia(t *testing.T) {
 	}
 	out := toolOutputs(t, events, "a")
 	if len(out) != 3 || out[1].Kind != "video" || base64.StdEncoding.EncodeToString(out[1].Data) != video ||
-		out[1].ID == out[0].ID || out[2].Error == "" || len(out[2].Data) != 0 || events[1].Activity.Detail != "thumbnail" {
+		out[1].ID == out[0].ID || out[2].Error == "" || len(out[2].Data) != 0 || events[1].Activity.Output != "thumbnail" {
 		t.Fatal("unexpected OpenCode inline files, mismatch handling or activity")
 	}
 }
