@@ -100,7 +100,7 @@ func TestTimelinePreviewFlow(t *testing.T) {
 	visible("等待审批", true)
 	click("允许本次")
 	visible("等待回答", true)
-	visible("允许本次", true) // Still appears as the resolved result, not as a control.
+	visible("仅允许这次", true)
 	if tt.HasExactText("允许本次") {
 		t.Fatal("approval is still actionable")
 	}
@@ -113,7 +113,13 @@ func TestTimelinePreviewFlow(t *testing.T) {
 	visible("停止本轮", true)
 	typeInto("回答 Agent", "先验证窄栏。")
 	click("提交回答")
+	visible("已回答", true)
+	visible("已回应：先验证窄栏。", false)
+	capture("timeline-settled-narrow")
+	click("查看详情：已回答")
 	visible("已回应：先验证窄栏。", true)
+	click("收起详情：已回答")
+	visible("已回应：先验证窄栏。", false)
 	if tt.HasExactText("提交回答") {
 		t.Fatal("question is still actionable")
 	}

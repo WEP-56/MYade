@@ -273,28 +273,37 @@ func (a *App) timelineEntry(t design.Tokens, messageID string, first data.Timeli
 		timelinePlan(t, entry)
 		return
 	}
-	a.timelineCard(t, entry, func() {
-		if kind == data.EntryApproval || kind == data.EntryQuestion {
-			a.timelineRequest(t, messageID, first, entry)
-		}
-		ui.Show(func() bool { return entry().JumpTo != "" && jumpTitle(entry().JumpTo) != "" }, func() {
-			button(t, BtnGhost, BtnSM, func() { jump(entry().JumpTo) }, func() {
-				treeIcon(icons.ArrowUp, 13)
-				ui.Text(func() string { return "跳转：" + jumpTitle(entry().JumpTo) }).Style(s.SingleLine(true), s.MinWidth(0))
-			}).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).Label(func() string { return "跳转到 " + jumpTitle(entry().JumpTo) })
-		})
-		ui.DynamicOn(func() previewTarget { return previewOf(entry().PreviewTarget) }, func(preview previewTarget) {
-			if preview.kind == "" {
-				return
+	renderDetails := func() {
+		a.timelineCard(t, entry, func() {
+			if kind == data.EntryApproval || kind == data.EntryQuestion {
+				a.timelineRequest(t, messageID, first, entry)
 			}
-			activate := func() { a.activatePreview(preview.address) }
-			ui.ButtonBase().Label(preview.hint()).Tooltip(preview.hint()).OnClick(activate).
-				ContextMenu(func(m *ui.Menu) { a.chatLinkMenu(m, preview.address) }).Style(s.AlignSelf(s.Start), s.Padding(4, 6), s.Gap(5), s.Radius(6), s.TextColor(t.Accent), s.Hover(s.Background(t.AccentSoft))).Children(func() {
-				treeIcon(icons.ArrowUpRight, 13)
-				ui.Text(preview.kind + "预览").Style(s.FontSize(11.5))
+			ui.Show(func() bool { return entry().JumpTo != "" && jumpTitle(entry().JumpTo) != "" }, func() {
+				button(t, BtnGhost, BtnSM, func() { jump(entry().JumpTo) }, func() {
+					treeIcon(icons.ArrowUp, 13)
+					ui.Text(func() string { return "跳转：" + jumpTitle(entry().JumpTo) }).Style(s.SingleLine(true), s.MinWidth(0))
+				}).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).Label(func() string { return "跳转到 " + jumpTitle(entry().JumpTo) })
+			})
+			ui.DynamicOn(func() previewTarget { return previewOf(entry().PreviewTarget) }, func(preview previewTarget) {
+				if preview.kind == "" {
+					return
+				}
+				activate := func() { a.activatePreview(preview.address) }
+				ui.ButtonBase().Label(preview.hint()).Tooltip(preview.hint()).OnClick(activate).
+					ContextMenu(func(m *ui.Menu) { a.chatLinkMenu(m, preview.address) }).Style(s.AlignSelf(s.Start), s.Padding(4, 6), s.Gap(5), s.Radius(6), s.TextColor(t.Accent), s.Hover(s.Background(t.AccentSoft))).Children(func() {
+					treeIcon(icons.ArrowUpRight, 13)
+					ui.Text(preview.kind + "预览").Style(s.FontSize(11.5))
+				})
 			})
 		})
-	})
+	}
+	if kind == data.EntryApproval || kind == data.EntryQuestion {
+		ui.Show(func() bool { return settledRequest(entry()) }, func() {
+			timelineRequestSummary(t, entry, renderDetails)
+		}, renderDetails)
+		return
+	}
+	renderDetails()
 }
 
 func (a *App) timelineRequest(t design.Tokens, messageID string, first data.TimelineEntry, entry func() data.TimelineEntry) {
@@ -437,6 +446,9 @@ func (a *App) requestControls(t design.Tokens, first data.TimelineEntry, entry f
 				return "正在提交…"
 			}
 			if entry().Request == data.RequestAnswered {
+				if entry().Secret {
+					return "已回答（内容已隐藏）"
+				}
 				return "已回应：" + entry().Answer
 			}
 			return "请求已失效"

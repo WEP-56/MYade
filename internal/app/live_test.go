@@ -195,7 +195,7 @@ func TestLiveFollowUp(t *testing.T) {
 	ask("fourth", "第四题")
 	v.Frame()
 	v.click(t, "取消回答")
-	v.visible(t, "已回应：已取消", true)
+	v.visible(t, "已取消", true)
 	run.finish(nil)
 	v.Frame()
 	if len(v.host.starts) != 3 || len(v.host.responses) != 0 {
@@ -358,11 +358,11 @@ func TestLiveSendApprovalAndStop(t *testing.T) {
 	first.finish(nil)
 	v.Frame()
 	deadline := time.Now().Add(2 * time.Second)
-	for !v.HasText("已回应：拒绝本轮") && time.Now().Before(deadline) {
+	for !v.HasText("已拒绝") && time.Now().Before(deadline) {
 		runtime.Gosched()
 		v.Frame()
 	}
-	v.visible(t, "已回应：拒绝本轮", true)
+	v.visible(t, "已拒绝", true)
 
 	second := v.send(t, "再检查一次")
 	if second.id != first.id {
