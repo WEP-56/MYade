@@ -144,7 +144,10 @@ func (a *App) composer(t design.Tokens) {
 				var editor *ui.TextAreaElement
 				slashKey := a.commandSuggestions(t, func() *ui.TextAreaElement { return editor })
 				mentionKey, observeCaret := a.mentionSuggestions(t, func() *ui.TextAreaElement { return editor })
-				editor = ui.TextArea(a.draft).OnPaste(a.pasteAttachments)
+				// Let the native editor measure wrapped rows and scroll the caret
+				// past the cap. The toolbar stays pinned to the bottom of the chat.
+				window := ui.Current().Size()
+				editor = ui.TextArea(a.draft).Lines(1, 12).OnPaste(a.pasteAttachments)
 				editor.ObserveInput(observeCaret)
 				a.voice.editor = editor
 				ui.Watch(editor.Composing, func(active, _ bool) {
@@ -192,7 +195,9 @@ func (a *App) composer(t design.Tokens) {
 						return true
 					}
 					return false
-				}).Label("会话内容").Ref(&a.composerInput).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(56), s.MinHeight(0), s.Padding(3, 4), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(13.5), s.TextColor(t.TextPrimary), s.PlaceholderColor(t.TextMuted))
+				}).Label("会话内容").Ref(&a.composerInput).Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(56),
+					s.MaxHeight(func() float32 { return max(56, window.Get().Height/3) }),
+					s.Padding(3, 4), s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(13.5), s.TextColor(t.TextPrimary), s.PlaceholderColor(t.TextMuted))
 				a.composerToolbar(t)
 			})
 		})

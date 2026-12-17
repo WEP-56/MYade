@@ -182,7 +182,7 @@ func TestOfflineSessionFlow(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	advance()
 
-	// Width changes and panel toggles must only affect visible controls, not height.
+	// Wrapping changes the field height, not the toolbar position or height.
 	const picker = "选择 Agent、模型与思考强度"
 	rect := func(label string) ui.Rect {
 		t.Helper()
@@ -193,9 +193,14 @@ func TestOfflineSessionFlow(t *testing.T) {
 		return b
 	}
 	focus("会话内容")
-	tt.Type(strings.Repeat("用一段长草稿验证缩窄后文本折行不会撑高输入框。", 5))
+	empty := rect("会话内容")
+	longDraft := strings.Repeat("用一段长草稿验证缩窄后文本折行向上扩展。", 6)
+	tt.Type(longDraft)
 	advance()
 	narrowToolbar, narrowInput := rect("聊天工具栏"), rect("会话内容")
+	if narrowInput.H <= empty.H || narrowInput.Y >= empty.Y {
+		t.Fatalf("wrapped draft did not expand upward: %v -> %v", empty, narrowInput)
+	}
 	if tt.HasText("选择权限") || tt.HasText("上下文用量") {
 		t.Fatal("wide controls visible in narrow toolbar")
 	}
@@ -204,7 +209,7 @@ func TestOfflineSessionFlow(t *testing.T) {
 	advance()
 	capture("active-composer-narrow")
 	focus("会话内容")
-	tt.Type(strings.Repeat("用一段长草稿验证缩窄后文本折行不会撑高输入框。", 5))
+	tt.Type(longDraft)
 	advance()
 	for _, v := range []struct {
 		width            int
@@ -213,8 +218,11 @@ func TestOfflineSessionFlow(t *testing.T) {
 		tt.Resize(float32(v.width), 600)
 		advance()
 		toolbar := rect("聊天工具栏")
-		if toolbar.H != narrowToolbar.H || rect("会话内容").H != narrowInput.H {
-			t.Fatalf("composer grew or shrank at %d: %v / %v", v.width, toolbar, narrowToolbar)
+		if toolbar.H != narrowToolbar.H || toolbar.Y != narrowToolbar.Y {
+			t.Fatalf("toolbar moved at %d: %v / %v", v.width, toolbar, narrowToolbar)
+		}
+		if v.width == 1440 && rect("会话内容").H >= narrowInput.H {
+			t.Fatal("wider input did not reflow the long draft")
 		}
 		if tt.HasText("选择权限") != v.permission || tt.HasText("上下文用量") != v.ring {
 			t.Fatalf("wrong controls at %d: toolbar=%v", v.width, toolbar)
