@@ -86,6 +86,22 @@ func TestFileTreeOpeningModes(t *testing.T) {
 	if p.selected.Peek() != rel || p.document.Peek().Text != "preview "+filepath.Base(full) {
 		t.Fatalf("wrong preview target: %q", p.selected.Peek())
 	}
+	wait(func() bool { return v.HasText("other.txt") })
+	tabs := len(first.tabs.Peek())
+	original := first.activeTab.Peek()
+	v.click(t, "项目条目：other.txt")
+	v.click(t, "项目条目：other.txt")
+	v.Advance(350 * time.Millisecond)
+	if p.selected.Peek() != rel || len(first.tabs.Peek()) != tabs+1 || first.dockPanel(first.activeTab.Peek()).selected.Peek() != "other.txt" {
+		t.Fatal("double click should open exactly one new tab")
+	}
+	a.openWorkspaceTab(original)
+	v.Frame()
+	v.click(t, "项目条目：other.txt")
+	v.Advance(350 * time.Millisecond)
+	if p.selected.Peek() != "other.txt" || len(first.tabs.Peek()) != tabs+1 || first.dockPanel(first.activeTab.Peek()) != p {
+		t.Fatal("single click should reuse the current tab even if another tab has the file")
+	}
 	a.openWorkspaceTab("files")
 	v.Advance(300 * time.Millisecond)
 	wait(func() bool { return v.HasText(filepath.Base(full)) })

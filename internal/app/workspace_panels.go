@@ -323,6 +323,18 @@ func (a *App) projectFiles(t design.Tokens, p *panelProjectState) {
 	})
 }
 func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
+	// Wait for a second click before replacing the preview, especially in
+	// narrow panels where opening a file hides the entire tree.
+	var pending string
+	var cancel func()
+	cancelPreview := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+			pending = ""
+		}
+	}
+	ui.OnCleanup(cancelPreview)
 	ui.Column().Label("项目目录").Style(
 		s.Width(func() s.Length {
 			if a.effectiveWorkspaceWidth() < fileSplitWidth {
@@ -350,6 +362,7 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 			open := ui.NewSignal(false)
 			chosen := func() bool { return open.Get() || p.selected.Get() == n.Path }
 			activate := func() {
+				cancelPreview()
 				if !n.Dir && designPath(n.Path) {
 					a.designs.open(n.Path)
 					return
@@ -364,12 +377,35 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 				p.expanded.Set(next)
 				p.treeRev.Update(func(n int) int { return n + 1 })
 			}
+			openNew := func() {
+				cancelPreview()
+				project := a.panelProject()
+				a.openProjectFile(project.dockPanel(a.newDockInstance("files")), n.Path, 0)
+			}
+			click := activate
+			if !n.Dir && !designPath(n.Path) {
+				click = func() {
+					if pending == n.Path {
+						openNew()
+						return
+					}
+					cancelPreview()
+					pending = n.Path
+					req := p.fileReq
+					cancel = ui.Current().After(300*time.Millisecond, func() {
+						pending, cancel = "", nil
+						if p.fileReq == req {
+							a.openProjectFile(p, n.Path, 0)
+						}
+					})
+				}
+			}
 			row := ui.Row().Label("项目条目："+n.Path).Style(s.Width(s.Fill), s.Height(27), s.MinWidth(0), s.Gap(4), s.PaddingLeft(float32(n.Depth*12+4)), s.PaddingRight(4), s.Align(s.Center), s.Radius(5), s.Background(func() s.Color {
 				if chosen() {
 					return t.ActiveRow
 				}
 				return s.Transparent
-			}), s.Hover(s.Background(t.SurfaceHover))).OnClick(activate)
+			}), s.Hover(s.Background(t.SurfaceHover))).OnClick(click)
 			if n.Dir && designPath(n.Path) {
 				menu := ui.ContextMenuBase(row, open)
 				menu.Popup(func(panel ui.Element) {
@@ -382,10 +418,7 @@ func (a *App) fileTreeView(t design.Tokens, p *panelProjectState) {
 					panel.Style(menuStyle(t), s.Width(198))
 					menuAction(t, menu, icons.Eye, "在 MYade 中预览", activate)
 					if !designPath(n.Path) {
-						menuAction(t, menu, icons.FileText, "在新标签页中打开", func() {
-							project := a.panelProject()
-							a.openProjectFile(project.dockPanel(a.newDockInstance("files")), n.Path, 0)
-						})
+						menuAction(t, menu, icons.FileText, "在新标签页中打开", openNew)
 					}
 					if canOpenDocument(n.Path) {
 						menuAction(t, menu, icons.ExternalLink, "用系统默认应用打开", func() { a.openDocument(p.root, n.Path) })
