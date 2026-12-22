@@ -241,7 +241,7 @@ func TestDesignAndConsultRevocation(t *testing.T) {
 			events := make(chan agent.Event, 4)
 			selection, tools := h.designSnapshot(d.cwd)
 			e := &entry{cwd: d.cwd, providerID: agent.Pi}
-			b, err := h.newBridge(e, agent.Pi, true, selection, tools)
+			b, err := h.newBridge(e, agent.Pi, true, false, selection, tools)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -314,7 +314,7 @@ func TestCreatedDesignDoesNotInheritOtherGrants(t *testing.T) {
 	selection, tools := h.designSnapshot(d.cwd)
 	start := func(id string, sink agent.Sink) (*entry, func()) {
 		e := &entry{cwd: d.cwd, providerID: agent.Pi, selection: selection}
-		b, err := h.newBridge(e, agent.Pi, false, selection, tools)
+		b, err := h.newBridge(e, agent.Pi, false, false, selection, tools)
 		if err != nil {
 			t.Fatal(err)
 		}

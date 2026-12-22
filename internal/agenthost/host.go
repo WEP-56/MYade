@@ -44,6 +44,7 @@ type entry struct {
 	bridge            *desktopBridge
 	consult           *consultation
 	design            *consultation
+	uiTurn            *uiTurn
 	selection         designSelection
 	providerID, cwd   string
 	nativeID          string // retained if a closed writer cannot be reopened
@@ -184,7 +185,7 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	changed := (e.revision != (agent.ConfigRevision{}) && revision != e.revision) || e.generation != h.generation || e.selection != selection
 	e.opening = e.providerID != r.Provider || s == nil || !s.Alive() || changed
 	open := e.opening
-	enabled, generation := h.builtIn, h.generation
+	enabled, uiEnabled, generation := h.builtIn, h.intelligentUI, h.generation
 	guard := h.checkBuiltIn
 	bridge := e.bridge
 	switching := e.providerID != p.ID
@@ -199,14 +200,14 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 	h.mu.Unlock()
 	if open {
 		var next *desktopBridge
-		if enabled || len(tools) > 0 {
+		if enabled || uiEnabled || len(tools) > 0 {
 			if guard != nil {
 				if err := guard(p.ID, r.Cwd); err != nil {
 					return err
 				}
 			}
 			var err error
-			next, err = h.newBridge(e, p.ID, enabled, selection, tools)
+			next, err = h.newBridge(e, p.ID, enabled, uiEnabled, selection, tools)
 			if err != nil {
 				return err
 			}
@@ -243,6 +244,15 @@ func (h *Host) run(ctx context.Context, r TurnRequest, e *entry, p agent.Provide
 			next.close()
 			candidate.Close()
 			return ErrNativeScope
+		}
+		if uiEnabled && p.ID == agent.Codex {
+			if verifier, ok := candidate.(interface {
+				VerifyDesignTools(context.Context, []string) error
+			}); ok {
+				if err := verifier.VerifyDesignTools(ctx, []string{"render_ui", "get_ui_catalog"}); err != nil && sink != nil {
+					sink(agent.Event{Notice: "Codex 尚未确认 Intelligent UI 工具，本轮仍可使用普通聊天。"})
+				}
+			}
 		}
 		if err := h.verifyDesign(ctx, p.ID, r.Cwd, candidate, next, selection, tools); err != nil {
 			next.close()

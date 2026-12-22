@@ -39,6 +39,18 @@ func codexMCPEntry(m MCPServer) map[string]any {
 		return entry
 	}
 	entry := map[string]any{"command": m.Command, "args": append([]string{}, m.Args...)}
+	if m.Name == "myade" && m.DirectTools {
+		// Codex 0.179 supports a per-server exposure policy. Do not turn off
+		// deferred tool loading for the user's other MCP servers.
+		entry["omit_tools_from"] = []string{"deferred", "code_mode"}
+		// A local display/catalog operation is not a shell, filesystem or
+		// delegation action. Only these two non-executing tools are admitted;
+		// the collaboration/design tools retain their independent approval gates.
+		entry["tools"] = map[string]any{
+			"render_ui":      map[string]string{"approval_mode": "approve"},
+			"get_ui_catalog": map[string]string{"approval_mode": "approve"},
+		}
+	}
 	if len(m.Env) > 0 {
 		entry["env"] = m.Env
 	}

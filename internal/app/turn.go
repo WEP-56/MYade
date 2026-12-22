@@ -161,7 +161,7 @@ func (a *App) submit() {
 	if a.host != nil && a.handleSlash() {
 		return
 	}
-	if a.viewingChatImage() {
+	if a.viewingChatImageNow() {
 		a.submitImage(a.imageViewer.Peek())
 		return
 	}

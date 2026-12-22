@@ -93,7 +93,7 @@ func connectCodex(ctx context.Context, c Config) (*codexSession, error) {
 		}
 	}()
 	s.rpc.start(s.handle)
-	init := map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.2.0"}}
+	init := map[string]any{"clientInfo": map[string]string{"name": "myade", "title": "MYade", "version": "0.2.1"}}
 	if c.consult {
 		init["capabilities"] = map[string]bool{"experimentalApi": true} // empty environment selection
 	}
@@ -477,6 +477,10 @@ func (s *codexSession) handle(m wire) {
 		return
 	}
 	switch m.Method {
+	case "mcpServer/elicitation/request":
+		s.turnMu.Unlock()
+		s.requestMCPApproval(m)
+		return
 	case "item/tool/requestUserInput":
 		s.turnMu.Unlock()
 		s.requestInput(m)

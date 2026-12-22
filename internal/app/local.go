@@ -86,6 +86,7 @@ func NewDesktop() (*App, error) {
 	configureMCPLibrary(host, dir)
 	if err == nil {
 		host.SetMYadeMCP(a.builtInMCPEnabled())
+		host.SetIntelligentUI(a.intelligentUIEnabled())
 	}
 	return a, err
 }

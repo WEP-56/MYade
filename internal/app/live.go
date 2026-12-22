@@ -12,6 +12,7 @@ import (
 	"myade/internal/agenthost"
 	"myade/internal/data"
 	"myade/internal/icons"
+	"myade/internal/intelligentui"
 	"myade/internal/mediastore"
 	"myade/internal/workspace"
 )
@@ -381,6 +382,31 @@ func (a *App) dispatchLive(c *data.Conversation, m *data.Message, cwd string, ke
 						turn.Status = e.Status
 					}
 					switch {
+					case e.IntelligentUI != nil:
+						if turn.Stopping {
+							continue
+						}
+						incoming := *e.IntelligentUI
+						fields, err := intelligentui.Validate(incoming.Spec)
+						if err != nil {
+							continue
+						}
+						entryID := "ui:" + incoming.ID
+						i := slices.IndexFunc(turn.Entries, func(e data.TimelineEntry) bool { return e.ID == entryID && e.Kind == data.EntryIntelligentUI })
+						var old map[string]any
+						if i >= 0 {
+							if turn.Entries[i].IntelligentUI == nil || turn.Entries[i].IntelligentUI.Revision >= incoming.Revision {
+								continue
+							}
+							old = turn.Entries[i].IntelligentUI.State
+						}
+						incoming.State = intelligentui.Initial(fields, old)
+						entry := data.TimelineEntry{ID: entryID, Kind: data.EntryIntelligentUI, Title: incoming.Spec.Title, IntelligentUI: &incoming}
+						if i >= 0 {
+							turn.Entries[i] = entry
+						} else {
+							turn.Entries = append(turn.Entries, entry)
+						}
 					case e.media != nil:
 						turn.Entries = append(turn.Entries, data.TimelineEntry{ID: a.uid("media"), Kind: data.EntryMedia, Media: e.media})
 					case e.SteerReady:
@@ -482,7 +508,7 @@ func (a *App) dispatchLive(c *data.Conversation, m *data.Message, cwd string, ke
 				a.bump(a.convRev)
 				// Persist media and outstanding approval cards promptly; streamed text is flushed
 				// on completion/close instead of rewriting history for every delta.
-				if before != conv.Native || slices.ContainsFunc(batch, func(e delivery) bool { return e.Approval != nil || e.media != nil }) {
+				if before != conv.Native || slices.ContainsFunc(batch, func(e delivery) bool { return e.Approval != nil || e.media != nil || e.IntelligentUI != nil }) {
 					a.saveLocal()
 				}
 			})

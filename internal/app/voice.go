@@ -284,7 +284,7 @@ func (a *App) cancelVoice() {
 // Window-scoped, not a system hook. MyGo starts observing held keys when
 // first read, so subscribe before registering the edge-triggered shortcut.
 func (a *App) bindVoiceComposer(card ui.Element) {
-	if !a.supportsVoice() || a.viewingChatImage() {
+	if !a.supportsVoice() || a.viewingChatImageNow() {
 		return
 	}
 	c, v := ui.Current(), a.voice

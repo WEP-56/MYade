@@ -6,7 +6,7 @@ import { createInterface } from "node:readline"
 import { PassThrough } from "node:stream"
 import { randomUUID } from "node:crypto"
 
-type Server = { name: string } & (
+type Server = { name: string, directTools?: boolean } & (
   | { type?: "stdio", command: string, args?: string[], env?: Record<string,string> }
   | { type: "http" | "sse", url: string, headers?: Record<string,string> }
 )
@@ -207,7 +207,7 @@ async function history({cwd, resume, anchor, limit}: {cwd: string, resume: strin
 }
 
 async function open(id: number, params: Open) {
-  const servers = Object.fromEntries((params.servers ?? []).map(({name,...config}) => [name, config]))
+  const servers = Object.fromEntries((params.servers ?? []).map(({name,directTools,...config}) => [name, name === "myade" && directTools ? {...config, alwaysLoad:true} : config]))
   // Never ask the SDK to select "the most recent" session. Verify the exact
   // project-scoped transcript before the query receives input.
   if (params.resume) await verifiedSession(params.cwd, params.resume)

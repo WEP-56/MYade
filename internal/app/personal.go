@@ -34,6 +34,7 @@ type uiSnapshot struct {
 	FloatingPreview, LeftOpen         bool
 	LeftWidth, WorkspaceWidth         float32
 	CanvasBridge, AutoAttachSelection bool
+	IntelligentUI                     bool
 	BuiltInMCP                        bool            `json:",omitempty"`
 	DesignMCP                         map[string]bool `json:",omitempty"`
 	DisabledAgents                    map[string]bool `json:",omitempty"`
@@ -78,7 +79,7 @@ func (a *App) preferencesSnapshot() *uiSnapshot {
 	p := &uiSnapshot{
 		Version: 1, Voice: a.voice.preferences(), Appearance: a.appearance.Peek(), FloatingPreview: a.floatingPreview.Peek(),
 		LeftOpen: a.leftOpen.Peek(), LeftWidth: a.leftWidth.Peek(), WorkspaceWidth: a.workspaceWidth.Peek(),
-		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection, BuiltInMCP: ext.BuiltInMCP,
+		CanvasBridge: ext.CanvasBridge, AutoAttachSelection: ext.AutoAttachSelection, BuiltInMCP: ext.BuiltInMCP, IntelligentUI: ext.IntelligentUI,
 		DesignMCP:      maps.Clone(a.designs.enabled.Peek()),
 		DisabledAgents: a.disabledAgents(),
 		Project:        a.draftProject.Peek(), Agent: a.draftAgent.Peek(), Model: a.draftModel.Peek(), Effort: a.draftEffort.Peek(),
@@ -192,7 +193,7 @@ func (a *App) loadPreferences(file string) error {
 		return errUITooLarge
 	}
 	p := uiSnapshot{Appearance: design.DefaultAppearance, LeftOpen: true, FloatingPreview: true,
-		CanvasBridge: data.DefaultExtensions.CanvasBridge, AutoAttachSelection: data.DefaultExtensions.AutoAttachSelection}
+		CanvasBridge: data.DefaultExtensions.CanvasBridge, AutoAttachSelection: data.DefaultExtensions.AutoAttachSelection, IntelligentUI: data.DefaultExtensions.IntelligentUI}
 	if err = json.Unmarshal(b, &p); err != nil {
 		return err
 	}
@@ -226,6 +227,7 @@ func (a *App) loadPreferences(file string) error {
 	}
 	ext := a.extensions.Peek()
 	ext.CanvasBridge, ext.AutoAttachSelection, ext.BuiltInMCP = p.CanvasBridge, p.AutoAttachSelection, p.BuiltInMCP
+	ext.IntelligentUI = p.IntelligentUI
 	a.extensions.Set(ext)
 	for id, enabled := range p.DesignMCP {
 		if !enabled || a.projectByID(id).ID == "" {

@@ -118,7 +118,13 @@ func (a *App) loadChatImage(att data.Attachment, input bool, edge int) *ui.Async
 
 // Move the real composer into the image dialog; a preview never edits a draft.
 func (a *App) viewingChatImage() bool {
-	g := a.imageViewer.Get()
+	return isChatImageViewer(a.imageViewer.Get())
+}
+
+// Call from handlers and the one-time voice composer setup. The reactive
+// predicate above remains in the layout binding that mounts/unmounts it.
+func (a *App) viewingChatImageNow() bool { return isChatImageViewer(a.imageViewer.Peek()) }
+func isChatImageViewer(g *imageGallery) bool {
 	return g != nil && (g.file == nil || len(g.raster) != 0)
 }
 

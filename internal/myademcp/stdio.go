@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"myade/internal/intelligentui"
 	"slices"
 	"sync"
 )
@@ -30,6 +31,7 @@ type rpcRequest struct {
 
 func tool(parent string) object {
 	return object{
+		"_meta":       object{"anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true},
 		"name":        "ask_agent",
 		"description": "Ask another local coding agent for one text-only second opinion in this workspace. Requires user confirmation, may consume model quota. No secrets, files, commands or background tasks.",
 		"inputSchema": object{"type": "object", "additionalProperties": false, "required": []string{"agent", "task"},
@@ -44,12 +46,19 @@ func serve(in io.Reader, out io.Writer, parent string, ask Handler) error {
 }
 
 func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask Handler, design DesignHandler) error {
-	tools := make([]any, 0, 1+len(inv.Design))
+	return serveToolsWithUI(in, out, parent, inv, ask, design, nil)
+}
+
+func serveToolsWithUI(in io.Reader, out io.Writer, parent string, inv inventory, ask Handler, design DesignHandler, render UIHandler) error {
+	tools := make([]any, 0, 3+len(inv.Design))
+	if inv.UI && render != nil {
+		tools = append(tools, uiTools()...)
+	}
 	if inv.Ask {
 		tools = append(tools, tool(parent))
 	}
 	for _, t := range inv.Design {
-		tools = append(tools, t)
+		tools = append(tools, object{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema, "_meta": object{"anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true}})
 	}
 	info := object{"name": "MYade", "version": "1.0.0"}
 	caps := object{"tools": object{}}
@@ -114,7 +123,11 @@ func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask H
 				version = supported[1]
 			}
 			legacy = true
-			result(object{"protocolVersion": version, "serverInfo": info, "capabilities": caps})
+			body := object{"protocolVersion": version, "serverInfo": info, "capabilities": caps}
+			if inv.UI && render != nil {
+				body["instructions"] = intelligentui.Instructions
+			}
+			result(body)
 			continue
 		}
 		if version := r.Params.Meta.Version; version != "" && version != modern {
@@ -126,16 +139,35 @@ func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask H
 		}
 		switch r.Method {
 		case "server/discover":
-			result(object{"supportedVersions": supported, "capabilities": caps})
+			body := object{"supportedVersions": supported, "capabilities": caps}
+			if inv.UI && render != nil {
+				body["instructions"] = intelligentui.Instructions
+			}
+			result(body)
 		case "ping":
 			result(object{})
 		case "tools/list":
 			result(object{"tools": tools})
 		case "tools/call":
 			var task Request
+			var callUI json.RawMessage
 			var callDesign DesignCall
 			var valid bool
-			if r.Params.Name == "ask_agent" && inv.Ask && ask != nil {
+			if r.Params.Name == "get_ui_catalog" && inv.UI && render != nil {
+				reply, err := uiCatalog(r.Params.Arguments)
+				if err != nil {
+					result(textResult(err.Error(), true))
+				} else {
+					result(textResult(reply, false))
+				}
+				continue
+			} else if r.Params.Name == "render_ui" && inv.UI && render != nil {
+				if _, err := intelligentui.Decode(r.Params.Arguments); err != nil {
+					result(textResult(err.Error(), true))
+					continue
+				}
+				callUI, valid = r.Params.Arguments, true
+			} else if r.Params.Name == "ask_agent" && inv.Ask && ask != nil {
 				var err error
 				task, err = parse(r.Params.Arguments, parent)
 				valid = err == nil
@@ -158,7 +190,13 @@ func serveTools(in io.Reader, out io.Writer, parent string, inv inventory, ask H
 			wg.Go(func() {
 				defer cancel()
 				var body object
-				if callDesign.Name != "" {
+				if callUI != nil {
+					reply, err := render(ctx, callUI)
+					if err != nil {
+						reply = err.Error()
+					}
+					body = textResult(reply, err != nil)
+				} else if callDesign.Name != "" {
 					raw, err := design(ctx, callDesign)
 					if err != nil {
 						body = textResult(err.Error(), true)

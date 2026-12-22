@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"myade/internal/agent"
+	"myade/internal/intelligentui"
 )
 
 const (
@@ -82,7 +83,14 @@ func New(parent string, ask Handler) (*Link, error) {
 // NewWithDesign freezes the advertised inventory for one native connection.
 // No project path, schema blob or renderer binding goes into the environment.
 func NewWithDesign(parent string, ask Handler, tools []DesignTool, design DesignHandler) (*Link, error) {
-	inv := inventory{Ask: ask != nil}
+	return NewWithUI(parent, ask, tools, design, nil)
+}
+
+type UIHandler func(context.Context, json.RawMessage) (string, error)
+
+// NewWithUI keeps the same authenticated session-only bridge and tool inventory.
+func NewWithUI(parent string, ask Handler, tools []DesignTool, design DesignHandler, render UIHandler) (*Link, error) {
+	inv := inventory{Ask: ask != nil, UI: render != nil}
 	if design != nil {
 		inv.Design = DesignTools(tools)
 	}
@@ -108,6 +116,24 @@ func NewWithDesign(parent string, ask Handler, tools []DesignTool, design Design
 			link.inventoryRead.Store(true)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(inv)
+			return
+		case r.URL.Path == "/ui" && inv.UI:
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, intelligentui.MaxSpec))
+			if err != nil {
+				http.Error(w, "UI payload too large", http.StatusBadRequest)
+				return
+			}
+			reply, err := render(r.Context(), raw)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if len(reply) > 256 {
+				http.Error(w, "UI receipt too large", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, reply)
 			return
 		case r.URL.Path == "/design" && len(inv.Design) > 0:
 			var q DesignCall
@@ -156,7 +182,7 @@ func NewWithDesign(parent string, ask Handler, tools []DesignTool, design Design
 		_, _ = io.WriteString(w, result)
 	})
 	go server.Serve(listener)
-	link.Config = agent.MCPServer{Name: "myade", Command: exe, Args: []string{Flag}, Env: map[string]string{
+	link.Config = agent.MCPServer{Name: "myade", DirectTools: true, Command: exe, Args: []string{Flag}, Env: map[string]string{
 		envKey: key, envPort: strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), envParent: parent,
 	}}
 	return link, nil
@@ -203,12 +229,15 @@ func Run() error {
 	if err != nil || json.Unmarshal(data, &inv) != nil {
 		return errors.New("无法获取 MYade 会话工具")
 	}
-	return serveTools(os.Stdin, os.Stdout, parent, inv, func(ctx context.Context, q Request) (string, error) {
+	return serveToolsWithUI(os.Stdin, os.Stdout, parent, inv, func(ctx context.Context, q Request) (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 		raw, err := post(ctx, "/ask", q, MaxReply)
 		return string(raw), err
 	}, func(ctx context.Context, q DesignCall) (json.RawMessage, error) {
 		return post(ctx, "/design", q, maxDesignReply)
+	}, func(ctx context.Context, raw json.RawMessage) (string, error) {
+		data, err := post(ctx, "/ui", raw, 1024)
+		return string(data), err
 	})
 }

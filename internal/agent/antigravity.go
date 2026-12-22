@@ -127,6 +127,11 @@ func openAgy(ctx context.Context, c Config, probe bool) (*agySession, error) {
 	var opened agyConfig
 	method := "session/new"
 	params := map[string]any{"cwd": c.Cwd, "mcpServers": servers}
+	for _, server := range c.MCP {
+		if server.Name == "myade" && server.DirectTools {
+			params["_meta"] = map[string]any{"antigravity": map[string]any{"eagerMcpServers": []string{"myade"}}}
+		}
+	}
 	if !probe && c.NativeID != "" {
 		// As in Paseo, load keeps the original ID. Only use the alternative
 		// resume method if advertised. Never retry a failed load as new.

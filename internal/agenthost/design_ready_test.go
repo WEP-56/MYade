@@ -130,7 +130,7 @@ enabled = false
 		t.Fatal(err)
 	}
 	e := &entry{cwd: d.cwd, providerID: agent.Codex}
-	b, err := h.newBridge(e, agent.Codex, false, selection, tools)
+	b, err := h.newBridge(e, agent.Codex, false, false, selection, tools)
 	if err != nil {
 		t.Fatal(err)
 	}

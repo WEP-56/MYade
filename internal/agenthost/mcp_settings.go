@@ -16,6 +16,7 @@ type mcpSettings struct {
 	managedRevision  func() [32]byte
 	checkBuiltIn     func(providerID, cwd string) error
 	builtIn          bool
+	intelligentUI    bool
 	generation       uint64
 }
 
@@ -47,7 +48,7 @@ func (h *Host) SetMYadeMCP(enabled bool) {
 			if e.consult != nil {
 				e.consult.cancel()
 			}
-			if e.bridge != nil && e.bridge.selection.binding == "" {
+			if !h.intelligentUI && e.bridge != nil && e.bridge.selection.binding == "" {
 				e.bridge.close()
 				e.bridge = nil
 			}
@@ -97,4 +98,24 @@ func (h *Host) appendManaged(id string, cfg *agent.Config) error {
 		cfg.MCP = append(cfg.MCP, server)
 	}
 	return nil
+}
+
+// SetIntelligentUI is independent of the more privileged subagent switch.
+func (h *Host) SetIntelligentUI(enabled bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || h.intelligentUI == enabled {
+		return
+	}
+	h.intelligentUI = enabled
+	h.generation++
+	if !enabled {
+		for _, e := range h.entries {
+			e.uiTurn = nil
+			if !h.builtIn && e.bridge != nil && e.bridge.selection.binding == "" {
+				e.bridge.close()
+				e.bridge = nil
+			}
+		}
+	}
 }

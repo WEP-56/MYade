@@ -214,6 +214,7 @@ type Toast struct {
 }
 
 type Extensions struct {
+	IntelligentUI       bool // native UI only; independent of subagent permission
 	BuiltInMCP          bool // separately enabled; each child still requires per-task approval
 	CanvasBridge        bool
 	AutoAttachSelection bool
@@ -233,7 +234,7 @@ var Agents = []Agent{
 }
 
 var DefaultExtensions = Extensions{
-	CanvasBridge: true, AutoAttachSelection: true, RPCTimeoutMs: 15000,
+	CanvasBridge: true, AutoAttachSelection: true, RPCTimeoutMs: 15000, IntelligentUI: true,
 	DefaultPermission: PermissionSupervised, AutoScanOnLaunch: true, MinimizeToTray: true,
 }
 

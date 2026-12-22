@@ -78,3 +78,32 @@ func (a *App) setBuiltInMCP(enabled bool) error {
 	}
 	return nil
 }
+
+func (a *App) intelligentUIEnabled() bool { return a.extensions.Peek().IntelligentUI }
+
+func (a *App) setIntelligentUI(enabled bool) error {
+	host, ok := a.host.(*agenthost.Host)
+	if !ok || a.local == nil || a.local.preferences == "" {
+		return errors.New("当前窗口无法配置 Intelligent UI")
+	}
+	old := a.extensions.Peek()
+	if old.IntelligentUI == enabled {
+		return nil
+	}
+	next := old
+	next.IntelligentUI = enabled
+	a.extensions.Set(next)
+	if !enabled {
+		host.SetIntelligentUI(false)
+	}
+	if err := a.FlushPreferences(); err != nil {
+		if enabled {
+			a.extensions.Set(old)
+		}
+		return err
+	}
+	if enabled {
+		host.SetIntelligentUI(true)
+	}
+	return nil
+}

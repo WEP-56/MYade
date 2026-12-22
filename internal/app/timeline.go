@@ -236,6 +236,10 @@ func (a *App) timelineTurn(t design.Tokens, m *ui.Store[data.Message]) {
 func (a *App) timelineEntry(t design.Tokens, messageID string, first data.TimelineEntry, done func() bool, entry func() data.TimelineEntry, jumpTitle func(string) string, jump func(string)) {
 	kind := first.Kind
 	text := func() string { return entry().Text }
+	if kind == data.EntryIntelligentUI {
+		a.intelligentCard(t, messageID, entry)
+		return
+	}
 	if kind == data.EntryMedia && first.Media != nil {
 		a.outputCard(t, *first.Media)
 		return

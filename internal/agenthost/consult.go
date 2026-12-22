@@ -26,7 +26,7 @@ func (b *desktopBridge) close() {
 	}
 }
 
-func (h *Host) newBridge(e *entry, parent string, enabled bool, selection designSelection, tools []myademcp.DesignTool) (*desktopBridge, error) {
+func (h *Host) newBridge(e *entry, parent string, enabled, uiEnabled bool, selection designSelection, tools []myademcp.DesignTool) (*desktopBridge, error) {
 	b := &desktopBridge{selection: selection}
 	var ask myademcp.Handler
 	if enabled {
@@ -34,9 +34,13 @@ func (h *Host) newBridge(e *entry, parent string, enabled bool, selection design
 			return h.ask(ctx, e, b, q)
 		}
 	}
-	link, err := myademcp.NewWithDesign(parent, ask, tools, func(ctx context.Context, q myademcp.DesignCall) (json.RawMessage, error) {
+	var render myademcp.UIHandler
+	if uiEnabled {
+		render = func(ctx context.Context, raw json.RawMessage) (string, error) { return h.renderUI(ctx, e, b, raw) }
+	}
+	link, err := myademcp.NewWithUI(parent, ask, tools, func(ctx context.Context, q myademcp.DesignCall) (json.RawMessage, error) {
 		return h.callDesign(ctx, e, b, q)
-	})
+	}, render)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +74,9 @@ func (h *Host) beginConsult(ctx context.Context, e *entry, b *desktopBridge, sin
 	if h.builtIn {
 		e.consult = newTurn()
 	}
+	if h.intelligentUI {
+		e.uiTurn = &uiTurn{ctx: ctx, sink: sink, revisions: map[string]int{}}
+	}
 	if h.design != nil && b.selection.binding != "" && b.selection.generation == h.designGeneration {
 		e.design = newTurn()
 	}
@@ -84,7 +91,7 @@ func (h *Host) beginConsult(ctx context.Context, e *entry, b *desktopBridge, sin
 				}
 			}
 		}
-		e.consult, e.design = nil, nil
+		e.consult, e.design, e.uiTurn = nil, nil, nil
 		h.mu.Unlock()
 		for _, done := range waiting {
 			<-done

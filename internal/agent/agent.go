@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"myade/internal/intelligentui"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,13 +15,14 @@ import (
 )
 
 type MCPServer struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type,omitempty"`
-	Command string            `json:"command,omitempty"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name        string            `json:"name"`
+	DirectTools bool              `json:"directTools,omitempty"`
+	Type        string            `json:"type,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
 }
 
 type Config struct {
@@ -75,6 +77,7 @@ type Event struct {
 	EditorText        *string
 	Activity          *Activity
 	Media             *Media
+	IntelligentUI     *intelligentui.Surface
 	Catalog           *Catalog
 	Text              string
 	Method            string

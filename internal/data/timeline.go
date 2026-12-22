@@ -1,6 +1,7 @@
 package data
 
 import (
+	"myade/internal/intelligentui"
 	"myade/internal/workspace"
 	"time"
 )
@@ -33,14 +34,15 @@ const (
 type EntryKind string
 
 const (
-	EntryMedia    EntryKind = "media"
-	EntryText     EntryKind = "text"
-	EntryActivity EntryKind = "activity"
-	EntryNotice   EntryKind = "notice"
-	EntryApproval EntryKind = "approval"
-	EntryQuestion EntryKind = "question"
-	EntryCard     EntryKind = "card"
-	EntrySteer    EntryKind = "steer"
+	EntryMedia         EntryKind = "media"
+	EntryText          EntryKind = "text"
+	EntryActivity      EntryKind = "activity"
+	EntryNotice        EntryKind = "notice"
+	EntryApproval      EntryKind = "approval"
+	EntryQuestion      EntryKind = "question"
+	EntryCard          EntryKind = "card"
+	EntryIntelligentUI EntryKind = "intelligent_ui"
+	EntrySteer         EntryKind = "steer"
 )
 
 type ActivityKind string
@@ -86,11 +88,12 @@ const (
 // Display text is never a command or a navigation destination. JumpTo is an
 // entry ID within this turn, and request choices carry opaque IDs.
 type TimelineEntry struct {
-	Media                 *Attachment `json:",omitempty"` // Output only; never a prompt attachment.
-	Card                  *CardDetail `json:",omitempty"`
-	PreviewTarget         string      `json:",omitempty"`
-	StartedAt             time.Time   `json:"-"`
-	DurationMS            int64       `json:",omitempty"`
+	Media                 *Attachment            `json:",omitempty"` // Output only; never a prompt attachment.
+	IntelligentUI         *intelligentui.Surface `json:",omitempty"`
+	Card                  *CardDetail            `json:",omitempty"`
+	PreviewTarget         string                 `json:",omitempty"`
+	StartedAt             time.Time              `json:"-"`
+	DurationMS            int64                  `json:",omitempty"`
 	ID                    string
 	Kind                  EntryKind
 	Title, Text           string

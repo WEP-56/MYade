@@ -2,6 +2,7 @@ package app
 
 import (
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,7 +219,8 @@ func TestOfflineSessionFlow(t *testing.T) {
 		tt.Resize(float32(v.width), 600)
 		advance()
 		toolbar := rect("聊天工具栏")
-		if toolbar.H != narrowToolbar.H || toolbar.Y != narrowToolbar.Y {
+		// Layout coordinates are float32 DIPs; subpixel rounding is not a visual movement.
+		if math.Abs(float64(toolbar.H-narrowToolbar.H)) > 0.05 || math.Abs(float64(toolbar.Y-narrowToolbar.Y)) > 0.05 {
 			t.Fatalf("toolbar moved at %d: %v / %v", v.width, toolbar, narrowToolbar)
 		}
 		if v.width == 1440 && rect("会话内容").H >= narrowInput.H {

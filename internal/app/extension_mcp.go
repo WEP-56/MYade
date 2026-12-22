@@ -17,6 +17,20 @@ import (
 func (l *extensionLibrary) builtins() {
 	t := l.t
 	ui.Text("MYade MCP").Style(formLabel(t))
+	uiEnabled := l.app.intelligentUIEnabled()
+	uiAction, uiStatus := "启用", "未启用"
+	if uiEnabled {
+		uiAction, uiStatus = "停用", "已启用"
+	}
+	l.row(icons.GitBranch, "Intelligent UI", "通过两项 MCP 工具生成原生交互界面，与 subagent 独立。", uiStatus, nil, func() {
+		button(t, BtnSoft, BtnXS, func() {
+			if err := l.app.setIntelligentUI(!uiEnabled); err != nil {
+				l.problem.Set(err.Error())
+				return
+			}
+			l.refresh(nil, "Intelligent UI "+uiAction)
+		}, func() { ui.Text(uiAction) }).Label(uiAction + " Intelligent UI").Disabled(l.busy.Get)
+	})
 	action, status := "启用", "未启用"
 	if l.builtin {
 		action, status = "停用", "已启用"

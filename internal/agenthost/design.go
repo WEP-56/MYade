@@ -37,7 +37,7 @@ func (h *Host) SetDesignMCP(d DesignMCP) {
 		if e.design != nil {
 			e.design.cancel()
 		}
-		if !h.builtIn && e.bridge != nil && e.bridge.selection.binding != "" {
+		if !h.builtIn && !h.intelligentUI && e.bridge != nil && e.bridge.selection.binding != "" {
 			e.bridge.close()
 			e.bridge = nil
 		}

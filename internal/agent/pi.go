@@ -142,8 +142,10 @@ func startPi(ctx context.Context, c Config, probe bool) (*piSession, error) {
 const piMCP = `export default function (pi) {
  const servers = JSON.parse(process.env.MYADE_MCP_SERVERS)
  delete process.env.MYADE_MCP_SERVERS
- for (const {name, type, url, headers, command, args, env} of servers) {
-   pi.registerMcpServer(name, type === "http" ? {url, headers} : {command, args, env})
+ for (const {name, type, url, headers, command, args, env, directTools} of servers) {
+   const config = type === "http" ? {url, headers} : {command, args, env}
+   if (name === "myade" && directTools) config.exposure = "direct"
+   pi.registerMcpServer(name, config)
  }
 }`
 

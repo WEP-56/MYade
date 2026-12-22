@@ -73,10 +73,10 @@ func mobileMessages(c *data.Conversation) mobileDetail {
 		}
 		switch m.Role {
 		case "user":
-			add("assistant", finalReply(m.Turn))
+			add("assistant", mobileUIReply(m.Turn))
 			add("user", m.Content)
 		case "agent", "assistant":
-			if text := finalReply(m.Turn); text != "" {
+			if text := mobileUIReply(m.Turn); text != "" {
 				add("assistant", text)
 			} else if m.Turn == nil {
 				add("assistant", m.Content)
@@ -85,6 +85,23 @@ func mobileMessages(c *data.Conversation) mobileDetail {
 	}
 	slices.Reverse(messages)
 	return mobileDetail{Messages: messages, Pending: []mobilePending{}}
+}
+
+func mobileUIReply(turn *data.Turn) string {
+	text := finalReply(turn)
+	if turn == nil || turn.State != data.TurnDone {
+		return text
+	}
+	for _, e := range turn.Entries {
+		if e.Kind != data.EntryIntelligentUI || e.IntelligentUI == nil {
+			continue
+		}
+		if text != "" {
+			text += "\n\n"
+		}
+		text += "[Intelligent UI: " + mobileText(e.IntelligentUI.Spec.Title, 100) + " · 请在桌面端查看交互界面]"
+	}
+	return text
 }
 
 func (a *App) mobileRead(id string) (any, bool) { return a.mobileReadWith(id, phone.Access{}) }

@@ -70,3 +70,36 @@ func TestBuiltInMCPNewAndRestoredPreferences(t *testing.T) {
 		t.Fatalf("could not revoke opt in: %v", err)
 	}
 }
+
+func TestIntelligentUIPreferenceIndependent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	newOne := func() *App {
+		a := New()
+		a.bindHost(agenthost.NewHost())
+		if err := a.attachLocal(path); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := newOne()
+	if !a.intelligentUIEnabled() || a.builtInMCPEnabled() {
+		t.Fatal("default UI/collaboration permission mismatch")
+	}
+	if err := a.setIntelligentUI(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := newOne()
+	defer b.Close()
+	if b.intelligentUIEnabled() || b.builtInMCPEnabled() {
+		t.Fatal("toggle did not persist, or changed collaboration")
+	}
+	if err := b.setIntelligentUI(true); err != nil {
+		t.Fatal(err)
+	}
+	if !b.intelligentUIEnabled() || b.builtInMCPEnabled() {
+		t.Fatal("toggle changed collaboration")
+	}
+}

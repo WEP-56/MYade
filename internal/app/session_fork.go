@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -149,6 +150,11 @@ func forkTurn(source *data.Turn) *data.Turn {
 		if e.Media != nil {
 			media := *e.Media
 			e.Media = &media
+		}
+		if e.IntelligentUI != nil {
+			copy := *e.IntelligentUI
+			copy.State = maps.Clone(copy.State)
+			e.IntelligentUI = &copy
 		}
 		if e.Card != nil {
 			card := *e.Card

@@ -22,13 +22,17 @@ import (
 // Real desktop, host, child process, stdio MCP and loopback link. Only
 // the two vendor executables are substituted, without any model traffic.
 func TestMain(m *testing.M) {
+	// Real CLIs may filter inherited environment variables; the authenticated
+	// desktop MCP child must behave exactly like main.exe regardless of the
+	// fixture-only vendor flag.
+	if len(os.Args) > 1 && os.Args[1] == myademcp.Flag {
+		if myademcp.Run() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv("MYADE_TEST_CONSULT_CLI") == "fixture" && len(os.Args) > 1 {
 		switch os.Args[1] {
-		case myademcp.Flag:
-			if myademcp.Run() != nil {
-				os.Exit(1)
-			}
-			os.Exit(0)
 		case "--mode":
 			os.Exit(consultPiFixture())
 		case "app-server":

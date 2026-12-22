@@ -6,6 +6,8 @@ MYade 是用 Go 和 MyGo 构建的原生桌面编程工作台。你可以按项�
 
 设计从聊天右栏开始：选好工作区后，打开「设计」，确认在该目录中创建工程，就可以在对话中和 Agent 一起设计。也可以打开或导入 Open Vetta 的 `.vetd/`、`.vetdz`。左侧「设计」仅用于管理本地项目和大屏查看。设计预览使用本机 Node.js 和 npm；详见[设计画布文档](design-vetta/README.md)。
 
+**Intelligent UI**：Agent 可通过内置 MCP 直接生成同一会话中的原生图表、表格和可交互表单。支持五家 Agent、局部交互、历史恢复与独立开关；[查看协议与示例](docs/INTELLIGENT-UI.md)。
+
 ## 本地运行
 
 安装 Go 1.27.3 或更高版本，在项目根目录运行 `go run .`。使用前请安装并配置所需的编程助手。Claude Code 还需先[构建 SDK 桥接程序](docs/02-agent-adapter-contract.md#4-构建与验证)。

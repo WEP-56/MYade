@@ -76,6 +76,7 @@ type DesignHandler func(context.Context, DesignCall) (json.RawMessage, error)
 
 type inventory struct {
 	Ask    bool         `json:"ask"`
+	UI     bool         `json:"ui,omitempty"`
 	Design []DesignTool `json:"design"`
 }
 
